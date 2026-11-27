@@ -1,106 +1,120 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { publicRollEmbed, gmDmEmbed, revealText, breakdown } from '../src/embeds.js';
-import { checkRoll, freeRoll } from '../src/rolls.js';
+import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, expression } from '../src/embeds.js';
+import { rollRollable, damagePartial, judge } from '../src/rules.js';
 
-const snapshot = JSON.parse(readFileSync(new URL('./fixtures/snapshot.json', import.meta.url)));
-const valeros = snapshot.actors[0];
-const mid = () => 0.5;
+const face = (faces, n) => (n - 1) / faces + 0.001;
+const dice = (...pairs) => {
+  let i = 0;
+  return () => face(...pairs[Math.min(i++, pairs.length - 1)]);
+};
+const actor = { actorId: 'a1', name: 'Valeros', img: 'http://x/v.webp' };
+const at = '2026-11-27T08:16:13.000Z';
 
-test('public embed never shows DC or degree', () => {
-  const roll = checkRoll(valeros, 'athletics', { dc: 27, rng: mid });
-  const e = publicRollEmbed(roll, valeros, 2);
-  const text = JSON.stringify(e);
-  assert.ok(!text.includes('27'));
-  assert.ok(!/success|failure/i.test(text));
+const pf2 = { key: 'skill:athletics', label: 'Athletics', group: 'Skill', dice: 'd20', mod: 12, rule: 'pf2e-degrees', modes: [] };
+const five = { key: 'skill:ath', label: 'Athletics', group: 'Skill', dice: 'd20', mod: 5, rule: 'pass-fail', modes: ['advantage', 'disadvantage'] };
+const dsTest = { key: 'test:might', label: 'Might Test', group: 'Test', dice: '2d10', mod: 2, rule: 'ds-tiers', modes: ['edge'], test: true };
+const dsAbility = { ...dsTest, key: 'ability:1', label: 'Mind Spike', group: 'Ability', test: undefined, tiers: ['2 damage', '4 damage', '6 damage'] };
+const duality = { key: 'trait:agility', label: 'Agility', group: 'Trait', dice: 'duality', mod: 2, rule: 'duality', modes: ['advantage'] };
+const attack = { key: 'attack:x', label: 'Longsword', group: 'Attack', dice: 'd20', mod: 5, rule: 'pass-fail', modes: [], critOnNat: true, damage: { normal: '1d8+3 slashing', critical: '2d8+3 slashing' } };
+
+const stored = (partial, extra = {}) => ({ ...partial, id: 7, at, userName: 'Roi', ...extra });
+
+test('public embed: portrait header, icon title, big total, small expression', () => {
+  const e = publicRollEmbed(stored(rollRollable(pf2, { rng: dice([20, 11]) })), actor, 2);
   assert.equal(e.author.name, 'Valeros');
+  assert.equal(e.author.icon_url, 'http://x/v.webp');
   assert.equal(e.title, '🎲 Athletics');
-  assert.equal(e.footer.text, 'Stats synced 2 days ago');
-});
-
-test('public embed shows big total with small breakdown and portrait', () => {
-  const roll = { ...checkRoll(valeros, 'athletics', { rng: mid }), at: '2026-11-27T08:16:13.000Z' };
-  const e = publicRollEmbed(roll, valeros, 2);
   assert.equal(e.description, '## 23\n-# 1d20 [11] + 12');
-  assert.equal(e.author.icon_url, valeros.img);
-  assert.equal(e.timestamp, '2026-11-27T08:16:13.000Z');
+  assert.equal(e.footer.text, 'Stats synced 2 days ago');
+  assert.equal(e.timestamp, at);
 });
 
-test('natural 20 is called out', () => {
-  const roll = checkRoll(valeros, 'athletics', { rng: () => 0.99 });
-  assert.match(publicRollEmbed(roll, valeros, 0).description, /🌟 \*\*Natural 20!\*\*/);
+test('public embed never shows DC or judged outcome', () => {
+  const roll = rollRollable(pf2, { rng: dice([20, 11]) });
+  const judged = stored(roll, { dc: 31, ...judge(roll, 31) });
+  const text = JSON.stringify(publicRollEmbed(judged, actor, 0));
+  assert.ok(!text.includes('31'));
+  assert.ok(!/failure|success/i.test(text));
 });
 
-test('kind icons', () => {
-  assert.equal(publicRollEmbed({ ...checkRoll(valeros, 'athletics', { rng: mid }), kind: 'strike', label: 'Longsword Strike' }, valeros, 0).title, '🗡️ Longsword Strike');
-  assert.equal(publicRollEmbed({ ...freeRoll('1d6', { rng: mid }) }, null, null, { userName: 'Bob' }).title, '🎲 1d6');
+test('advantage shows both d20s and a mode tag', () => {
+  const e = publicRollEmbed(stored(rollRollable(five, { mode: 'advantage', rng: dice([20, 4], [20, 15]) })), actor, 0);
+  assert.equal(e.description, '## 20\n-# 2d20 [~~4~~, 15] + 5 · Advantage');
 });
 
-test('GM DM outcome fields are friendly', () => {
-  const known = gmDmEmbed(checkRoll(valeros, 'athletics', { dc: 20, rng: mid }), valeros, null);
-  assert.deepEqual(known.fields.slice(0, 2).map((f) => f.value), ['**20**', '✅ **Success**']);
-  const unknown = gmDmEmbed(checkRoll(valeros, 'athletics', { rng: mid }), valeros, null);
-  assert.deepEqual(unknown.fields.slice(0, 2).map((f) => f.value), ['❔ Not set', '⏳ Waiting for DC']);
+test('Draw Steel ability shows tier and effect publicly', () => {
+  const e = publicRollEmbed(stored(rollRollable(dsAbility, { rng: dice([10, 6], [10, 6]) })), actor, 0);
+  assert.equal(e.title, '✨ Mind Spike');
+  assert.match(e.description, /\n🏅 \*\*Tier 2 — 4 damage\*\*$/);
+  assert.match(e.description, /-# 2d10 \[6, 6\] \+ 2/);
 });
 
-test('GM DM secret goes to footer with purple color', () => {
-  const e = gmDmEmbed({ ...checkRoll(valeros, 'athletics', { rng: mid }), secret: true, userName: 'Roi' }, valeros, null);
-  assert.equal(e.color, 0x9b59b6);
-  assert.match(e.footer.text, /^🤫 Secret roll — the player didn't see this · rolled by Roi$/);
-  assert.ok(!e.fields.some((f) => f.name === 'Secret'));
+test('duality shows Hope and Fear dice and result', () => {
+  const e = publicRollEmbed(stored(rollRollable(duality, { mode: 'advantage', rng: dice([12, 9], [12, 4], [6, 3]) })), actor, 0);
+  assert.equal(e.title, '🌗 Agility');
+  assert.match(e.description, /-# Hope \[9\] \+ Fear \[4\] \+ 1d6 \[3\] \+ 2 · Advantage/);
+  assert.match(e.description, /🌕 \*\*with Hope\*\*/);
+});
+
+test('attack crit shows critical hit; damage embed uses parts', () => {
+  const crit = publicRollEmbed(stored(rollRollable(attack, { rng: dice([20, 20]) })), actor, 0);
+  assert.equal(crit.title, '🗡️ Longsword');
+  assert.match(crit.description, /💥 \*\*Critical hit!\*\*/);
+  const dmg = publicRollEmbed(stored(damagePartial(attack, { critical: true, rng: dice([8, 5], [8, 6]) })), actor, 0);
+  assert.equal(dmg.title, '💥 Longsword Critical Damage (slashing)');
+  assert.equal(dmg.description, '## 14\n-# 2d8 [5, 6] + 3 slashing');
+});
+
+test('variant label shows as a tag', () => {
+  const strike = { ...pf2, key: 'strike:x', label: 'Longsword', group: 'Attack', variants: [{ label: 'MAP 2', mod: 7 }] };
+  assert.match(publicRollEmbed(stored(rollRollable(strike, { variant: 1, rng: dice([20, 10]) })), actor, 0).description, /-# 1d20 \[10\] \+ 7 · MAP 2$/);
 });
 
 test('stale snapshot footer warns', () => {
-  const roll = checkRoll(valeros, 'athletics', { rng: mid });
-  assert.match(publicRollEmbed(roll, valeros, 15).footer.text, /^⚠️ Stats are 15 days old/);
+  assert.match(publicRollEmbed(stored(rollRollable(pf2, { rng: dice([20, 5]) })), actor, 15).footer.text, /^⚠️ Stats are 15 days old/);
 });
 
-test('fresh snapshot footer says today', () => {
-  const roll = checkRoll(valeros, 'athletics', { rng: mid });
-  assert.equal(publicRollEmbed(roll, valeros, 0).footer.text, 'Stats synced today');
-});
-
-test('breakdown for d20 roll with situational modifier', () => {
-  const roll = checkRoll(valeros, 'athletics', { modifier: 2, rng: mid });
-  assert.equal(breakdown(roll), '1d20 [11] + 12 + 2 (situational) = **25**');
-});
-
-test('breakdown for free roll marks dropped dice', () => {
-  const roll = freeRoll('3d6kh2+1', { rng: (() => { const v = [0, 0.5, 0.99]; let i = 0; return () => v[i++]; })() });
-  assert.equal(breakdown(roll), '3d6kh2 [~~1~~, 4, 6] + 1 = **11**');
-});
-
-test('free roll embed uses user name and has no footer', () => {
-  const roll = freeRoll('1d6', { rng: () => 0 });
-  const e = publicRollEmbed(roll, null, null, { userName: 'Bob' });
-  assert.equal(e.author.name, 'Bob');
-  assert.equal(e.footer, undefined);
-});
-
-test('GM DM shows DC and degree when known', () => {
-  const roll = checkRoll(valeros, 'athletics', { dc: 20, rng: mid });
-  const e = gmDmEmbed(roll, valeros, 'https://discord.com/channels/1/2/3');
-  const text = JSON.stringify(e);
-  assert.ok(text.includes('20'));
-  assert.ok(text.includes('Success'));
+test('GM DM for a DC roll: fields, campaign footer, Set DC button', () => {
+  const roll = stored(rollRollable(pf2, { rng: dice([20, 11]) }));
+  const e = gmDmEmbed(roll, actor, 'https://discord.com/channels/1/2/3', { campaign: 'Kingmaker' });
+  assert.deepEqual(e.fields.map((f) => [f.name, f.value]), [['DC', '❔ Not set'], ['Outcome', '⏳ Waiting for DC']]);
+  assert.match(e.footer.text, /Kingmaker/);
   assert.equal(e.url, 'https://discord.com/channels/1/2/3');
+  const ids = JSON.stringify(gmButtons(roll));
+  assert.ok(ids.includes('dr:setdc:7'));
+  assert.ok(!ids.includes('dr:reveal'));
 });
 
-test('GM DM without DC says DC not set', () => {
-  const roll = checkRoll(valeros, 'athletics', { rng: mid });
-  const e = gmDmEmbed(roll, valeros, null);
-  assert.ok(JSON.stringify(e).includes('Not set'));
+test('GM DM after judging shows outcome and Reveal', () => {
+  const partial = rollRollable(pf2, { rng: dice([20, 11]) });
+  const roll = stored(partial, { dc: 20, ...judge(partial, 20) });
+  const e = gmDmEmbed(roll, actor, null, { campaign: 'K' });
+  assert.deepEqual(e.fields.map((f) => f.value), ['**20**', '✅ **Success**']);
+  const ids = JSON.stringify(gmButtons(roll));
+  assert.ok(!ids.includes('dr:setdc'));
+  assert.ok(ids.includes('dr:reveal:7'));
+  assert.equal(revealText(roll), 'Outcome: Success');
 });
 
-test('revealText shows outcome only', () => {
-  assert.equal(revealText({ degree: 2, dc: 20 }), 'Outcome: Success');
+test('Draw Steel test DM offers difficulty buttons; ability DM offers none', () => {
+  const t = stored(rollRollable(dsTest, { rng: dice([10, 6], [10, 6]) }));
+  const ids = JSON.stringify(gmButtons(t));
+  for (const d of ['easy', 'medium', 'hard']) assert.ok(ids.includes(`dr:diff:7:${d}`));
+  assert.deepEqual(gmDmEmbed(t, actor, null, {}).fields.map((f) => f.name), ['Difficulty', 'Outcome']);
+  assert.deepEqual(gmButtons(stored(rollRollable(dsAbility, { rng: dice([10, 6], [10, 6]) }))), []);
 });
 
-import { damageRoll } from '../src/rolls.js';
+test('secret roll: purple, footer note, no Reveal', () => {
+  const partial = rollRollable(pf2, { rng: dice([20, 11]) });
+  const roll = stored(partial, { secret: true, dc: 20, ...judge(partial, 20) });
+  const e = gmDmEmbed(stored(partial, { secret: true }), actor, null, {});
+  assert.equal(e.color, 0x9b59b6);
+  assert.match(e.footer.text, /🤫 Secret roll/);
+  assert.ok(!JSON.stringify(gmButtons(roll)).includes('dr:reveal'));
+});
 
-test('breakdown for damage shows parts with types', () => {
-  const actor = { ...valeros, strikes: [{ slug: 'bow', label: 'Longbow', attack: [14], damage: '1d8 + 1 piercing + 1d6 fire', critDamage: '' }] };
-  const roll = damageRoll(actor, 'bow', { rng: () => 0 });
-  assert.equal(breakdown(roll), '1d8 [1] + 1 piercing + 1d6 [1] fire = **3**');
+test('expression for a formula roll', () => {
+  const hd = { key: 'hd', label: 'Hit Die', group: 'Other', dice: '1d10+2', mod: 0, rule: 'damage', modes: [] };
+  assert.equal(expression(rollRollable(hd, { rng: dice([10, 4]) })), '1d10 [4] + 2');
 });
