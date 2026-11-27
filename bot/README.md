@@ -69,7 +69,7 @@ If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) a
 
 | Command | Who | What it does |
 |---|---|---|
-| `/roll what [mode] [variant] [modifier] [secret]` | players | Anything the character can roll: skills, saves, attacks (with **Damage**/**Critical** buttons), spells, abilities |
+| `/roll what [mode] [variant] [modifier] [secret] [target]` | players | Anything the character can roll: skills, saves, attacks (with **Damage**/**Critical** buttons), spells, abilities |
 | `/r formula [secret]` | anyone | Free dice, e.g. `4d6kh3`, `2d6+3` |
 | `/request player what [dc] [secret]` | GMs | Asks a player to roll, with a hidden DC |
 | `/target creature [offguard]` | GMs | Sets the creature attacks in this thread (or channel) are against; `clear` removes it |
@@ -85,6 +85,8 @@ If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) a
 - show the target's weaknesses in the GM DM.
 
 Off-guard from flanking or hidden attackers can't be detected, so use `offguard:true` for those.
+
+Players can also pick the creature on the roll itself with `/roll … target:`, which overrides the thread target. If that creature isn't off-guard, the damage request still shows the situation menu, so a flanking player can choose the off-guard option.
 
 **Which campaign:** the bot picks it from the channel (or a thread's parent channel). Each world lists its channels in its setup window.
 

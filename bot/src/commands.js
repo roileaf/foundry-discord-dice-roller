@@ -16,6 +16,7 @@ export const commands = [
       { type: STRING, name: 'variant', description: 'Attack variant, e.g. MAP 2 / MAP 3', autocomplete: true },
       { type: INTEGER, name: 'modifier', description: 'Extra situational bonus/penalty, e.g. 2 or -1', min_value: -20, max_value: 20 },
       secretOption,
+      { type: STRING, name: 'target', description: 'Attacks: the creature you attack (from the active scene)', autocomplete: true },
       { type: STRING, name: 'pc', description: 'GM only: roll as this PC', autocomplete: true },
     ],
   },

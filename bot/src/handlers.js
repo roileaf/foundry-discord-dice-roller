@@ -140,9 +140,17 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
   /** The standing target for this thread (or its parent channel) in this world, if any. */
   function targetFor(i, worldId) {
+    const targets = snapshotOf(worldId)?.targets ?? [];
+    // A target picked on the roll itself wins over the thread's standing target.
+    const picked = i.options.getString?.('target');
+    if (picked) {
+      const token = targets.find((x) => x.tokenId === picked);
+      if (!token) throw new UserError("That creature isn't on the synced scene. Pick one from the list.");
+      return { token, forcedOffGuard: false, pickedByRoller: true };
+    }
     const t = store.getChannelTarget(i.channelId) ?? store.getChannelTarget(i.channel?.parentId);
     if (!t || t.worldId !== worldId) return null;
-    const token = (snapshotOf(worldId)?.targets ?? []).find((x) => x.tokenId === t.tokenId);
+    const token = targets.find((x) => x.tokenId === t.tokenId);
     return token ? { token, forcedOffGuard: !!t.offGuard } : null;
   }
 
@@ -152,14 +160,15 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
    */
   function againstTarget(partial, rollable, target) {
     if (!target || partial.group !== 'Attack' || partial.needs !== 'dc') return partial;
-    const { token, forcedOffGuard } = target;
+    const { token, forcedOffGuard, pickedByRoller } = target;
     const offGuard = token.offGuard || forcedOffGuard;
     const ac = Number(token.ac) - (forcedOffGuard && !token.offGuard ? 2 : 0);
     const variants = rollable.damageVariants ?? [];
     const offGuardIdx = variants.findIndex((v) => v.kind === 'off-guard');
     let damageChoice;
     if (offGuard && offGuardIdx >= 0) damageChoice = offGuardIdx;
-    else if (!offGuard && variants.every((v) => v.kind === 'off-guard')) damageChoice = 'base';
+    // GM-set target that isn't off-guard: normal damage. Player-picked: keep the menu (they may be flanking).
+    else if (!offGuard && !pickedByRoller && variants.every((v) => v.kind === 'off-guard')) damageChoice = 'base';
     return {
       ...partial,
       dc: ac,
@@ -567,6 +576,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         let choices = [];
         if (focused.name === 'pc') {
           if (isGm(i.user.id)) choices = (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name, value: a.actorId }));
+        } else if (focused.name === 'target' && i.commandName === 'roll') {
+          choices = (snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: `${t.name}${t.offGuard ? ' (off-guard)' : ''}`.slice(0, 100), value: t.tokenId }));
         } else if (i.commandName === 'target') {
           if (isGm(i.user.id)) {
             choices = [

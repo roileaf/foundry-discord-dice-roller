@@ -547,3 +547,40 @@ test('skills are not judged against the target', async () => {
   await h.onCommand(roll(A, { what: 'skill:athletics' }));
   assert.equal(store.getRoll(1).dc, undefined);
 });
+
+// --- per-roll target ---
+
+test('/roll target autocomplete lists scene creatures for players', async () => {
+  const a = ac('roll', A, { what: 'strike:longsword', __focused: { name: 'target', value: '' } });
+  await h.onAutocomplete(a);
+  assert.deepEqual(a.calls.responds[0].map((c) => c.value), ['t1', 't2']);
+});
+
+test('player-picked target judges the attack; damage menu stays when not off-guard', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword', target: 't1' }));
+  const r = store.getRoll(1);
+  assert.equal(r.dc, 18);
+  assert.equal(r.targetName, 'Goblin Warrior');
+  const buttons = allText(client.channelMessages.at(-1).payload.components);
+  assert.ok(buttons.includes('"dr:dmg:1"')); // no pre-picked situation → player sees the menu
+});
+
+test('player-picked off-guard target pre-picks the off-guard damage', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword', target: 't2' }));
+  assert.ok(allText(client.channelMessages.at(-1).payload.components).includes('dr:dmg:1:0'));
+});
+
+test('per-roll target overrides the thread target', async () => {
+  await h.onCommand(cmd('target', GM, { target: 't1' }));
+  await h.onCommand(roll(A, { what: 'strike:longsword', target: 't2' }));
+  assert.equal(store.getRoll(1).targetName, 'Prone Bandit');
+});
+
+test('unknown per-roll target is refused; target on a skill is ignored', async () => {
+  const bad = roll(A, { what: 'strike:longsword', target: 'nope' });
+  await h.onCommand(bad);
+  assert.ok(isEphemeral(bad.calls.replies[0]));
+  assert.equal(store.getRoll(1), undefined);
+  await h.onCommand(roll(A, { what: 'skill:athletics', target: 't1' }));
+  assert.equal(store.getRoll(1).dc, undefined);
+});
