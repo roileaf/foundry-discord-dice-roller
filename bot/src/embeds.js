@@ -119,14 +119,15 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
   if (roll.needs === 'dc' || roll.needs === 'difficulty') {
     const isDiff = roll.needs === 'difficulty';
     const setValue = isDiff ? roll.difficulty : roll.dc;
+    const label = isDiff ? 'Difficulty' : targetLabel(roll);
     embed.fields.push({
-      name: isDiff ? 'Difficulty' : 'DC',
+      name: label,
       value: setValue !== undefined && setValue !== null ? `**${isDiff ? setValue[0].toUpperCase() + setValue.slice(1) : setValue}**` : '❔ Not set',
       inline: true,
     });
     embed.fields.push({
       name: 'Outcome',
-      value: judged(roll) ? `${DEGREE_ICONS[roll.degree] ?? '🎲'} **${roll.outcome}**` : `⏳ Waiting for ${isDiff ? 'difficulty' : 'DC'}`,
+      value: judged(roll) ? `${DEGREE_ICONS[roll.degree] ?? '🎲'} **${roll.outcome}**` : `⏳ Waiting for ${isDiff ? 'difficulty' : label}`,
       inline: true,
     });
   }
@@ -144,10 +145,22 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
 const button = (custom_id, label, style, emoji) => ({ type: 2, style, label, custom_id, ...(emoji ? { emoji: { name: emoji } } : {}) });
 const row = (...components) => ({ type: 1, components });
 
+/** What the GM sets for a roll: AC for attacks, Difficulty for Daggerheart, otherwise DC. */
+export function targetLabel(roll) {
+  if (roll.rule === 'duality' || roll.rule === 'duality-reaction') return 'Difficulty';
+  if (roll.group === 'Attack') return 'AC';
+  return 'DC';
+}
+
 /** Buttons under a GM DM. */
 export function gmButtons(roll) {
   const buttons = [];
-  if (!judged(roll) && roll.needs === 'dc') buttons.push(button(`dr:setdc:${roll.id}`, 'Set DC', 1, '🎯'));
+  if (!judged(roll) && roll.needs === 'dc') buttons.push(button(`dr:setdc:${roll.id}`, `Set ${targetLabel(roll)}`, 1, '🎯'));
+  if (judged(roll) && roll.hasDamage && roll.degree >= 2) {
+    const crit = roll.degree === 3 && roll.hasCritical;
+    buttons.push(button(`dr:dmg:${roll.id}`, 'Damage', crit ? 2 : 1, '🩸'));
+    if (roll.hasCritical) buttons.push(button(`dr:crit:${roll.id}`, 'Critical', crit ? 1 : 2, '💥'));
+  }
   if (!judged(roll) && roll.needs === 'difficulty') {
     buttons.push(button(`dr:diff:${roll.id}:easy`, 'Easy', 3), button(`dr:diff:${roll.id}:medium`, 'Medium', 1), button(`dr:diff:${roll.id}:hard`, 'Hard', 4));
   }

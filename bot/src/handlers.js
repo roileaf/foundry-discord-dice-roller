@@ -1,7 +1,7 @@
 import { DiceError, rollFormula } from './dice.js';
 import { resolveActor, findRollable, listRollables, snapshotAgeDays } from './actors.js';
-import { rollRollable, damagePartial, judge } from './rules.js';
-import { publicRollEmbed, gmDmEmbed, gmButtons, revealText } from './embeds.js';
+import { rollRollable, damagePartial, judge, penalty } from './rules.js';
+import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 
@@ -138,6 +138,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return store.getRoll(roll.id);
   }
 
+  /** Marks a roll as able to roll damage, so the GM DM can offer Damage/Critical after a hit. */
+  const withDamageFlags = (partial, rollable) => ({ ...partial, hasDamage: !!rollable.damage?.normal, hasCritical: !!rollable.damage?.critical });
+
   function damageButtons(rollable) {
     if (!rollable.damage?.normal) return () => [];
     return (id) => [
@@ -171,7 +174,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           rng,
         }),
       );
-      await postRoll(i, partial, { worldId, actorId: actor.actorId, secret: !!i.options.getBoolean('secret'), components: damageButtons(rollable) });
+      await postRoll(i, withDamageFlags(partial, rollable), { worldId, actorId: actor.actorId, secret: !!i.options.getBoolean('secret'), components: damageButtons(rollable) });
     },
 
     async r(i) {
@@ -227,7 +230,30 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     const rollable = findRollable(actorById(source.worldId, source.actorId), source.key);
     if (!rollable) fail('unknown-pc');
     const partial = attempt(() => damagePartial(rollable, { critical, rng }));
-    await postRoll(i, partial, { worldId: source.worldId, actorId: source.actorId, dmGms: false });
+    if (i.channelId === source.channelId) {
+      await postRoll(i, partial, { worldId: source.worldId, actorId: source.actorId, dmGms: false });
+      return;
+    }
+    // Pressed in a GM DM: post the damage where the attack was rolled, so players see it.
+    await i.reply({ content: `Rolling ${critical ? 'critical ' : ''}damage in the thread…`, flags: EPHEMERAL });
+    const roll = await store.addRoll({
+      ...partial,
+      worldId: source.worldId,
+      actorId: source.actorId,
+      discordId: i.user.id,
+      userName: userName(i),
+      guildId: source.guildId,
+      channelId: source.channelId,
+    });
+    const actor = actorById(source.worldId, source.actorId);
+    try {
+      const channel = await client.channels.fetch(source.channelId);
+      const msg = await channel.send({ embeds: [publicRollEmbed(roll, actor, snapshotAgeDays(snapshotOf(source.worldId)), { userName: roll.userName })] });
+      await store.updateRoll(roll.id, { messageId: msg.id });
+    } catch (err) {
+      if (err?.code === 50001 || err?.code === 50013) throw new UserError("I can't post in that channel — check the bot's channel permissions (see the bot README).");
+      throw err;
+    }
   }
 
   async function applyJudgement(i, roll, value, fields) {
@@ -255,7 +281,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       try {
         let partial = attempt(() => rollRollable(rollable, { rng }));
         if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, ...judge(partial, request.dc) };
-        roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, components: damageButtons(rollable) });
+        roll = await postRoll(i, { ...withDamageFlags(partial, rollable), requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, components: damageButtons(rollable) });
       } catch (err) {
         await store.updateRequest(id, { rolledRollId: null });
         throw err;
@@ -273,7 +299,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const roll = store.getRoll(id);
       if (!roll) throw new UserError('That roll no longer exists.');
       await i.showModal({
-        title: 'Set DC',
+        title: `Set ${targetLabel(roll)}`,
         custom_id: `dr:dc:${id}`,
         components: [row({ type: 4, custom_id: 'dc', label: 'DC', style: 1, required: true, max_length: 2 })],
       });
@@ -400,7 +426,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
               }
             }
             if (focused.name === 'variant' && rollable?.variants?.length) {
-              choices = [{ name: 'Normal', value: '0' }, ...rollable.variants.map((v, idx) => ({ name: v.label, value: String(idx + 1) }))];
+              const base = Number(rollable.mod) || 0;
+              choices = [
+                { name: `Normal (${penalty(base)})`, value: '0' },
+                ...rollable.variants.map((v, idx) => ({ name: `${v.label} (${penalty(Number(v.mod) - base)}) → ${penalty(Number(v.mod))}`, value: String(idx + 1) })),
+              ];
             }
           }
         }

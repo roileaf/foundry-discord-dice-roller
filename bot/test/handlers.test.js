@@ -158,7 +158,7 @@ test('flat check result is public, no GM DC step', async () => {
 test('variant option uses MAP modifier', async () => {
   await h.onCommand(roll(A, { what: 'strike:longsword', variant: '1' }));
   assert.equal(store.getRoll(1).total, 11 + 8);
-  assert.equal(store.getRoll(1).variantLabel, 'MAP 2');
+  assert.equal(store.getRoll(1).variantLabel, 'MAP 2 (−5)');
 });
 
 test('damage buttons: owner and GM yes, others no; critical works', async () => {
@@ -271,7 +271,7 @@ test('autocomplete: what, mode, variant, pc', async () => {
   assert.deepEqual(mode.calls.responds[0].map((c) => c.value), ['edge', 'bane', 'double-edge', 'double-bane']);
   const variant = ac('roll', A, { what: 'strike:longsword', __focused: { name: 'variant', value: '' } });
   await h.onAutocomplete(variant);
-  assert.deepEqual(variant.calls.responds[0], [{ name: 'Normal', value: '0' }, { name: 'MAP 2', value: '1' }, { name: 'MAP 3', value: '2' }]);
+  assert.deepEqual(variant.calls.responds[0], [{ name: 'Normal (+13)', value: '0' }, { name: 'MAP 2 (−5) → +8', value: '1' }, { name: 'MAP 3 (−10) → +3', value: '2' }]);
   const pcPlayer = ac('roll', A, { __focused: { name: 'pc', value: '' } });
   await h.onAutocomplete(pcPlayer);
   assert.deepEqual(pcPlayer.calls.responds[0], []);
@@ -346,4 +346,28 @@ test('picking the "none" hint rolls normally', async () => {
   await h.onCommand(i);
   assert.ok(!isEphemeral(i.calls.replies[0]));
   assert.equal(store.getRoll(1).mode, undefined);
+});
+
+test('GM pressing Damage in the DM posts the damage card in the roll channel', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  assert.equal(store.getRoll(1).hasDamage, true);
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
+  const ids = allText(client.edits.at(-1).payload.components);
+  assert.ok(ids.includes('dr:dmg:1') && ids.includes('dr:crit:1'));
+  const press = makeInteraction({ type: 'button', customId: 'dr:dmg:1', userId: GM, channelId: 'dm-gm' });
+  press.guildId = null;
+  await h.onButton(press);
+  const posted = client.channelMessages.at(-1);
+  assert.equal(posted.channelId, 'kchan');
+  assert.match(posted.payload.embeds[0].title, /Damage/);
+  assert.ok(isEphemeral(press.calls.replies[0]));
+  assert.equal(store.getRoll(2).channelId, 'kchan');
+  assert.equal(store.getRoll(2).kind, 'damage');
+});
+
+test('Set AC modal title for attacks', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  const open = btn('dr:setdc:1', GM);
+  await h.onButton(open);
+  assert.equal(open.calls.modals[0].title, 'Set AC');
 });

@@ -40,6 +40,8 @@ const die = (faces, rng) => rollFormula(`1d${faces}`, rng).terms[0].results[0];
 const num = (value) => ({ type: 'number', value: Math.abs(value), sign: value < 0 ? -1 : 1 });
 const diceTerm = (faces, results, kept = results.map(() => true), sign = 1, extra = {}) => ({ type: 'dice', count: results.length, faces, results, kept, sign, ...extra });
 const signed = (n) => (n < 0 ? `-${Math.abs(n)}` : `+${n}`);
+/** Display form with a real minus sign, e.g. "−5" / "+2". */
+export const penalty = (n) => (n < 0 ? `−${Math.abs(n)}` : `+${n}`);
 
 function tierOf(total) {
   return total <= 11 ? 1 : total <= 16 ? 2 : 3;
@@ -68,7 +70,7 @@ export function rollRollable(rollable, { mode, variant = 0, modifier = 0, rng = 
     needs: null,
   };
   if (mode) out.mode = mode;
-  if (v) out.variantLabel = v.label;
+  if (v) out.variantLabel = `${v.label} (${penalty(Number(v.mod) - (Number(rollable.mod) || 0))})`;
   if (rollable.critOnNat) out.critOnNat = true;
   if (rollable.dc !== undefined) out.dc = rollable.dc;
   if (rollable.test) out.test = true;

@@ -46,7 +46,7 @@ test('situational modifier and variant', () => {
   const strike = { ...pf2, key: 'strike:x', variants: [{ label: 'MAP 2', mod: 7 }, { label: 'MAP 3', mod: 2 }] };
   const r = rollRollable(strike, { variant: 1, modifier: 1, rng: dice([20, 10]) });
   assert.equal(r.total, 10 + 7 + 1);
-  assert.equal(r.variantLabel, 'MAP 2');
+  assert.equal(r.variantLabel, 'MAP 2 (−5)');
   assert.equal(r.baseMod, 7);
   assert.equal(r.modifier, 1);
 });

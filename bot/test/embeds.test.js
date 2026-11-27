@@ -68,7 +68,7 @@ test('attack crit shows critical hit; damage embed uses parts', () => {
 
 test('variant label shows as a tag', () => {
   const strike = { ...pf2, key: 'strike:x', label: 'Longsword', group: 'Attack', variants: [{ label: 'MAP 2', mod: 7 }] };
-  assert.match(publicRollEmbed(stored(rollRollable(strike, { variant: 1, rng: dice([20, 10]) })), actor, 0).description, /-# 1d20 \[10\] \+ 7 · MAP 2$/);
+  assert.match(publicRollEmbed(stored(rollRollable(strike, { variant: 1, rng: dice([20, 10]) })), actor, 0).description, /-# 1d20 \[10\] \+ 7 · MAP 2 \(−5\)$/);
 });
 
 test('stale snapshot footer warns', () => {
@@ -117,4 +117,30 @@ test('secret roll: purple, footer note, no Reveal', () => {
 test('expression for a formula roll', () => {
   const hd = { key: 'hd', label: 'Hit Die', group: 'Other', dice: '1d10+2', mod: 0, rule: 'damage', modes: [] };
   assert.equal(expression(rollRollable(hd, { rng: dice([10, 4]) })), '1d10 [4] + 2');
+});
+
+test('attacks use AC wording; Daggerheart uses Difficulty', () => {
+  const atk = stored(rollRollable({ ...pf2, key: 'strike:x', label: 'Kris', group: 'Attack' }, { rng: dice([20, 10]) }));
+  assert.equal(gmDmEmbed(atk, actor, null, {}).fields[0].name, 'AC');
+  assert.match(gmDmEmbed(atk, actor, null, {}).fields[1].value, /Waiting for AC/);
+  assert.ok(JSON.stringify(gmButtons(atk)).includes('"label":"Set AC"'));
+  const dh = stored(rollRollable(duality, { rng: dice([12, 9], [12, 4]) }));
+  assert.equal(gmDmEmbed(dh, actor, null, {}).fields[0].name, 'Difficulty');
+  assert.ok(JSON.stringify(gmButtons(dh)).includes('"label":"Set Difficulty"'));
+});
+
+test('after a hit, GM DM offers damage buttons with the matching one highlighted', () => {
+  const strike = { ...pf2, key: 'strike:x', label: 'Kris', group: 'Attack', damage: { normal: '1d4', critical: '2d4' } };
+  const partial = rollRollable(strike, { rng: dice([20, 10]) }); // 22
+  const hit = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 20, ...judge(partial, 20) });
+  const btns = gmButtons(hit)[0].components;
+  const dmg = btns.find((b) => b.custom_id === 'dr:dmg:7');
+  const crit = btns.find((b) => b.custom_id === 'dr:crit:7');
+  assert.equal(dmg.style, 1); // primary
+  assert.equal(crit.style, 2); // secondary
+  const critHit = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 12, ...judge(partial, 12) });
+  const cbtns = gmButtons(critHit)[0].components;
+  assert.equal(cbtns.find((b) => b.custom_id === 'dr:crit:7').style, 1);
+  const miss = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 30, ...judge(partial, 30) });
+  assert.ok(!JSON.stringify(gmButtons(miss)).includes('dr:dmg'));
 });
