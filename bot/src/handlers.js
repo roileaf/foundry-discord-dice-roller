@@ -25,7 +25,15 @@ const row = (...buttons) => ({ type: 1, components: buttons });
 export function createHandlers({ store, gmIds, allowedChannels = null, rng = Math.random, client, log = console }) {
   const isGm = (id) => gmIds.has(id);
   const snapshotOf = (worldId) => (worldId ? store.getSnapshot(worldId) : null);
-  const actorById = (worldId, actorId) => snapshotOf(worldId)?.actors?.find((a) => a.actorId === actorId) ?? null;
+  /** A scene creature presented like an actor, so the GM can roll for it ("npc:<tokenId>"). */
+  const creatureActor = (worldId, tokenId) => {
+    const t = snapshotOf(worldId)?.targets?.find((x) => x.tokenId === tokenId);
+    return t ? { actorId: `npc:${t.tokenId}`, name: t.name, img: t.img, rollables: t.rollables ?? [], npc: true } : null;
+  };
+  const actorById = (worldId, actorId) =>
+    String(actorId ?? '').startsWith('npc:')
+      ? creatureActor(worldId, String(actorId).slice(4))
+      : snapshotOf(worldId)?.actors?.find((a) => a.actorId === actorId) ?? null;
   const userName = (i) => i.user.displayName ?? i.user.globalName ?? i.user.username;
   const messageUrl = (roll) => (roll.messageId ? `https://discord.com/channels/${roll.guildId}/${roll.channelId}/${roll.messageId}` : null);
   const linkChannel = (i) => i.channel?.parentId ?? i.channelId;
@@ -143,6 +151,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     const targets = snapshotOf(worldId)?.targets ?? [];
     // A target picked on the roll itself wins over the thread's standing target.
     const picked = i.options.getString?.('target');
+    if (picked?.startsWith('pc:')) {
+      // A creature attacking / affecting a PC.
+      const pc = snapshotOf(worldId)?.actors?.find((a) => a.actorId === picked.slice(3));
+      if (!pc) throw new UserError("That character isn't in this campaign's synced data.");
+      return { token: { tokenId: null, actorId: pc.actorId, name: pc.name, ac: pc.ac, defenseDC: pc.defenseDC, offGuard: false, weaknesses: [] }, pickedByRoller: true, isPc: true };
+    }
     if (picked) {
       const token = targets.find((x) => x.tokenId === picked);
       if (!token) throw new UserError("That creature isn't on the synced scene. Pick one from the list.");
@@ -159,7 +173,13 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
    * Foundry didn't already), and pre-pick the damage situation (off-guard or normal).
    */
   function againstTarget(partial, rollable, target) {
-    if (!target || partial.group !== 'Attack' || partial.needs !== 'dc') return partial;
+    if (!target || partial.needs !== 'dc') return partial;
+    // A creature's save against a PC's effect uses that PC's spell/class DC.
+    if (target.isPc && partial.group === 'Save' && Number.isFinite(target.token.defenseDC)) {
+      const dc = target.token.defenseDC;
+      return { ...partial, dc, ...judge(partial, dc), targetName: target.token.name, targetActorId: target.token.actorId };
+    }
+    if (partial.group !== 'Attack' || !Number.isFinite(Number(target.token.ac))) return partial;
     const { token, forcedOffGuard, pickedByRoller } = target;
     const offGuard = token.offGuard || forcedOffGuard;
     const ac = Number(token.ac) - (forcedOffGuard && !token.offGuard ? 2 : 0);
@@ -176,6 +196,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       targetName: token.name,
       targetTokenId: token.tokenId,
       targetSceneId: token.sceneId ?? null,
+      ...(token.actorId ? { targetActorId: token.actorId } : {}),
       targetOffGuard: offGuard,
       targetWeaknesses: token.weaknesses ?? [],
       ...(damageChoice !== undefined ? { damageChoice } : {}),
@@ -215,7 +236,16 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     async roll(i) {
       const worldId = worldFor(i);
       const { pc, key } = splitWhat(i.options.getString('what'));
-      const actor = actorFor(i, worldId, { pc });
+      const npcId = i.options.getString('npc');
+      const gmDc = i.options.getInteger('dc');
+      if ((npcId || (gmDc !== null && gmDc !== undefined)) && !isGm(i.user.id)) fail('not-gm');
+      let actor;
+      if (npcId) {
+        actor = creatureActor(worldId, npcId);
+        if (!actor) throw new UserError("That creature isn't on the synced scene. Pick one from the list.");
+      } else {
+        actor = actorFor(i, worldId, { pc });
+      }
       const rollable = rollableFor(i, actor, key);
       if (rollable.rule === 'info') {
         await i.reply({ embeds: [{ author: { name: actor.name }, title: `ℹ️ ${rollable.label}`, description: `## ${rollable.mod}`, color: 0x5865f2 }] });
@@ -230,7 +260,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         }),
       );
       partial = againstTarget(withDamageFlags(partial, rollable), rollable, targetFor(i, worldId));
-      const secret = !!i.options.getBoolean('secret');
+      if (gmDc !== null && gmDc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: gmDc, ...judge(partial, gmDc) };
+      if (actor.npc) partial = { ...partial, npc: true };
+      // Creature rolls stay hidden unless the GM says secret:false.
+      const secretOpt = i.options.getBoolean('secret');
+      const secret = actor.npc ? secretOpt !== false : !!secretOpt;
       const roll = await postRoll(i, partial, { worldId, actorId: actor.actorId, secret, components: heroButton(worldId, actor, partial, secret) });
       if (roll.targetName) {
         const asked = await autoAskDamage(roll);
@@ -341,12 +375,13 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
     let partial = attempt(() => damagePartial(rollable, { critical, variant: variant ?? null, rng }));
     // Damage against a known target can be applied in Foundry from the GM DM.
-    const hasTarget = !!source.targetTokenId;
+    const hasTarget = !!(source.targetTokenId || source.targetActorId);
     if (hasTarget) {
       partial = {
         ...partial,
         targetName: source.targetName,
-        targetTokenId: source.targetTokenId,
+        targetTokenId: source.targetTokenId ?? null,
+        targetActorId: source.targetActorId ?? null,
         targetSceneId: source.targetSceneId,
         targetWeaknesses: source.targetWeaknesses ?? [],
         targetOffGuard: source.targetOffGuard,
@@ -416,7 +451,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   const parseChoice = (c) => (c === undefined || c === '' ? undefined : c === 'base' ? null : Number(c));
 
   /** A judged, non-secret hit asks for damage on its own: critical success → critical damage. */
-  const shouldAutoAsk = (roll) => roll.hasDamage && roll.degree >= 2 && !roll.secret && !roll.damageAsked;
+  const shouldAutoAsk = (roll) => roll.hasDamage && roll.degree >= 2 && !roll.secret && !roll.damageAsked && !roll.npc;
 
   async function autoAskDamage(roll) {
     if (!shouldAutoAsk(roll)) return roll;
@@ -483,15 +518,16 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     async apply(i, id, how) {
       if (!isGm(i.user.id)) fail('not-gm');
       const roll = store.getRoll(id);
-      if (!roll?.targetTokenId) throw new UserError('That damage has no target to apply it to.');
+      if (!roll?.targetTokenId && !roll?.targetActorId) throw new UserError('That damage has no target to apply it to.');
       if (roll.applyState && roll.applyState !== 'failed') throw new UserError('Already sent to Foundry.');
       const multiplier = how === 'half' ? 0.5 : how === 'double' ? 2 : 1;
       await store.addAction({
         worldId: roll.worldId,
         type: 'applyDamage',
         rollId: roll.id,
-        tokenId: roll.targetTokenId,
-        sceneId: roll.targetSceneId,
+        tokenId: roll.targetTokenId ?? null,
+        actorId: roll.targetActorId ?? null,
+        sceneId: roll.targetSceneId ?? null,
         multiplier,
         parts: roll.parts?.length ? roll.parts.map(({ total, type }) => ({ total, type })) : [{ total: roll.total, type: '' }],
       });
@@ -610,6 +646,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   function autocompleteActor(i, worldId) {
     const snap = snapshotOf(worldId);
     if (i.commandName === 'request') return resolveActor(snap, String(i.options.get('player')?.value ?? ''), { gmIds }).actor;
+    const npc = i.options.getString('npc');
+    if (npc && isGm(i.user.id)) return creatureActor(worldId, npc);
     const pc = i.options.getString('pc') || splitWhat(i.options.getString('what')).pc;
     if (pc && isGm(i.user.id)) return actorById(worldId, pc);
     return resolveActor(snap, i.user.id, { gmIds }).actor;
@@ -677,6 +715,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         let choices = [];
         if (focused.name === 'pc') {
           if (isGm(i.user.id)) choices = (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name, value: a.actorId }));
+        } else if (focused.name === 'npc') {
+          if (isGm(i.user.id)) choices = (snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: t.name.slice(0, 100), value: t.tokenId }));
+        } else if (focused.name === 'target' && i.commandName === 'roll' && i.options.getString('npc')) {
+          // A creature rolling: its targets are the PCs.
+          choices = (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name.slice(0, 100), value: `pc:${a.actorId}` }));
         } else if (focused.name === 'target' && i.commandName === 'roll') {
           choices = (snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: `${t.name}${t.offGuard ? ' (off-guard)' : ''}`.slice(0, 100), value: t.tokenId }));
         } else if (i.commandName === 'target') {

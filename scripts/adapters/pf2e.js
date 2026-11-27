@@ -4,11 +4,18 @@ import { pf2eRollables, extraDamage, situationLabel, pf2eTarget } from './pf2e-b
  * Creatures on the active scene that attacks can target: NPC tokens with their AC (which already
  * includes off-guard's −2), whether they're off-guard by condition, and their weaknesses.
  */
-export function targets(scene = game.scenes.active) {
+export async function targets(scene = game.scenes.active) {
   const out = [];
   for (const token of scene?.tokens ?? []) {
     const actor = token.actor;
     if (!actor || actor.type !== 'npc') continue;
+    // The creature's own rolls, so the GM can roll for it from Discord.
+    let creatureRolls = [];
+    try {
+      creatureRolls = await rollables(actor);
+    } catch (err) {
+      console.warn(`discord-roller | could not read rolls for ${token.name}`, err);
+    }
     const t = pf2eTarget({
       tokenId: token.id,
       sceneId: scene.id,
@@ -18,7 +25,7 @@ export function targets(scene = game.scenes.active) {
       offGuard: !!actor.hasCondition?.('off-guard'),
       weaknesses: actor.attributes?.weaknesses ?? [],
     });
-    if (t) out.push(t);
+    if (t) out.push({ ...t, rollables: creatureRolls });
   }
   return out;
 }
@@ -122,10 +129,23 @@ async function damageSpellsOf(actor) {
   return out;
 }
 
-/** Extra per-character data for the bot: Hero Points (for the reroll button). */
+/**
+ * Extra per-character data for the bot: Hero Points (reroll button), AC and spell/class DC (when a
+ * creature rolls against this PC), and the dying value (recovery checks).
+ */
 export function actorExtras(actor) {
+  const out = {};
   const hp = actor.system?.resources?.heroPoints;
-  return hp ? { heroPoints: { value: Number(hp.value) || 0, max: Number(hp.max) || 0 } } : {};
+  if (hp) out.heroPoints = { value: Number(hp.value) || 0, max: Number(hp.max) || 0 };
+  const ac = actor.attributes?.ac?.value;
+  if (Number.isFinite(ac)) out.ac = ac;
+  const dcs = spellcastingOf(actor).map((e) => e.dc);
+  const classDC = actor.classDC?.dc?.value;
+  if (Number.isFinite(classDC)) dcs.push(classDC);
+  if (dcs.length) out.defenseDC = Math.max(...dcs);
+  out.dying = Number(actor.attributes?.dying?.value ?? actor.system?.attributes?.dying?.value ?? 0) || 0;
+  out.dyingMax = Number(actor.attributes?.dying?.max ?? actor.system?.attributes?.dying?.max ?? 4) || 4;
+  return out;
 }
 
 /** Ranger Hunter's Edge that changes MAP against hunted prey. */

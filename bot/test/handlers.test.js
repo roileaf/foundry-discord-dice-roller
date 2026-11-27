@@ -698,3 +698,69 @@ test('reroll of an attack against a target is judged again and asks for damage o
   await h.onButton(blocked);
   assert.match(blocked.calls.replies[0].content, /damage was already requested/i);
 });
+
+// --- GM rolls as a creature ---
+
+test('npc option is GM-only; autocomplete: creatures for npc, their rolls for what, PCs for target', async () => {
+  const p = roll(A, { npc: 't1', what: 'save:reflex' });
+  await h.onCommand(p);
+  assert.match(p.calls.replies[0].content, /Only GMs/);
+  const n = ac('roll', GM, { __focused: { name: 'npc', value: '' } });
+  await h.onAutocomplete(n);
+  assert.deepEqual(n.calls.responds[0].map((c) => c.value), ['t1', 't2']);
+  const w = ac('roll', GM, { npc: 't1', __focused: { name: 'what', value: '' } });
+  await h.onAutocomplete(w);
+  assert.deepEqual(w.calls.responds[0].map((c) => c.value), ['strike:dogslicer', 'save:reflex']);
+  const t = ac('roll', GM, { npc: 't1', what: 'strike:dogslicer', __focused: { name: 'target', value: '' } });
+  await h.onAutocomplete(t);
+  assert.deepEqual(t.calls.responds[0].map((c) => c.value), ['pc:valeros', 'pc:ezren', 'pc:blank']);
+});
+
+test('creature Strike vs a PC is judged against the PC AC and is secret by default', async () => {
+  const i = roll(GM, { npc: 't1', what: 'strike:dogslicer', target: 'pc:ezren' }); // 11 + 8 = 19 vs AC 16
+  await h.onCommand(i);
+  assert.ok(isEphemeral(i.calls.replies[0]));
+  const r = store.getRoll(1);
+  assert.equal(r.actorId, 'npc:t1');
+  assert.equal(r.dc, 16);
+  assert.equal(r.outcome, 'Success');
+  assert.equal(r.targetName, 'Ezren');
+  assert.equal(r.targetActorId, 'ezren');
+  const dm = client.sent.find((s) => s.userId === GM);
+  assert.match(allText(dm.payload.embeds), /Goblin Warrior/);
+  assert.ok(allText(dm.payload.components).includes('dr:dmg:1')); // GM rolls the creature's damage directly
+  assert.ok(!allText(dm.payload.components).includes('askdmg'));
+  assert.equal(client.channelMessages.length, 0); // no public damage request for creature rolls
+});
+
+test('creature damage vs a PC posts in the channel and offers Apply to the PC', async () => {
+  await h.onCommand(roll(GM, { npc: 't1', what: 'strike:dogslicer', target: 'pc:ezren' }));
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:dmg:1', userId: GM, channelId: 'dm-gm' }));
+  const dmg = store.getRoll(2);
+  assert.equal(dmg.kind, 'damage');
+  assert.equal(dmg.targetActorId, 'ezren');
+  assert.equal(client.channelMessages.at(-1).channelId, 'kchan');
+  const dm = client.sent.filter((s) => s.userId === GM).at(-1);
+  assert.ok(allText(dm.payload.components).includes('dr:apply:2:1'));
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:apply:2:1', userId: GM, channelId: 'dm-gm' }));
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.actorId, 'ezren');
+  assert.equal(action.tokenId, null);
+});
+
+test('creature save vs a PC uses the PC spell DC; secret:false posts publicly', async () => {
+  const i = roll(GM, { npc: 't1', what: 'save:reflex', target: 'pc:ezren', secret: false }); // 11 + 7 = 18 vs 23
+  await h.onCommand(i);
+  assert.ok(!isEphemeral(i.calls.replies[0]));
+  assert.equal(store.getRoll(1).dc, 23);
+  assert.equal(store.getRoll(1).outcome, 'Failure');
+});
+
+test('GM dc option judges any roll', async () => {
+  await h.onCommand(roll(GM, { npc: 't1', what: 'save:reflex', dc: 15 }));
+  assert.equal(store.getRoll(1).dc, 15);
+  assert.equal(store.getRoll(1).outcome, 'Success');
+  const p = roll(A, { what: 'skill:athletics', dc: 15 });
+  await h.onCommand(p);
+  assert.match(p.calls.replies[0].content, /Only GMs/);
+});

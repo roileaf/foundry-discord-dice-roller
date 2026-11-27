@@ -177,14 +177,20 @@ export function gmButtons(roll) {
   if (judged(roll) && roll.hasDamage && roll.degree >= 2 && !roll.damageAsked) {
     // The outcome decides: a critical success asks for critical damage, any other hit for normal damage.
     const crit = roll.degree === 3 && roll.hasCritical;
-    buttons.push(crit ? button(`dr:askdmg:${roll.id}:critical`, 'Ask for critical damage', 1, '💥') : button(`dr:askdmg:${roll.id}:normal`, 'Ask for damage', 1, '🩸'));
+    const choice = roll.damageChoice !== undefined ? `:${roll.damageChoice}` : '';
+    if (roll.npc) {
+      // The GM rolls a creature's damage directly.
+      buttons.push(crit ? button(`dr:crit:${roll.id}${choice}`, 'Roll critical damage', 1, '💥') : button(`dr:dmg:${roll.id}${choice}`, 'Roll damage', 1, '🩸'));
+    } else {
+      buttons.push(crit ? button(`dr:askdmg:${roll.id}:critical`, 'Ask for critical damage', 1, '💥') : button(`dr:askdmg:${roll.id}:normal`, 'Ask for damage', 1, '🩸'));
+    }
   }
   if (!judged(roll) && roll.needs === 'difficulty') {
     buttons.push(button(`dr:diff:${roll.id}:easy`, 'Easy', 3), button(`dr:diff:${roll.id}:medium`, 'Medium', 1), button(`dr:diff:${roll.id}:hard`, 'Hard', 4));
   }
   if (judged(roll) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcome', 2, '📢'));
   const isDamage = roll.kind === 'damage' || roll.kind === 'critical';
-  if (isDamage && roll.targetTokenId && (!roll.applyState || roll.applyState === 'failed')) {
+  if (isDamage && (roll.targetTokenId || roll.targetActorId) && (!roll.applyState || roll.applyState === 'failed')) {
     buttons.push(
       button(`dr:apply:${roll.id}:1`, `Apply ${roll.total}`, 4, '🩸'),
       button(`dr:apply:${roll.id}:half`, `Half (${Math.floor(roll.total / 2)})`, 2),

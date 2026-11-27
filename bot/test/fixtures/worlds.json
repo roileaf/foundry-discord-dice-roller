@@ -88,7 +88,11 @@
         "heroPoints": {
           "value": 1,
           "max": 3
-        }
+        },
+        "ac": 20,
+        "defenseDC": 23,
+        "dying": 0,
+        "dyingMax": 4
       },
       {
         "actorId": "ezren",
@@ -105,7 +109,11 @@
             "rule": "pf2e-degrees",
             "modes": []
           }
-        ]
+        ],
+        "ac": 16,
+        "defenseDC": 23,
+        "dying": 0,
+        "dyingMax": 4
       },
       {
         "actorId": "blank",
@@ -123,7 +131,37 @@
         "ac": 18,
         "offGuard": false,
         "weaknesses": [],
-        "sceneId": "s1"
+        "sceneId": "s1",
+        "rollables": [
+          {
+            "key": "strike:dogslicer",
+            "label": "Dogslicer",
+            "group": "Attack",
+            "dice": "d20",
+            "mod": 8,
+            "rule": "pf2e-degrees",
+            "modes": [],
+            "variants": [
+              {
+                "label": "MAP 2",
+                "mod": 4
+              }
+            ],
+            "damage": {
+              "normal": "1d6 slashing",
+              "critical": "2 * (1d6) slashing"
+            }
+          },
+          {
+            "key": "save:reflex",
+            "label": "Reflex",
+            "group": "Save",
+            "dice": "d20",
+            "mod": 7,
+            "rule": "pf2e-degrees",
+            "modes": []
+          }
+        ]
       },
       {
         "tokenId": "t2",
@@ -137,7 +175,8 @@
             "value": 5
           }
         ],
-        "sceneId": "s1"
+        "sceneId": "s1",
+        "rollables": []
       }
     ]
   },

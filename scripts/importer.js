@@ -62,13 +62,23 @@ export async function importRolls() {
 
 /** Apply a damage roll from Discord to its target token, with PF2e's weaknesses/resistances. */
 async function applyDamageAction(a) {
-  const scene = game.scenes.get(a.sceneId) ?? game.scenes.active;
-  const token = scene?.tokens.get(a.tokenId);
-  if (!token?.actor) throw new Error('target token is no longer on its scene');
+  let actor;
+  let token = null;
+  if (a.actorId) {
+    // A PC: apply to the character, through its token on the active scene when there is one.
+    actor = game.actors.get(a.actorId);
+    token = actor?.getActiveTokens?.(false, true)?.[0] ?? null;
+    if (!actor) throw new Error('character not found');
+  } else {
+    const scene = game.scenes.get(a.sceneId) ?? game.scenes.active;
+    token = scene?.tokens.get(a.tokenId) ?? null;
+    actor = token?.actor;
+    if (!actor) throw new Error('target token is no longer on its scene');
+  }
   const DamageRoll = CONFIG.Dice.rolls.find((r) => r.name === 'DamageRoll');
-  if (!DamageRoll || typeof token.actor.applyDamage !== 'function') throw new Error('this system cannot apply damage automatically');
+  if (!DamageRoll || typeof actor.applyDamage !== 'function') throw new Error('this system cannot apply damage automatically');
   const roll = await new DamageRoll(damageRollFormula(scaleParts(a.parts ?? [], a.multiplier ?? 1))).evaluate();
-  await token.actor.applyDamage({ damage: roll, token });
+  await actor.applyDamage({ damage: roll, token });
 }
 
 /** Spend one Hero Point on the PC. */
