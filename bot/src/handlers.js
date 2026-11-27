@@ -48,8 +48,15 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return res.worldId;
   }
 
-  function actorFor(i, worldId, { allowPc = true } = {}) {
-    const pcActorId = allowPc ? i.options.getString('pc') : null;
+  /** `what` is "key", or "actorId::key" when a GM picked a roll from the all-PCs list. */
+  function splitWhat(what) {
+    const s = String(what ?? '');
+    const at = s.indexOf('::');
+    return at > 0 ? { pc: s.slice(0, at), key: s.slice(at + 2) } : { pc: null, key: s };
+  }
+
+  function actorFor(i, worldId, { allowPc = true, pc = null } = {}) {
+    const pcActorId = allowPc ? i.options.getString('pc') || pc : null;
     const res = resolveActor(snapshotOf(worldId), i.user.id, { gmIds, pcActorId: pcActorId || undefined });
     if (res.error) fail(res.error, i);
     return res.actor;
@@ -149,8 +156,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   const commandHandlers = {
     async roll(i) {
       const worldId = worldFor(i);
-      const actor = actorFor(i, worldId);
-      const rollable = rollableFor(i, actor, i.options.getString('what'));
+      const { pc, key } = splitWhat(i.options.getString('what'));
+      const actor = actorFor(i, worldId, { pc });
+      const rollable = rollableFor(i, actor, key);
       if (rollable.rule === 'info') {
         await i.reply({ embeds: [{ author: { name: actor.name }, title: `ℹ️ ${rollable.label}`, description: `## ${rollable.mod}`, color: 0x5865f2 }] });
         return;
@@ -326,9 +334,18 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   function autocompleteActor(i, worldId) {
     const snap = snapshotOf(worldId);
     if (i.commandName === 'request') return resolveActor(snap, String(i.options.get('player')?.value ?? ''), { gmIds }).actor;
-    const pc = i.options.getString('pc');
+    const pc = i.options.getString('pc') || splitWhat(i.options.getString('what')).pc;
     if (pc && isGm(i.user.id)) return actorById(worldId, pc);
     return resolveActor(snap, i.user.id, { gmIds }).actor;
+  }
+
+  /** GM with no PC of their own and no pc option: every PC's rolls, as "Name · Group: Label". */
+  function gmAllRolls(worldId) {
+    return (snapshotOf(worldId)?.actors ?? []).flatMap((a) =>
+      listRollables(a)
+        .map((r) => ({ name: `${a.name} · ${r.name}`.slice(0, 100), value: `${a.actorId}::${r.key}` }))
+        .filter((c) => c.value.length <= 100),
+    );
   }
 
   return {
@@ -370,9 +387,10 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         } else {
           const actor = autocompleteActor(i, worldId);
           if (focused.name === 'what') {
-            choices = listRollables(actor).map((r) => ({ name: r.name, value: r.key }));
+            if (!actor && i.commandName === 'roll' && isGm(i.user.id)) choices = gmAllRolls(worldId);
+            else choices = listRollables(actor).map((r) => ({ name: r.name, value: r.key }));
           } else {
-            const rollable = findRollable(actor, i.options.getString('what'));
+            const rollable = findRollable(actor, splitWhat(i.options.getString('what')).key);
             if (focused.name === 'mode') choices = (rollable?.modes ?? []).map((m) => ({ name: MODE_LABELS[m] ?? m, value: m }));
             if (focused.name === 'variant' && rollable?.variants?.length) {
               choices = [{ name: 'Normal', value: '0' }, ...rollable.variants.map((v, idx) => ({ name: v.label, value: String(idx + 1) }))];

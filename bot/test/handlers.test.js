@@ -305,3 +305,29 @@ test('reveal blocked by permissions explains why and stays unrevealed', async ()
   assert.match(r.calls.edits.at(-1).content, /can't post in that channel/);
   assert.equal(store.getRoll(1).revealed, false);
 });
+
+test('GM without a PC sees every PC\'s rolls and can roll one directly', async () => {
+  const a = ac('roll', GM, { __focused: { name: 'what', value: 'ezren' } });
+  await h.onAutocomplete(a);
+  assert.deepEqual(a.calls.responds[0], [{ name: 'Ezren · Save: Will', value: 'ezren::save:will' }]);
+  const all = ac('roll', GM, { __focused: { name: 'what', value: 'athletics' } });
+  await h.onAutocomplete(all);
+  assert.deepEqual(all.calls.responds[0].map((c) => c.value), ['valeros::skill:athletics']);
+  const r = roll(GM, { what: 'ezren::save:will' });
+  await h.onCommand(r);
+  assert.equal(r.calls.replies[0].embeds[0].author.name, 'Ezren');
+  assert.equal(store.getRoll(1).actorId, 'ezren');
+});
+
+test('players cannot use the GM pc::roll form', async () => {
+  const r = roll(A, { what: 'ezren::save:will' });
+  await h.onCommand(r);
+  assert.ok(isEphemeral(r.calls.replies[0]));
+  assert.match(r.calls.replies[0].content, /Only GMs/);
+});
+
+test('mode autocomplete works with the GM pc::roll form', async () => {
+  const m = ac('roll', GM, { what: 'hero::test:might', __focused: { name: 'mode', value: '' } }, { channelId: 'dchan' });
+  await h.onAutocomplete(m);
+  assert.equal(m.calls.responds[0].length, 4);
+});
