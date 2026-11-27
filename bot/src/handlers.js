@@ -1,48 +1,65 @@
-import { DiceError } from './dice.js';
-import { degreeOf, DEGREE_LABELS } from './degree.js';
-import { resolveActor, getStat, listStats, snapshotAgeDays } from './actors.js';
-import { checkRoll, strikeRoll, damageRoll, spellAttackRoll, freeRoll } from './rolls.js';
-import { publicRollEmbed, gmDmEmbed, revealText } from './embeds.js';
+import { DiceError, rollFormula } from './dice.js';
+import { resolveActor, findRollable, listRollables, snapshotAgeDays } from './actors.js';
+import { rollRollable, damagePartial, judge } from './rules.js';
+import { publicRollEmbed, gmDmEmbed, gmButtons, revealText } from './embeds.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 
 const SECRET_TEXT = '🤫 Rolled secretly; the GM has the result.';
+const MODE_LABELS = { advantage: 'Advantage', disadvantage: 'Disadvantage', edge: 'Edge', bane: 'Bane', 'double-edge': 'Double Edge', 'double-bane': 'Double Bane' };
 const ERRORS = {
+  'no-worlds': 'No character data yet — your GM needs to open Foundry once with the Discord Roller module enabled.',
   'no-snapshot': 'No character data yet — your GM needs to open Foundry once with the Discord Roller module enabled.',
   'not-gm': 'Only GMs can do that.',
-  'unknown-pc': "That PC isn't in the synced data.",
-  'unknown-stat': "Your character doesn't have that stat. Pick one from the list.",
-  'unknown-strike': "Your character doesn't have that weapon. Pick one from the list.",
-  'no-spellcasting': "Your character doesn't have that spellcasting.",
-  'no-damage': 'That weapon has no damage formula.',
-  'channel': "Rolling isn't enabled in this channel.",
+  'unknown-pc': "That PC isn't in this campaign's synced data.",
+  'bad-mode': "That option doesn't apply to this roll.",
+  'no-damage': 'That roll has no damage formula.',
+  channel: "Rolling isn't enabled in this channel.",
 };
 
 class UserError extends Error {}
 
-const BUTTON = 2;
-const ROW = 1;
-const button = (custom_id, label, style = 1, emoji) => ({ type: BUTTON, style, label, custom_id, ...(emoji ? { emoji: { name: emoji } } : {}) });
-const row = (...buttons) => ({ type: ROW, components: buttons });
-const isD20 = (roll) => roll.natural !== undefined;
+const button = (custom_id, label, style = 1, emoji) => ({ type: 2, style, label, custom_id, ...(emoji ? { emoji: { name: emoji } } : {}) });
+const row = (...buttons) => ({ type: 1, components: buttons });
 
 export function createHandlers({ store, gmIds, allowedChannels = null, rng = Math.random, client, log = console }) {
   const isGm = (id) => gmIds.has(id);
-  const ageDays = () => snapshotAgeDays(store.getSnapshot());
-  const actorById = (actorId) => store.getSnapshot()?.actors?.find((a) => a.actorId === actorId) ?? null;
+  const snapshotOf = (worldId) => (worldId ? store.getSnapshot(worldId) : null);
+  const actorById = (worldId, actorId) => snapshotOf(worldId)?.actors?.find((a) => a.actorId === actorId) ?? null;
   const userName = (i) => i.user.displayName ?? i.user.globalName ?? i.user.username;
   const messageUrl = (roll) => (roll.messageId ? `https://discord.com/channels/${roll.guildId}/${roll.channelId}/${roll.messageId}` : null);
+  const linkChannel = (i) => i.channel?.parentId ?? i.channelId;
 
-  function fail(code, userId) {
-    if (code === 'not-linked') throw new UserError(`You're not linked to a character. Ask your GM to link Discord ID \`${userId}\`.`);
+  function fail(code, i) {
+    if (code === 'not-linked') throw new UserError(`You're not linked to a character in this campaign. Ask your GM to link Discord ID \`${i.user.id}\`.`);
+    if (code === 'not-linked-channel') {
+      throw new UserError(`This channel isn't linked to a campaign. The GM can add channel ID \`${linkChannel(i)}\` in Foundry's Discord Roller setup.`);
+    }
     throw new UserError(ERRORS[code] ?? 'Something went wrong.');
   }
 
-  function actorFor(i, { allowPc = true } = {}) {
+  /** Resolve the campaign for this interaction's channel. */
+  function worldFor(i, { optional = false } = {}) {
+    const res = store.worldForChannel(i.channelId, i.channel?.parentId);
+    if (res.error) {
+      if (optional) return null;
+      fail(res.error, i);
+    }
+    return res.worldId;
+  }
+
+  function actorFor(i, worldId, { allowPc = true } = {}) {
     const pcActorId = allowPc ? i.options.getString('pc') : null;
-    const res = resolveActor(store.getSnapshot(), i.user.id, { gmIds, pcActorId: pcActorId || undefined });
-    if (res.error) fail(res.error, i.user.id);
+    const res = resolveActor(snapshotOf(worldId), i.user.id, { gmIds, pcActorId: pcActorId || undefined });
+    if (res.error) fail(res.error, i);
     return res.actor;
+  }
+
+  function rollableFor(i, actor, key) {
+    if (!actor.rollables?.length) throw new UserError('No rolls are synced for this character yet — the GM may need to open Foundry so it can sync.');
+    const rollable = findRollable(actor, key);
+    if (!rollable) throw new UserError("Your character doesn't have that roll. Pick one from the list.");
+    return rollable;
   }
 
   function attempt(fn) {
@@ -55,16 +72,14 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
   }
 
-  function gmDmPayload(roll) {
-    const actor = actorById(roll.actorId);
-    const buttons = [];
-    if (isD20(roll) && (roll.dc === undefined || roll.dc === null)) buttons.push(button(`dr:setdc:${roll.id}`, 'Set DC', 1, '🎯'));
-    if (isD20(roll) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcome', 2, '📢'));
-    return { embeds: [gmDmEmbed(roll, actor, messageUrl(roll), { userName: roll.userName })], components: buttons.length ? [row(...buttons)] : [] };
+  function dmPayload(roll) {
+    const actor = actorById(roll.worldId, roll.actorId);
+    const campaign = snapshotOf(roll.worldId)?.worldTitle;
+    return { embeds: [gmDmEmbed(roll, actor, messageUrl(roll), { campaign })], components: gmButtons(roll) };
   }
 
   async function sendGmDms(roll) {
-    const payload = gmDmPayload(roll);
+    const payload = dmPayload(roll);
     const results = await Promise.allSettled(
       [...gmIds].map(async (userId) => {
         const user = await client.users.fetch(userId);
@@ -81,7 +96,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   async function refreshGmDms(roll) {
-    const payload = gmDmPayload(roll);
+    const payload = dmPayload(roll);
     await Promise.allSettled(
       (roll.gmDms ?? []).map(async (dm) => {
         const channel = await client.channels.fetch(dm.channelId);
@@ -91,20 +106,39 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   /** Store a roll, post it (public or secret), DM GMs when relevant. */
-  async function postRoll(i, partial, { secret = false, components = (/* id */) => [], dmGms = true } = {}) {
-    const roll = await store.addRoll({ ...partial, secret, discordId: i.user.id, userName: userName(i), guildId: i.guildId, channelId: i.channelId });
+  async function postRoll(i, partial, { worldId, actorId, secret = false, components = () => [], dmGms = true } = {}) {
+    const roll = await store.addRoll({
+      ...partial,
+      worldId,
+      actorId,
+      secret,
+      discordId: i.user.id,
+      userName: userName(i),
+      guildId: i.guildId,
+      channelId: i.channelId,
+    });
     if (secret) {
       await i.reply({ content: SECRET_TEXT, flags: EPHEMERAL });
     } else {
-      const actor = actorById(roll.actorId);
-      const embed = publicRollEmbed(roll, actor, actor ? ageDays() : null, { userName: roll.userName });
+      const actor = actorById(worldId, actorId);
+      const embed = publicRollEmbed(roll, actor, actor ? snapshotAgeDays(snapshotOf(worldId)) : null, { userName: roll.userName });
       const comps = components(roll.id);
       await i.reply({ embeds: [embed], ...(comps.length ? { components: comps } : {}) });
       const msg = await i.fetchReply();
-      await store.updateRoll(roll.id, { messageId: msg.id });
+      await store.updateRoll(roll.id, { messageId: msg.id, channelId: msg.channelId ?? roll.channelId });
     }
     if (dmGms || secret) await sendGmDms(store.getRoll(roll.id));
     return store.getRoll(roll.id);
+  }
+
+  function damageButtons(rollable) {
+    if (!rollable.damage?.normal) return () => [];
+    return (id) => [
+      row(
+        button(`dr:dmg:${id}`, 'Damage', 1, '🩸'),
+        ...(rollable.damage.critical ? [button(`dr:crit:${id}`, 'Critical', 4, '💥')] : []),
+      ),
+    ];
   }
 
   function inAllowedChannel(i) {
@@ -113,86 +147,107 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   const commandHandlers = {
-    async check(i) {
-      const actor = actorFor(i);
-      const partial = attempt(() => checkRoll(actor, i.options.getString('stat'), { modifier: i.options.getInteger('modifier') ?? 0, rng }));
-      await postRoll(i, partial, { secret: !!i.options.getBoolean('secret') });
-    },
-    async strike(i) {
-      const actor = actorFor(i);
-      const partial = attempt(() => strikeRoll(actor, i.options.getString('weapon'), { map: i.options.getInteger('map') ?? 1, modifier: i.options.getInteger('modifier') ?? 0, rng }));
-      await postRoll(i, partial, { components: (id) => [row(button(`dr:dmg:${id}`, 'Damage', 1, '🩸'), button(`dr:crit:${id}`, 'Critical', 4, '💥'))] });
-    },
-    async spell(i) {
-      const actor = actorFor(i);
-      const entryName = i.options.getString('entry');
-      if (i.options.getString('mode') === 'dc') {
-        const entries = actor.spellcasting ?? [];
-        const entry = entryName ? entries.find((e) => e.name === entryName) : entries[0];
-        if (!entry) fail('no-spellcasting');
-        await i.reply({ embeds: [{ title: `${actor.name} — ${entry.name}`, description: `Spell DC **${entry.dc}**` }] });
+    async roll(i) {
+      const worldId = worldFor(i);
+      const actor = actorFor(i, worldId);
+      const rollable = rollableFor(i, actor, i.options.getString('what'));
+      if (rollable.rule === 'info') {
+        await i.reply({ embeds: [{ author: { name: actor.name }, title: `ℹ️ ${rollable.label}`, description: `## ${rollable.mod}`, color: 0x5865f2 }] });
         return;
       }
-      const partial = attempt(() => spellAttackRoll(actor, { entry: entryName || undefined, modifier: i.options.getInteger('modifier') ?? 0, rng }));
-      await postRoll(i, partial);
+      const partial = attempt(() =>
+        rollRollable(rollable, {
+          mode: i.options.getString('mode') || undefined,
+          variant: Number(i.options.getString('variant')) || 0,
+          modifier: i.options.getInteger('modifier') ?? 0,
+          rng,
+        }),
+      );
+      await postRoll(i, partial, { worldId, actorId: actor.actorId, secret: !!i.options.getBoolean('secret'), components: damageButtons(rollable) });
     },
+
     async r(i) {
-      const partial = attempt(() => freeRoll(i.options.getString('formula'), { rng }));
-      await postRoll(i, partial, { secret: !!i.options.getBoolean('secret'), dmGms: false });
+      const worldId = worldFor(i, { optional: true });
+      const r = attempt(() => rollFormula(i.options.getString('formula'), rng));
+      const partial = { kind: 'free', rule: 'total', label: r.formula, formula: r.formula, terms: r.terms, total: r.total, needs: null };
+      await postRoll(i, partial, { worldId, actorId: null, secret: !!i.options.getBoolean('secret'), dmGms: false });
     },
+
     async request(i) {
       if (!isGm(i.user.id)) fail('not-gm');
+      const worldId = worldFor(i);
       const target = i.options.getUser('player');
-      const res = resolveActor(store.getSnapshot(), target.id, { gmIds });
-      if (res.error === 'not-linked') throw new UserError(`<@${target.id}> isn't linked to a character.`);
-      if (res.error) fail(res.error);
-      const stat = getStat(res.actor, i.options.getString('stat'));
-      if (!stat) throw new UserError(`${res.actor.name} doesn't have that stat.`);
-      const dc = i.options.getInteger('dc');
+      const res = resolveActor(snapshotOf(worldId), target.id, { gmIds });
+      if (res.error === 'not-linked') throw new UserError(`<@${target.id}> isn't linked to a character in this campaign.`);
+      if (res.error) fail(res.error, i);
+      const rollable = findRollable(res.actor, i.options.getString('what'));
+      if (!rollable || rollable.rule === 'info') throw new UserError(`${res.actor.name} doesn't have that roll.`);
       const request = await store.addRequest({
+        worldId,
         gmDiscordId: i.user.id,
         targetDiscordId: target.id,
         actorId: res.actor.actorId,
-        stat: stat.key,
-        dc: dc ?? null,
+        key: rollable.key,
+        dc: i.options.getInteger('dc') ?? null,
         secret: !!i.options.getBoolean('secret'),
         guildId: i.guildId,
         channelId: i.channelId,
       });
       await i.reply({
-        content: `🎲 <@${target.id}>, roll **${stat.label}**`,
-        components: [row(button(`dr:req:${request.id}`, `Roll ${stat.label}`, 3, '🎲'))],
+        content: `🎲 <@${target.id}>, roll **${rollable.label}**`,
+        components: [row(button(`dr:req:${request.id}`, `Roll ${rollable.label}`, 3, '🎲'))],
         allowedMentions: { users: [target.id] },
       });
       const msg = await i.fetchReply();
       await store.updateRequest(request.id, { messageId: msg.id });
     },
+
     async link(i) {
-      const res = resolveActor(store.getSnapshot(), i.user.id, { gmIds });
-      const pc = res.actor ? `You're linked to **${res.actor.name}**.` : "You're not linked to a character yet — give this ID to your GM.";
-      await i.reply({ content: `Your Discord ID is \`${i.user.id}\`. ${pc}`, flags: EPHEMERAL });
+      const worldId = worldFor(i, { optional: true });
+      const snap = snapshotOf(worldId);
+      const res = resolveActor(snap, i.user.id, { gmIds });
+      const campaign = snap ? ` (campaign: **${snap.worldTitle}**)` : " (this channel isn't linked to a campaign)";
+      const pc = res.actor ? `You're linked to **${res.actor.name}**.` : "You're not linked to a character here yet — give your ID to your GM.";
+      await i.reply({ content: `Your Discord ID is \`${i.user.id}\`. This channel's ID is \`${linkChannel(i)}\`${campaign}. ${pc}`, flags: EPHEMERAL });
     },
   };
 
+  async function rollDamage(i, id, critical) {
+    const source = store.getRoll(id);
+    if (!source) throw new UserError('That roll no longer exists.');
+    if (source.discordId !== i.user.id && !isGm(i.user.id)) throw new UserError('Only the person who rolled this (or a GM) can roll its damage.');
+    const rollable = findRollable(actorById(source.worldId, source.actorId), source.key);
+    if (!rollable) fail('unknown-pc');
+    const partial = attempt(() => damagePartial(rollable, { critical, rng }));
+    await postRoll(i, partial, { worldId: source.worldId, actorId: source.actorId, dmGms: false });
+  }
+
+  async function applyJudgement(i, roll, value, fields) {
+    await i.deferReply({ flags: EPHEMERAL });
+    const result = judge(roll, value);
+    const updated = await store.updateRoll(roll.id, { ...fields, ...result });
+    await i.editReply({ content: `**${result.outcome}**` });
+    await refreshGmDms(updated);
+  }
+
   const buttonHandlers = {
-    async dmg(i, id) {
-      return rollDamage(i, id, false);
-    },
-    async crit(i, id) {
-      return rollDamage(i, id, true);
-    },
+    dmg: (i, id) => rollDamage(i, id, false),
+    crit: (i, id) => rollDamage(i, id, true),
+
     async req(i, id) {
       const request = store.getRequest(id);
       if (!request) throw new UserError('That request no longer exists.');
       if (request.targetDiscordId !== i.user.id && !isGm(i.user.id)) throw new UserError('This roll is for someone else.');
       if (request.rolledRollId) throw new UserError('You already rolled this one.');
-      const actor = actorById(request.actorId);
-      if (!actor) fail('unknown-pc');
+      const actor = actorById(request.worldId, request.actorId);
+      const rollable = findRollable(actor, request.key);
+      if (!actor || !rollable) fail('unknown-pc');
       await store.updateRequest(id, { rolledRollId: -1 }); // claim before awaiting, blocks double clicks
       let roll;
       try {
-        const partial = attempt(() => checkRoll(actor, request.stat, { dc: request.dc ?? undefined, rng }));
-        roll = await postRoll(i, { ...partial, requestId: request.id }, { secret: request.secret });
+        let partial = attempt(() => rollRollable(rollable, { rng }));
+        if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, ...judge(partial, request.dc) };
+        roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, components: damageButtons(rollable) });
       } catch (err) {
         await store.updateRequest(id, { rolledRollId: null });
         throw err;
@@ -204,25 +259,35 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         log.warn?.('[discord-roller] could not remove request button', err?.message);
       }
     },
+
     async setdc(i, id) {
       if (!isGm(i.user.id)) fail('not-gm');
-      if (!store.getRoll(id)) throw new UserError('That roll no longer exists.');
+      const roll = store.getRoll(id);
+      if (!roll) throw new UserError('That roll no longer exists.');
       await i.showModal({
         title: 'Set DC',
         custom_id: `dr:dc:${id}`,
-        components: [row({ type: 4, custom_id: 'dc', label: 'DC', style: 1, required: true, max_length: 3 })],
+        components: [row({ type: 4, custom_id: 'dc', label: 'DC', style: 1, required: true, max_length: 2 })],
       });
     },
+
+    async diff(i, id, level) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = store.getRoll(id);
+      if (!roll) throw new UserError('That roll no longer exists.');
+      if (!['easy', 'medium', 'hard'].includes(level)) throw new UserError('Unknown difficulty.');
+      await applyJudgement(i, roll, level, { difficulty: level });
+    },
+
     async reveal(i, id) {
       if (!isGm(i.user.id)) fail('not-gm');
       const roll = store.getRoll(id);
       if (!roll) throw new UserError('That roll no longer exists.');
       if (roll.secret) throw new UserError("Secret rolls can't be revealed in the thread.");
-      if (roll.degree === undefined || roll.degree === null) throw new UserError('Set a DC first.');
+      if (!roll.outcome) throw new UserError(roll.needs === 'difficulty' ? 'Set a difficulty first.' : 'Set a DC first.');
       if (roll.revealed) throw new UserError('Already revealed.');
       await i.deferReply({ flags: EPHEMERAL });
-      // Claim before awaiting Discord so a second click (or second GM) can't post twice.
-      const updated = await store.updateRoll(id, { revealed: true });
+      const updated = await store.updateRoll(id, { revealed: true }); // claim before posting
       try {
         const channel = await client.channels.fetch(roll.channelId);
         await channel.send({ content: revealText(roll), reply: { messageReference: roll.messageId, failIfNotExists: false } });
@@ -242,31 +307,28 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     },
   };
 
-  async function rollDamage(i, id, critical) {
-    const strike = store.getRoll(id);
-    if (!strike) throw new UserError('That roll no longer exists.');
-    if (strike.discordId !== i.user.id && !isGm(i.user.id)) throw new UserError('Only the person who rolled the Strike (or a GM) can roll its damage.');
-    const actor = actorById(strike.actorId);
-    if (!actor) fail('unknown-pc');
-    const partial = attempt(() => damageRoll(actor, strike.strikeSlug, { critical, rng }));
-    await postRoll(i, partial, { dmGms: false });
-  }
-
   async function guard(i, fn) {
     try {
       await fn();
     } catch (err) {
       const content = err instanceof UserError ? err.message : 'Something went wrong.';
       if (!(err instanceof UserError)) log.error?.('[discord-roller]', err);
-      const payload = { content, flags: EPHEMERAL };
       try {
         if (i.deferred && !i.replied) await i.editReply({ content });
-        else if (i.replied) await i.followUp(payload);
-        else await i.reply(payload);
+        else if (i.replied) await i.followUp({ content, flags: EPHEMERAL });
+        else await i.reply({ content, flags: EPHEMERAL });
       } catch (replyErr) {
         log.error?.('[discord-roller] could not report error', replyErr);
       }
     }
+  }
+
+  function autocompleteActor(i, worldId) {
+    const snap = snapshotOf(worldId);
+    if (i.commandName === 'request') return resolveActor(snap, String(i.options.get('player')?.value ?? ''), { gmIds }).actor;
+    const pc = i.options.getString('pc');
+    if (pc && isGm(i.user.id)) return actorById(worldId, pc);
+    return resolveActor(snap, i.user.id, { gmIds }).actor;
   }
 
   return {
@@ -280,9 +342,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
     onButton: (i) =>
       guard(i, async () => {
-        const [prefix, action, id] = String(i.customId).split(':');
+        const [prefix, action, id, extra] = String(i.customId).split(':');
         if (prefix !== 'dr' || !buttonHandlers[action]) return;
-        await buttonHandlers[action](i, Number(id));
+        await buttonHandlers[action](i, Number(id), extra);
       }),
 
     onModal: (i) =>
@@ -294,43 +356,37 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         if (!roll) throw new UserError('That roll no longer exists.');
         const raw = String(i.fields.getTextInputValue('dc') ?? '').trim();
         if (!/^\d{1,2}$/.test(raw)) throw new UserError('DC must be a number from 0 to 99.');
-        await i.deferReply({ flags: EPHEMERAL });
-        const dc = Number(raw);
-        const degree = degreeOf(roll.total, dc, roll.natural);
-        const updated = await store.updateRoll(roll.id, { dc, degree });
-        await i.editReply({ content: `DC ${dc}: **${DEGREE_LABELS[degree]}**` });
-        await refreshGmDms(updated);
+        await applyJudgement(i, roll, Number(raw), { dc: Number(raw) });
       }),
 
     onAutocomplete: async (i) => {
       try {
         const focused = i.options.getFocused(true);
         const query = String(focused.value ?? '').toLowerCase();
-        const snapshot = store.getSnapshot();
+        const worldId = worldFor(i, { optional: true });
         let choices = [];
-        const own = () => resolveActor(snapshot, i.user.id, { gmIds }).actor;
         if (focused.name === 'pc') {
-          if (isGm(i.user.id)) choices = (snapshot?.actors ?? []).map((a) => ({ name: a.name, value: a.actorId }));
-        } else if (focused.name === 'stat') {
-          let actor;
-          if (i.commandName === 'request') actor = resolveActor(snapshot, String(i.options.get('player')?.value ?? ''), { gmIds }).actor;
-          else {
-            const pc = i.options.getString('pc');
-            actor = pc && isGm(i.user.id) ? actorById(pc) : own();
+          if (isGm(i.user.id)) choices = (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name, value: a.actorId }));
+        } else {
+          const actor = autocompleteActor(i, worldId);
+          if (focused.name === 'what') {
+            choices = listRollables(actor).map((r) => ({ name: r.name, value: r.key }));
+          } else {
+            const rollable = findRollable(actor, i.options.getString('what'));
+            if (focused.name === 'mode') choices = (rollable?.modes ?? []).map((m) => ({ name: MODE_LABELS[m] ?? m, value: m }));
+            if (focused.name === 'variant' && rollable?.variants?.length) {
+              choices = [{ name: 'Normal', value: '0' }, ...rollable.variants.map((v, idx) => ({ name: v.label, value: String(idx + 1) }))];
+            }
           }
-          choices = actor ? listStats(actor).map((s) => ({ name: s.label, value: s.key })) : [];
-        } else if (focused.name === 'weapon') {
-          const pc = i.options.getString('pc');
-          const actor = pc && isGm(i.user.id) ? actorById(pc) : own();
-          choices = (actor?.strikes ?? []).map((s) => ({ name: s.label, value: s.slug }));
-        } else if (focused.name === 'entry') {
-          const pc = i.options.getString('pc');
-          const actor = pc && isGm(i.user.id) ? actorById(pc) : own();
-          choices = (actor?.spellcasting ?? []).map((e) => ({ name: e.name, value: e.name }));
         }
         await i.respond(choices.filter((c) => c.name.toLowerCase().includes(query)).slice(0, 25));
       } catch (err) {
         log.error?.('[discord-roller] autocomplete failed', err);
+        try {
+          await i.respond([]);
+        } catch {
+          /* interaction expired */
+        }
       }
     },
   };

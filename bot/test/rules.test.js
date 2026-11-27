@@ -199,3 +199,16 @@ test('damagePartial normal and critical', () => {
   assert.equal(c.total, 14);
   assert.match(c.label, /Critical/);
 });
+
+import { parseDamage } from '../src/rules.js';
+
+test('parseDamage splits typed groups, keeps PF2e crit doubling', () => {
+  assert.deepEqual(parseDamage('(1d8 + 4) slashing + 1d6 fire'), [{ formula: '(1d8+4)', type: 'slashing' }, { formula: '1d6', type: 'fire' }]);
+  assert.deepEqual(parseDamage('2 * (1d8 + 1 + 1d4) + 1d10 piercing'), [{ formula: '2*(1d8+1+1d4)+1d10', type: 'piercing' }]);
+});
+
+test('damagePartial handles multi-type damage', () => {
+  const r = damagePartial({ key: 'k', label: 'Flaming Sword', group: 'Attack', damage: { normal: '(1d8 + 4) slashing + 1d6 fire' } }, { rng: () => 0 });
+  assert.equal(r.total, 6);
+  assert.match(r.label, /slashing, fire/);
+});

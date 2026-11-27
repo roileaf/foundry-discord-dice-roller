@@ -8,307 +8,300 @@ import { createStore } from '../src/store.js';
 import { createHandlers, EPHEMERAL } from '../src/handlers.js';
 import { makeClient, makeInteraction } from './fakes.js';
 
-const snapshot = JSON.parse(readFileSync(new URL('./fixtures/snapshot.json', import.meta.url)));
-snapshot.syncedAt = new Date().toISOString();
-const A = '111111111111111111';
-const B = '222222222222222222';
+const worlds = JSON.parse(readFileSync(new URL('./fixtures/worlds.json', import.meta.url)));
+const A = '111111111111111111'; // Valeros in Kingmaker, Korva in Draw Steel
+const B = '222222222222222222'; // Ezren in Kingmaker
+const C = '333333333333333333'; // Blank Sheet in Kingmaker
 const GM = '999999999999999999';
 const GM2 = '888888888888888888';
-const mid = () => 0.5; // d20 -> 11
+const mid = () => 0.5; // d20 -> 11, d10 -> 6, d12 -> 7
 
 let store;
 let client;
 let h;
 
-async function setup({ withSnapshot = true, failDmFor, allowedChannels = null } = {}) {
+async function setup({ withWorlds = true, failDmFor, allowedChannels = null, channelError = null } = {}) {
   store = await createStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-h-')));
-  if (withSnapshot) await store.setSnapshot(structuredClone(snapshot));
-  client = makeClient({ failDmFor });
-  h = createHandlers({ store, gmIds: new Set([GM, GM2]), allowedChannels, rng: mid, client });
+  if (withWorlds) for (const w of worlds) await store.setSnapshot({ ...structuredClone(w), syncedAt: new Date().toISOString() });
+  client = makeClient({ failDmFor, channelError });
+  h = createHandlers({ store, gmIds: new Set([GM, GM2]), allowedChannels, rng: mid, client, log: { warn() {}, error() {} } });
 }
 
-const cmd = (commandName, userId, values = {}, extra = {}) => makeInteraction({ commandName, userId, values, ...extra });
-const btn = (customId, userId) => makeInteraction({ type: 'button', customId, userId });
+const roll = (userId, values = {}, extra = {}) => makeInteraction({ commandName: 'roll', userId, values, channelId: 'kchan', ...extra });
+const cmd = (commandName, userId, values = {}, extra = {}) => makeInteraction({ commandName, userId, values, channelId: 'kchan', ...extra });
+const btn = (customId, userId) => makeInteraction({ type: 'button', customId, userId, channelId: 'dm' });
+const ac = (commandName, userId, values, extra = {}) => makeInteraction({ type: 'autocomplete', commandName, userId, values, channelId: 'kchan', ...extra });
 const isEphemeral = (p) => p.flags === EPHEMERAL;
 const allText = (x) => JSON.stringify(x);
 
 beforeEach(() => setup());
 
-test('player /check posts public embed without DC and DMs each GM once', async () => {
-  const i = cmd('check', A, { stat: 'athletics' });
-  await h.onCommand(i);
-  const reply = i.calls.replies[0];
-  assert.ok(!isEphemeral(reply));
-  assert.match(reply.embeds[0].author.name, /Valeros/);
-  const roll = store.getRoll(1);
-  assert.equal(roll.discordId, A);
-  assert.equal(roll.total, 23);
-  assert.equal(roll.messageId, i._replyId);
-  assert.deepEqual(client.sent.map((s) => s.userId).sort(), [GM, GM2].sort());
-  assert.equal(store.getRoll(1).gmDms.length, 2);
-  const dmButtons = allText(client.sent[0].payload.components);
-  assert.ok(dmButtons.includes('dr:setdc:1'));
-  assert.ok(dmButtons.includes('dr:reveal:1'));
-  assert.ok(dmButtons.includes('🎯') && dmButtons.includes('📢'));
+// --- Review Focus ---
+
+test('RF1: same user rolls in each campaign channel with that campaign PC', async () => {
+  const k = roll(A, { what: 'skill:athletics' });
+  await h.onCommand(k);
+  assert.equal(k.calls.replies[0].embeds[0].author.name, 'Valeros');
+  const d = roll(A, { what: 'test:might' }, { channelId: 'dchan' });
+  await h.onCommand(d);
+  assert.equal(d.calls.replies[0].embeds[0].author.name, 'Korva');
+  assert.equal(store.getRoll(1).worldId, 'kingmaker');
+  assert.equal(store.getRoll(2).worldId, 'draw-steel');
+  assert.deepEqual(store.rollsForImport('kingmaker', 0).map((r) => r.id), [1]);
 });
 
-test('secret /check replies ephemeral with exact text and posts nothing public', async () => {
-  const i = cmd('check', A, { stat: 'perception', secret: true });
+test('RF2: option not valid for the roll is refused, nothing stored', async () => {
+  const i = roll(A, { what: 'skill:athletics', mode: 'edge' });
+  await h.onCommand(i);
+  assert.ok(isEphemeral(i.calls.replies[0]));
+  assert.equal(i.calls.replies[0].content, "That option doesn't apply to this roll.");
+  assert.equal(store.getRoll(1), undefined);
+});
+
+test('RF3: thread uses parent channel campaign; unlinked channel shows its ID', async () => {
+  const t = roll(A, { what: 'ability:spike' }, { channelId: 'thread1', parentId: 'dchan' });
+  await h.onCommand(t);
+  assert.equal(t.calls.replies[0].embeds[0].author.name, 'Korva');
+  const u = roll(A, { what: 'skill:athletics' }, { channelId: 'zzz' });
+  await h.onCommand(u);
+  assert.ok(isEphemeral(u.calls.replies[0]));
+  assert.match(u.calls.replies[0].content, /isn't linked to a campaign/);
+  assert.match(u.calls.replies[0].content, /`zzz`/);
+});
+
+test('RF4: blank sheet → empty autocomplete and a clear message', async () => {
+  const a = ac('roll', C, { __focused: { name: 'what', value: '' } });
+  await h.onAutocomplete(a);
+  assert.deepEqual(a.calls.responds[0], []);
+  const i = roll(C, { what: 'skill:athletics' });
+  await h.onCommand(i);
+  assert.match(i.calls.replies[0].content, /No rolls are synced for this character/);
+});
+
+test('RF5: request survives another campaign syncing; rolls in its own campaign', async () => {
+  await h.onCommand(cmd('request', GM, { player: B, what: 'save:will', dc: 20 }));
+  await store.setSnapshot({ ...structuredClone(worlds[1]), syncedAt: new Date().toISOString() });
+  const press = btn('dr:req:1', B);
+  await h.onButton(press);
+  const r = store.getRoll(1);
+  assert.equal(r.worldId, 'kingmaker');
+  assert.equal(r.actorId, 'ezren');
+  assert.equal(r.outcome, 'Success'); // 11 + 12 = 23 vs 20
+});
+
+// --- Rolling ---
+
+test('public roll hides DC; GMs get a DM with Set DC', async () => {
+  const i = roll(A, { what: 'skill:athletics' });
+  await h.onCommand(i);
+  assert.ok(!isEphemeral(i.calls.replies[0]));
+  assert.equal(store.getRoll(1).total, 23);
+  assert.equal(store.getRoll(1).messageId, i._replyId);
+  assert.deepEqual(client.sent.map((s) => s.userId).sort(), [GM, GM2].sort());
+  assert.ok(allText(client.sent[0].payload.components).includes('dr:setdc:1'));
+  assert.match(client.sent[0].payload.embeds[0].footer.text, /Kingmaker/);
+});
+
+test('secret roll is ephemeral with exact text', async () => {
+  const i = roll(A, { what: 'skill:stealth', secret: true });
   await h.onCommand(i);
   assert.equal(i.calls.replies.length, 1);
-  assert.ok(isEphemeral(i.calls.replies[0]));
   assert.equal(i.calls.replies[0].content, '🤫 Rolled secretly; the GM has the result.');
-  assert.equal(i.calls.replies[0].embeds, undefined);
+  assert.ok(isEphemeral(i.calls.replies[0]));
   assert.equal(store.getRoll(1).secret, true);
-  assert.ok(!allText(client.sent[0].payload.components).includes('dr:reveal'));
 });
 
-test('no snapshot gives friendly ephemeral error', async () => {
-  await setup({ withSnapshot: false });
-  const i = cmd('check', A, { stat: 'athletics' });
+test('no campaigns synced yet → friendly error', async () => {
+  await setup({ withWorlds: false });
+  const i = roll(A, { what: 'skill:athletics' });
   await h.onCommand(i);
-  assert.ok(isEphemeral(i.calls.replies[0]));
   assert.equal(i.calls.replies[0].content, 'No character data yet — your GM needs to open Foundry once with the Discord Roller module enabled.');
 });
 
 test('unlinked user gets their ID', async () => {
-  const i = cmd('check', '444444444444444444', { stat: 'athletics' });
+  const i = roll('444444444444444444', { what: 'skill:athletics' });
   await h.onCommand(i);
-  assert.equal(i.calls.replies[0].content, "You're not linked to a character. Ask your GM to link Discord ID `444444444444444444`.");
+  assert.equal(i.calls.replies[0].content, "You're not linked to a character in this campaign. Ask your GM to link Discord ID `444444444444444444`.");
 });
 
-test('GM DM failure does not block the roll', async () => {
-  await setup({ failDmFor: new Set([GM]) });
-  const i = cmd('check', A, { stat: 'athletics' });
-  await h.onCommand(i);
-  assert.ok(!isEphemeral(i.calls.replies[0]));
-  assert.ok(store.getRoll(1));
-  assert.deepEqual(client.sent.map((s) => s.userId), [GM2]);
-});
-
-test('GM can roll as any PC with pc option; player cannot', async () => {
-  const g = cmd('check', GM, { stat: 'arcana', pc: 'actorB' });
+test('GM can roll as any PC; player cannot', async () => {
+  const g = roll(GM, { what: 'save:will', pc: 'ezren' });
   await h.onCommand(g);
-  assert.match(g.calls.replies[0].embeds[0].author.name, /Ezren/);
-  const p = cmd('check', A, { stat: 'arcana', pc: 'actorB' });
+  assert.equal(g.calls.replies[0].embeds[0].author.name, 'Ezren');
+  const p = roll(A, { what: 'save:will', pc: 'ezren' });
   await h.onCommand(p);
-  assert.ok(isEphemeral(p.calls.replies[0]));
   assert.match(p.calls.replies[0].content, /Only GMs/);
 });
 
-test('/strike posts damage buttons; only roller can press them', async () => {
-  const i = cmd('strike', A, { weapon: 'longsword', map: 2 });
-  await h.onCommand(i);
-  assert.equal(store.getRoll(1).total, 19);
-  const comps = allText(i.calls.replies[0].components);
-  assert.ok(comps.includes('dr:dmg:1') && comps.includes('dr:crit:1'));
-  const other = btn('dr:dmg:1', B);
-  await h.onButton(other);
-  assert.ok(isEphemeral(other.calls.replies[0]));
-  const mine = btn('dr:crit:1', A);
-  await h.onButton(mine);
-  assert.ok(!isEphemeral(mine.calls.replies[0]));
-  assert.equal(store.getRoll(2).kind, 'critical');
-});
-
-test('/r free roll is public and stored; bad formula is ephemeral', async () => {
-  const i = cmd('r', A, { formula: '2d6+1' });
+test('DM failure does not block the roll', async () => {
+  await setup({ failDmFor: new Set([GM]) });
+  const i = roll(A, { what: 'skill:athletics' });
   await h.onCommand(i);
   assert.ok(!isEphemeral(i.calls.replies[0]));
-  assert.equal(store.getRoll(1).kind, 'free');
-  assert.equal(client.sent.length, 0);
-  const bad = cmd('r', A, { formula: '1000d1000' });
-  await h.onCommand(bad);
-  assert.ok(isEphemeral(bad.calls.replies[0]));
-  assert.match(bad.calls.replies[0].content, /^Bad formula/);
+  assert.deepEqual(client.sent.map((s) => s.userId), [GM2]);
 });
 
-test('/request flow: GM only, target only, DC hidden, degree to GM', async () => {
-  const p = cmd('request', A, { player: B, stat: 'arcana', dc: 20 });
-  await h.onCommand(p);
-  assert.ok(isEphemeral(p.calls.replies[0]));
-
-  const g = cmd('request', GM, { player: B, stat: 'arcana', dc: 20 });
-  await h.onCommand(g);
-  const post = g.calls.replies[0];
-  assert.ok(!isEphemeral(post));
-  assert.ok(allText(post.components).includes('dr:req:1'));
-  assert.ok(!allText(post).includes('20'));
-
-  const wrong = btn('dr:req:1', A);
-  await h.onButton(wrong);
-  assert.ok(isEphemeral(wrong.calls.replies[0]));
-
-  const right = btn('dr:req:1', B);
-  await h.onButton(right);
-  const roll = store.getRoll(1);
-  assert.equal(roll.dc, 20);
-  assert.equal(roll.degree, 2); // 11 + 14 = 25 vs 20
-  assert.equal(roll.requestId, 1);
-  assert.ok(!allText(right.calls.replies[0]).includes('Success'));
-  assert.deepEqual(right.calls.messageEdits[0].components, []);
-  const dm = client.sent.find((s) => s.userId === GM);
-  assert.ok(allText(dm.payload.embeds).includes('Success'));
-  assert.ok(!allText(dm.payload.components).includes('dr:setdc'));
-
-  const again = btn('dr:req:1', B);
-  await h.onButton(again);
-  assert.ok(isEphemeral(again.calls.replies[0]));
-  assert.equal(store.getRoll(2), undefined);
-});
-
-test('Set DC modal computes degree and edits GM DMs; reveal posts outcome only', async () => {
-  await h.onCommand(cmd('check', A, { stat: 'athletics' }));
-
-  const notGm = btn('dr:setdc:1', A);
-  await h.onButton(notGm);
-  assert.equal(notGm.calls.modals.length, 0);
-
-  const open = btn('dr:setdc:1', GM);
-  await h.onButton(open);
-  assert.equal(open.calls.modals[0].custom_id, 'dr:dc:1');
-
-  const early = btn('dr:reveal:1', GM);
-  await h.onButton(early);
-  assert.match(early.calls.replies[0].content, /Set a DC first/);
-
-  const submit = makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '20' } });
-  await h.onModal(submit);
-  assert.equal(store.getRoll(1).degree, 2);
-  assert.equal(client.edits.length, 2);
-  assert.ok(allText(client.edits[0].payload).includes('Success'));
-
-  const reveal = btn('dr:reveal:1', GM);
-  await h.onButton(reveal);
-  const posted = client.channelMessages[0];
-  assert.equal(posted.channelId, 'chan1');
-  assert.equal(posted.payload.content, 'Outcome: Success');
-  assert.ok(!allText(posted.payload).includes('20'));
-  assert.equal(store.getRoll(1).revealed, true);
-});
-
-test('bad DC in modal is rejected', async () => {
-  await h.onCommand(cmd('check', A, { stat: 'athletics' }));
-  const submit = makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: 'abc' } });
-  await h.onModal(submit);
-  assert.ok(isEphemeral(submit.calls.replies[0]));
-  assert.equal(store.getRoll(1).dc, undefined);
-});
-
-test('allowed channels restrict commands, threads inherit parent', async () => {
-  await setup({ allowedChannels: new Set(['ok']) });
-  const blocked = cmd('check', A, { stat: 'athletics' }, { channelId: 'other' });
-  await h.onCommand(blocked);
-  assert.ok(isEphemeral(blocked.calls.replies[0]));
-  const thread = cmd('check', A, { stat: 'athletics' }, { channelId: 'thread1', parentId: 'ok' });
-  await h.onCommand(thread);
-  assert.ok(!isEphemeral(thread.calls.replies[0]));
-});
-
-test('/link shows ID and PC', async () => {
-  const i = cmd('link', A);
-  await h.onCommand(i);
-  assert.ok(isEphemeral(i.calls.replies[0]));
-  assert.match(i.calls.replies[0].content, /111111111111111111/);
-  assert.match(i.calls.replies[0].content, /Valeros/);
-});
-
-test('/spell dc shows DC without storing a roll', async () => {
-  const i = cmd('spell', B, { mode: 'dc' });
+test('info rule shows the value and stores nothing', async () => {
+  const i = roll(A, { what: 'spelldc:arcane' });
   await h.onCommand(i);
   assert.ok(allText(i.calls.replies[0]).includes('23'));
   assert.equal(store.getRoll(1), undefined);
 });
 
-test('autocomplete stats for caller PC', async () => {
-  const i = makeInteraction({ type: 'autocomplete', commandName: 'check', userId: A, values: { __focused: { name: 'stat', value: 'ath' } } });
-  await h.onAutocomplete(i);
-  assert.deepEqual(i.calls.responds[0], [{ name: 'Athletics', value: 'athletics' }]);
+test('flat check result is public, no GM DC step', async () => {
+  const i = roll(A, { what: 'flat:11' });
+  await h.onCommand(i);
+  assert.match(i.calls.replies[0].embeds[0].description, /Success \(DC 11\)/);
+  assert.ok(!allText(client.sent[0].payload.components).includes('dr:setdc'));
 });
 
-test('autocomplete pc lists all PCs for GM only', async () => {
-  const g = makeInteraction({ type: 'autocomplete', commandName: 'check', userId: GM, values: { __focused: { name: 'pc', value: '' } } });
-  await h.onAutocomplete(g);
-  assert.equal(g.calls.responds[0].length, 2);
-  const p = makeInteraction({ type: 'autocomplete', commandName: 'check', userId: A, values: { __focused: { name: 'pc', value: '' } } });
-  await h.onAutocomplete(p);
-  assert.deepEqual(p.calls.responds[0], []);
+test('variant option uses MAP modifier', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword', variant: '1' }));
+  assert.equal(store.getRoll(1).total, 11 + 8);
+  assert.equal(store.getRoll(1).variantLabel, 'MAP 2');
 });
 
-test('reveal defers, posts once even when clicked twice', async () => {
-  await h.onCommand(cmd('check', A, { stat: 'athletics' }));
-  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '20' } }));
-  const first = btn('dr:reveal:1', GM);
-  await h.onButton(first);
-  assert.equal(first.calls.defers.length, 1);
-  assert.equal(first.calls.edits[0].content, 'Posted: Outcome: Success');
-  const second = btn('dr:reveal:1', GM2);
-  await h.onButton(second);
-  assert.equal(client.channelMessages.length, 1);
-  assert.match(allText(second.calls.edits[0] ?? second.calls.replies[0]), /already revealed/i);
+test('damage buttons: owner and GM yes, others no; critical works', async () => {
+  const i = roll(A, { what: 'strike:longsword' });
+  await h.onCommand(i);
+  const comps = allText(i.calls.replies[0].components);
+  assert.ok(comps.includes('dr:dmg:1') && comps.includes('dr:crit:1'));
+  const other = btn('dr:dmg:1', B);
+  await h.onButton(other);
+  assert.ok(isEphemeral(other.calls.replies[0]));
+  const gm = btn('dr:dmg:1', GM);
+  await h.onButton(gm);
+  assert.equal(store.getRoll(2).kind, 'damage');
+  const crit = btn('dr:crit:1', A);
+  await h.onButton(crit);
+  assert.equal(store.getRoll(3).kind, 'critical');
+  assert.equal(store.getRoll(3).worldId, 'kingmaker');
 });
 
-test('set DC modal defers before editing DMs', async () => {
-  await h.onCommand(cmd('check', A, { stat: 'athletics' }));
+test('Set DC → outcome in DMs; Reveal posts outcome only, once', async () => {
+  await h.onCommand(roll(A, { what: 'skill:athletics' }));
+  const early = btn('dr:reveal:1', GM);
+  await h.onButton(early);
+  assert.match(early.calls.replies[0].content, /Set a DC first/);
+  const open = btn('dr:setdc:1', GM);
+  await h.onButton(open);
+  assert.equal(open.calls.modals[0].custom_id, 'dr:dc:1');
+  const notGm = btn('dr:setdc:1', A);
+  await h.onButton(notGm);
+  assert.equal(notGm.calls.modals.length, 0);
   const submit = makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '20' } });
   await h.onModal(submit);
-  assert.equal(submit.calls.defers.length, 1);
-  assert.match(submit.calls.edits[0].content, /Success/);
+  assert.equal(store.getRoll(1).outcome, 'Success');
+  assert.equal(client.edits.length, 2);
+  assert.ok(allText(client.edits[0].payload).includes('Success'));
+  const reveal = btn('dr:reveal:1', GM);
+  await h.onButton(reveal);
+  assert.equal(client.channelMessages[0].payload.content, 'Outcome: Success');
+  assert.ok(!allText(client.channelMessages[0].payload).includes('20'));
+  const again = btn('dr:reveal:1', GM2);
+  await h.onButton(again);
+  assert.equal(client.channelMessages.length, 1);
 });
 
-test('GM can roll /spell as any PC; player cannot', async () => {
-  const g = cmd('spell', GM, { mode: 'attack', pc: 'actorB' });
-  await h.onCommand(g);
-  assert.ok(!isEphemeral(g.calls.replies[0]));
-  assert.match(g.calls.replies[0].embeds[0].author.name, /Ezren/);
-  const p = cmd('spell', A, { mode: 'dc', pc: 'actorB' });
+test('Draw Steel test: GM sets difficulty from the DM', async () => {
+  await h.onCommand(roll(A, { what: 'test:might' }, { channelId: 'dchan' }));
+  assert.ok(allText(client.sent[0].payload.components).includes('dr:diff:1:hard'));
+  const player = btn('dr:diff:1:hard', A);
+  await h.onButton(player);
+  assert.ok(isEphemeral(player.calls.replies[0]));
+  const gm = btn('dr:diff:1:hard', GM);
+  await h.onButton(gm);
+  const r = store.getRoll(1);
+  assert.equal(r.difficulty, 'hard');
+  assert.equal(r.outcome, 'Failure'); // 6+6+2 = 14 → tier 2 → hard: failure
+  assert.match(gm.calls.edits[0].content, /Failure/);
+});
+
+test('Draw Steel ability: tier is public, no GM judging buttons', async () => {
+  const i = roll(A, { what: 'ability:spike' }, { channelId: 'dchan' });
+  await h.onCommand(i);
+  assert.match(i.calls.replies[0].embeds[0].description, /Tier 2 — 4 damage/);
+  assert.deepEqual(client.sent[0].payload.components, []);
+});
+
+test('request: GM only, target or GM can press, DC hidden, only once', async () => {
+  const p = cmd('request', A, { player: B, what: 'save:will', dc: 20 });
   await h.onCommand(p);
   assert.ok(isEphemeral(p.calls.replies[0]));
-});
-
-test('GM can press damage buttons on a player strike', async () => {
-  await h.onCommand(cmd('strike', A, { weapon: 'longsword' }));
-  const g = btn('dr:dmg:1', GM);
-  await h.onButton(g);
-  assert.ok(!isEphemeral(g.calls.replies[0]));
-  assert.equal(store.getRoll(2).kind, 'damage');
-  assert.equal(store.getRoll(2).actorId, 'actorA');
-});
-
-test('GM entry autocomplete follows pc option', async () => {
-  const i = makeInteraction({ type: 'autocomplete', commandName: 'spell', userId: GM, values: { pc: 'actorB', __focused: { name: 'entry', value: '' } } });
-  await h.onAutocomplete(i);
-  assert.deepEqual(i.calls.responds[0], [{ name: 'Arcane Prepared', value: 'Arcane Prepared' }]);
-});
-
-test('/spell command definition has a pc option', async () => {
-  const { commands } = await import('../src/commands.js');
-  assert.ok(commands.find((c) => c.name === 'spell').options.some((o) => o.name === 'pc'));
-});
-
-test('GM can press a request Roll button for the player', async () => {
-  await h.onCommand(cmd('request', GM, { player: B, stat: 'arcana', dc: 20 }));
-  const g = btn('dr:req:1', GM2);
-  await h.onButton(g);
-  assert.ok(!isEphemeral(g.calls.replies[0]));
-  const roll = store.getRoll(1);
-  assert.equal(roll.actorId, 'actorB');
-  assert.equal(roll.degree, 2);
+  const g = cmd('request', GM, { player: B, what: 'save:will', dc: 20 });
+  await h.onCommand(g);
+  assert.ok(!allText(g.calls.replies[0]).includes('20'));
+  assert.ok(allText(g.calls.replies[0].components).includes('dr:req:1'));
+  const wrong = btn('dr:req:1', A);
+  await h.onButton(wrong);
+  assert.ok(isEphemeral(wrong.calls.replies[0]));
+  const gm = btn('dr:req:1', GM2);
+  await h.onButton(gm);
+  assert.equal(store.getRoll(1).actorId, 'ezren');
   const again = btn('dr:req:1', B);
   await h.onButton(again);
   assert.match(again.calls.replies[0].content, /already rolled/);
 });
 
-test('reveal without channel access explains the permission problem and stays unrevealed', async () => {
-  store = await createStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-h-')));
-  await store.setSnapshot(structuredClone(snapshot));
-  client = makeClient({ channelError: Object.assign(new Error('Missing Access'), { code: 50001 }) });
-  h = createHandlers({ store, gmIds: new Set([GM, GM2]), rng: mid, client, log: { warn() {}, error() {} } });
-  await h.onCommand(cmd('check', A, { stat: 'athletics' }));
+test('/r free roll stored with campaign, no GM DM; bad formula ephemeral', async () => {
+  const i = cmd('r', A, { formula: '2d6+1' });
+  await h.onCommand(i);
+  assert.equal(store.getRoll(1).worldId, 'kingmaker');
+  assert.equal(client.sent.length, 0);
+  const bad = cmd('r', A, { formula: '1000d1000' });
+  await h.onCommand(bad);
+  assert.match(bad.calls.replies[0].content, /^Bad formula/);
+});
+
+test('/link shows user ID, channel ID and PC in this campaign', async () => {
+  const i = cmd('link', A, {}, { channelId: 'dchan' });
+  await h.onCommand(i);
+  assert.ok(isEphemeral(i.calls.replies[0]));
+  assert.match(i.calls.replies[0].content, /111111111111111111/);
+  assert.match(i.calls.replies[0].content, /dchan/);
+  assert.match(i.calls.replies[0].content, /Korva/);
+});
+
+test('autocomplete: what, mode, variant, pc', async () => {
+  const what = ac('roll', A, { __focused: { name: 'what', value: 'ath' } });
+  await h.onAutocomplete(what);
+  assert.deepEqual(what.calls.responds[0], [{ name: 'Skill: Athletics', value: 'skill:athletics' }]);
+  const mode = ac('roll', A, { what: 'test:might', __focused: { name: 'mode', value: '' } }, { channelId: 'dchan' });
+  await h.onAutocomplete(mode);
+  assert.deepEqual(mode.calls.responds[0].map((c) => c.value), ['edge', 'bane', 'double-edge', 'double-bane']);
+  const variant = ac('roll', A, { what: 'strike:longsword', __focused: { name: 'variant', value: '' } });
+  await h.onAutocomplete(variant);
+  assert.deepEqual(variant.calls.responds[0], [{ name: 'Normal', value: '0' }, { name: 'MAP 2', value: '1' }, { name: 'MAP 3', value: '2' }]);
+  const pcPlayer = ac('roll', A, { __focused: { name: 'pc', value: '' } });
+  await h.onAutocomplete(pcPlayer);
+  assert.deepEqual(pcPlayer.calls.responds[0], []);
+  const pcGm = ac('roll', GM, { __focused: { name: 'pc', value: '' } });
+  await h.onAutocomplete(pcGm);
+  assert.equal(pcGm.calls.responds[0].length, 3);
+});
+
+test('request autocomplete lists the target player rollables', async () => {
+  const i = ac('request', GM, { player: B, __focused: { name: 'what', value: '' } });
+  await h.onAutocomplete(i);
+  assert.deepEqual(i.calls.responds[0], [{ name: 'Save: Will', value: 'save:will' }]);
+});
+
+test('allowed channels restrict commands, threads inherit parent', async () => {
+  await setup({ allowedChannels: new Set(['kchan']) });
+  const blocked = roll(A, { what: 'ability:spike' }, { channelId: 'dchan' });
+  await h.onCommand(blocked);
+  assert.ok(isEphemeral(blocked.calls.replies[0]));
+  const thread = roll(A, { what: 'skill:athletics' }, { channelId: 't', parentId: 'kchan' });
+  await h.onCommand(thread);
+  assert.ok(!isEphemeral(thread.calls.replies[0]));
+});
+
+test('reveal blocked by permissions explains why and stays unrevealed', async () => {
+  await setup({ channelError: Object.assign(new Error('Missing Access'), { code: 50001 }) });
+  await h.onCommand(roll(A, { what: 'skill:athletics' }));
   await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '20' } }));
   const r = btn('dr:reveal:1', GM);
   await h.onButton(r);
   assert.match(r.calls.edits.at(-1).content, /can't post in that channel/);
-  assert.match(r.calls.edits.at(-1).content, /Read Message History/);
   assert.equal(store.getRoll(1).revealed, false);
 });

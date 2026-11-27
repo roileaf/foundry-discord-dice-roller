@@ -1,7 +1,5 @@
-const SAVES = ['fortitude', 'reflex', 'will'];
-
 /**
- * Find which PC a Discord user may roll as.
+ * Find which PC a Discord user may roll as within one world's snapshot.
  * GMs may pass pcActorId to roll as any synced PC.
  */
 export function resolveActor(snapshot, discordId, { gmIds, pcActorId } = {}) {
@@ -16,21 +14,13 @@ export function resolveActor(snapshot, discordId, { gmIds, pcActorId } = {}) {
   return actor ? { actor } : { error: 'not-linked' };
 }
 
-export function getStat(actor, key) {
-  if (!actor || !key) return null;
-  let stat;
-  if (key === 'perception') stat = actor.perception;
-  else if (SAVES.includes(key)) stat = actor.saves?.[key];
-  else stat = actor.skills?.[key];
-  return stat ? { key, label: stat.label, mod: stat.mod } : null;
+export function findRollable(actor, key) {
+  return (actor?.rollables ?? []).find((r) => r.key === key) ?? null;
 }
 
-export function listStats(actor) {
-  const out = [];
-  if (actor.perception) out.push({ key: 'perception', label: actor.perception.label });
-  for (const k of SAVES) if (actor.saves?.[k]) out.push({ key: k, label: actor.saves[k].label });
-  for (const [k, s] of Object.entries(actor.skills ?? {})) out.push({ key: k, label: s.label });
-  return out;
+/** Autocomplete choices: { key, name: "Group: Label" }. */
+export function listRollables(actor) {
+  return (actor?.rollables ?? []).map((r) => ({ key: r.key, name: `${r.group}: ${r.label}` }));
 }
 
 export function snapshotAgeDays(snapshot, now = Date.now()) {

@@ -1,6 +1,34 @@
 import { rollFormula, evaluateExpression } from './dice.js';
 import { degreeOf, DEGREE_LABELS } from './degree.js';
-import { parseDamage } from './rolls.js';
+const DAMAGE_TOKEN = /\d*d\d+(?:k[hl]\d*)?|\d+|[+\-*()]|[a-z]+/gi;
+const isWord = (tok) => /^[a-z]+$/i.test(tok) && !/^\d*d\d+/i.test(tok);
+
+/**
+ * Split a damage string into typed groups, e.g.
+ * "2 * (1d8 + 1 + 1d4) + 1d10 piercing + 1d6 fire" → [{formula:"2*(1d8+1+1d4)+1d10", type:"piercing"}, {formula:"1d6", type:"fire"}].
+ */
+export function parseDamage(text) {
+  const tokens = String(text ?? '').replace(/[{}\[\],]/g, ' ').match(DAMAGE_TOKEN) ?? [];
+  const groups = [];
+  let current = null;
+  for (const tok of tokens) {
+    if (isWord(tok)) {
+      if (current) current.type = current.type ? `${current.type} ${tok}` : tok;
+      continue;
+    }
+    // A "+" right after a type word joins two typed groups; it isn't part of either formula.
+    if (current?.type && (tok === '+' || tok === '-')) {
+      current = null;
+      continue;
+    }
+    if (!current || current.type) {
+      current = { formula: '', type: '' };
+      groups.push(current);
+    }
+    current.formula += tok;
+  }
+  return groups.map((g) => ({ formula: g.formula.replace(/[+\-*]+$/, ''), type: g.type })).filter((g) => /\d/.test(g.formula));
+}
 
 export const RULES = new Set(['pf2e-degrees', 'flat', 'pass-fail', 'dnd5e-death-save', 'ds-tiers', 'duality', 'duality-reaction', 'damage', 'total', 'info']);
 export const MODES = new Set(['advantage', 'disadvantage', 'edge', 'bane', 'double-edge', 'double-bane']);

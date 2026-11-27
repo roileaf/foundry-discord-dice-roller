@@ -1,0 +1,67 @@
+[
+  {
+    "version": 2,
+    "worldId": "kingmaker",
+    "worldTitle": "Kingmaker",
+    "system": "pf2e",
+    "syncedAt": "2026-11-27T10:00:00.000Z",
+    "channels": ["kchan"],
+    "mappings": [],
+    "actors": [
+      {
+        "actorId": "valeros",
+        "name": "Valeros",
+        "img": "http://x/valeros.webp",
+        "ownerDiscordId": "111111111111111111",
+        "rollables": [
+          { "key": "skill:athletics", "label": "Athletics", "group": "Skill", "dice": "d20", "mod": 12, "rule": "pf2e-degrees", "modes": [] },
+          { "key": "skill:stealth", "label": "Stealth", "group": "Skill", "dice": "d20", "mod": 7, "rule": "pf2e-degrees", "modes": [] },
+          {
+            "key": "strike:longsword", "label": "Longsword", "group": "Attack", "dice": "d20", "mod": 13, "rule": "pf2e-degrees", "modes": [],
+            "variants": [{ "label": "MAP 2", "mod": 8 }, { "label": "MAP 3", "mod": 3 }],
+            "damage": { "normal": "1d8+4 slashing", "critical": "2 * (1d8 + 4) slashing" }
+          },
+          { "key": "spelldc:arcane", "label": "Arcane Spell DC", "group": "Spell", "dice": "", "mod": 23, "rule": "info", "modes": [] },
+          { "key": "flat:11", "label": "Flat Check (DC 11)", "group": "Other", "dice": "d20", "mod": 0, "rule": "flat", "modes": [], "dc": 11 }
+        ]
+      },
+      {
+        "actorId": "ezren",
+        "name": "Ezren",
+        "img": null,
+        "ownerDiscordId": "222222222222222222",
+        "rollables": [
+          { "key": "save:will", "label": "Will", "group": "Save", "dice": "d20", "mod": 12, "rule": "pf2e-degrees", "modes": [] }
+        ]
+      },
+      {
+        "actorId": "blank",
+        "name": "Blank Sheet",
+        "img": null,
+        "ownerDiscordId": "333333333333333333",
+        "rollables": []
+      }
+    ]
+  },
+  {
+    "version": 2,
+    "worldId": "draw-steel",
+    "worldTitle": "Draw Steel",
+    "system": "draw-steel",
+    "syncedAt": "2026-11-27T10:00:00.000Z",
+    "channels": ["dchan"],
+    "mappings": [],
+    "actors": [
+      {
+        "actorId": "hero",
+        "name": "Korva",
+        "img": null,
+        "ownerDiscordId": "111111111111111111",
+        "rollables": [
+          { "key": "test:might", "label": "Might Test", "group": "Test", "dice": "2d10", "mod": 2, "rule": "ds-tiers", "modes": ["edge", "bane", "double-edge", "double-bane"], "test": true },
+          { "key": "ability:spike", "label": "Mind Spike", "group": "Ability", "dice": "2d10", "mod": 2, "rule": "ds-tiers", "modes": ["edge", "bane", "double-edge", "double-bane"], "tiers": ["2 damage", "4 damage", "6 damage"] }
+        ]
+      }
+    ]
+  }
+]

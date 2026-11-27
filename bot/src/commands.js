@@ -1,42 +1,22 @@
-// Slash command definitions (raw Discord API JSON).
+// Slash command definitions (raw Discord API JSON). Same for every game system.
 const STRING = 3;
 const INTEGER = 4;
 const BOOLEAN = 5;
 const USER = 6;
 
-const pcOption = { type: STRING, name: 'pc', description: 'GM only: roll as this PC', autocomplete: true };
-const modifierOption = { type: INTEGER, name: 'modifier', description: 'Extra situational bonus/penalty, e.g. 2 or -1', min_value: -20, max_value: 20 };
 const secretOption = { type: BOOLEAN, name: 'secret', description: 'Only the GM sees the result' };
 
 export const commands = [
   {
-    name: 'check',
-    description: 'Roll a skill, save, Perception or Lore check for your character',
+    name: 'roll',
+    description: "Roll anything your character can roll (skills, saves, attacks, abilities, …)",
     options: [
-      { type: STRING, name: 'stat', description: 'What to roll', required: true, autocomplete: true },
-      modifierOption,
+      { type: STRING, name: 'what', description: 'What to roll', required: true, autocomplete: true },
+      { type: STRING, name: 'mode', description: 'Advantage, edge, bane…  (only options that fit this roll)', autocomplete: true },
+      { type: STRING, name: 'variant', description: 'Attack variant, e.g. MAP 2 / MAP 3', autocomplete: true },
+      { type: INTEGER, name: 'modifier', description: 'Extra situational bonus/penalty, e.g. 2 or -1', min_value: -20, max_value: 20 },
       secretOption,
-      pcOption,
-    ],
-  },
-  {
-    name: 'strike',
-    description: 'Roll a Strike with one of your weapons',
-    options: [
-      { type: STRING, name: 'weapon', description: 'Weapon or attack', required: true, autocomplete: true },
-      { type: INTEGER, name: 'map', description: 'Attack number this turn (multiple attack penalty)', choices: [1, 2, 3].map((n) => ({ name: String(n), value: n })) },
-      modifierOption,
-      pcOption,
-    ],
-  },
-  {
-    name: 'spell',
-    description: 'Roll a spell attack or show your spell DC',
-    options: [
-      { type: STRING, name: 'mode', description: 'Attack roll or DC', required: true, choices: [{ name: 'attack', value: 'attack' }, { name: 'dc', value: 'dc' }] },
-      { type: STRING, name: 'entry', description: 'Spellcasting entry (default: first)', autocomplete: true },
-      modifierOption,
-      pcOption,
+      { type: STRING, name: 'pc', description: 'GM only: roll as this PC', autocomplete: true },
     ],
   },
   {
@@ -49,10 +29,10 @@ export const commands = [
     description: 'GM only: ask a player to roll, with a hidden DC',
     options: [
       { type: USER, name: 'player', description: 'Who should roll', required: true },
-      { type: STRING, name: 'stat', description: 'What they roll', required: true, autocomplete: true },
-      { type: INTEGER, name: 'dc', description: 'Hidden DC', min_value: 0, max_value: 99 },
+      { type: STRING, name: 'what', description: 'What they roll', required: true, autocomplete: true },
+      { type: INTEGER, name: 'dc', description: 'Hidden DC / Difficulty', min_value: 0, max_value: 99 },
       secretOption,
     ],
   },
-  { name: 'link', description: 'Show your Discord ID and linked character' },
+  { name: 'link', description: 'Show your Discord ID, this channel ID and your linked character' },
 ];
