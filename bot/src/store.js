@@ -1,0 +1,104 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const PRUNE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+
+function emptyData() {
+  return { snapshot: null, nextRollId: 1, nextRequestId: 1, rolls: [], requests: [] };
+}
+
+async function renameWithRetry(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fs.rename(from, to);
+    } catch (err) {
+      // Windows can briefly lock the target (antivirus, indexer).
+      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
+      await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
+    }
+  }
+}
+
+/** JSON-file store. All mutations persist atomically (write temp + rename), serialized. */
+export async function createStore(dataDir) {
+  await fs.mkdir(dataDir, { recursive: true });
+  const file = path.join(dataDir, 'store.json');
+  let data;
+  try {
+    data = { ...emptyData(), ...JSON.parse(await fs.readFile(file, 'utf8')) };
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    data = emptyData();
+  }
+
+  let chain = Promise.resolve();
+  let tmpCounter = 0;
+  function persist() {
+    const json = JSON.stringify(data);
+    const next = chain.then(async () => {
+      const tmp = `${file}.${process.pid}.${tmpCounter++}.tmp`;
+      await fs.writeFile(tmp, json);
+      await renameWithRetry(tmp, file);
+    });
+    chain = next.catch(() => {});
+    return next;
+  }
+
+  const findRoll = (id) => data.rolls.find((r) => r.id === Number(id));
+  const findRequest = (id) => data.requests.find((r) => r.id === Number(id));
+
+  return {
+    getSnapshot: () => data.snapshot,
+    async setSnapshot(snapshot) {
+      data.snapshot = snapshot;
+      await persist();
+    },
+
+    async addRoll(partial) {
+      const roll = { revealed: false, gmDms: [], ...partial, id: data.nextRollId++, at: new Date().toISOString(), imported: false };
+      data.rolls.push(roll);
+      await persist();
+      return roll;
+    },
+    getRoll: (id) => findRoll(id),
+    async updateRoll(id, patch) {
+      const roll = findRoll(id);
+      if (!roll) throw new Error(`No roll ${id}`);
+      Object.assign(roll, patch);
+      if (roll.imported) roll.updatedAfterImport = true;
+      await persist();
+      return roll;
+    },
+    rollsForImport(afterId) {
+      const after = Number(afterId) || 0;
+      return data.rolls.filter((r) => r.id > after || r.updatedAfterImport).sort((a, b) => a.id - b.id);
+    },
+    async ack(upToId) {
+      const upTo = Number(upToId);
+      for (const r of data.rolls) {
+        if (r.id <= upTo) {
+          r.imported = true;
+          r.updatedAfterImport = false;
+        }
+      }
+      const cutoff = Date.now() - PRUNE_AFTER_MS;
+      data.rolls = data.rolls.filter((r) => !(r.imported && Date.parse(r.at) < cutoff));
+      await persist();
+    },
+
+    async addRequest(partial) {
+      const request = { ...partial, id: data.nextRequestId++ };
+      data.requests.push(request);
+      await persist();
+      return request;
+    },
+    getRequest: (id) => findRequest(id),
+    async updateRequest(id, patch) {
+      const request = findRequest(id);
+      if (!request) throw new Error(`No request ${id}`);
+      Object.assign(request, patch);
+      await persist();
+      return request;
+    },
+  };
+}
