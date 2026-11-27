@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
 const DISCORD_VARS = ['DISCORD_TOKEN', 'DISCORD_CLIENT_ID', 'DISCORD_GUILD_ID'];
 const SERVER_VARS = ['FOUNDRY_TOKEN', 'FOUNDRY_ORIGIN', 'GM_DISCORD_IDS'];
 
@@ -19,6 +22,21 @@ export function loadConfig(env = process.env, { registerOnly = false } = {}) {
     port: Number(env.PORT) || 8787,
     dataDir: env.DATA_DIR || './data',
   };
+}
+
+/**
+ * True if `dir` is inside a Foundry module folder (an ancestor has module.json).
+ * Foundry serves module folders over HTTP, so .env and data/ would be public there.
+ */
+export function insideFoundryModule(dir, exists = existsSync) {
+  let current = path.resolve(dir);
+  for (let i = 0; i < 4; i++) {
+    if (exists(path.join(current, 'module.json'))) return true;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return false;
 }
 
 /** Load ./.env into process.env if present (Node >= 20.12). */

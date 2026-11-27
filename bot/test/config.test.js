@@ -40,3 +40,11 @@ test('register-only config needs only Discord vars', () => {
   const c = loadConfig({ DISCORD_TOKEN: 't', DISCORD_CLIENT_ID: 'c', DISCORD_GUILD_ID: 'g' }, { registerOnly: true });
   assert.equal(c.discordToken, 't');
 });
+
+import { insideFoundryModule } from '../src/config.js';
+
+test('detects running inside a Foundry module folder', () => {
+  const exists = (p) => p.split('\\').join('/').replace(/^[A-Za-z]:/, '') === '/foundry/Data/modules/pf2e-discord-roller/module.json';
+  assert.equal(insideFoundryModule('/foundry/Data/modules/pf2e-discord-roller/bot', exists), true);
+  assert.equal(insideFoundryModule('/srv/discord-roller-bot', exists), false);
+});

@@ -18,8 +18,10 @@ The bot has to run on something that stays on, such as a small VPS, Fly.io, Rail
 
 ## 2. Configure
 
+> **Run the bot from a copy outside Foundry's Data folder.** Foundry serves every file in a module folder over HTTP, so a `.env` or `data/` folder left there would be downloadable by anyone who can reach your Foundry. The bot refuses to start inside a module folder.
+
 ```bash
-cd bot
+cp -r bot ~/discord-roller-bot && cd ~/discord-roller-bot
 cp .env.example .env    # then fill it in
 npm install
 npm run register        # registers the slash commands in your server

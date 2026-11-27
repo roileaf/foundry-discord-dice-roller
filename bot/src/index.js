@@ -1,8 +1,17 @@
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import { loadConfig, loadDotEnv } from './config.js';
+import { loadConfig, loadDotEnv, insideFoundryModule } from './config.js';
 import { createStore } from './store.js';
 import { buildServer } from './http.js';
 import { createHandlers } from './handlers.js';
+
+if (insideFoundryModule(process.cwd()) && process.env.ALLOW_INSIDE_FOUNDRY !== '1') {
+  console.error(
+    '[discord-roller] Refusing to start: this folder is inside a Foundry module, and Foundry serves module files publicly ' +
+      '(your .env token and data/ would be downloadable). Copy the bot/ folder somewhere outside Foundry\'s Data folder and run it there. ' +
+      '(Set ALLOW_INSIDE_FOUNDRY=1 to override, e.g. for local testing with no secrets.)',
+  );
+  process.exit(1);
+}
 
 loadDotEnv();
 const config = loadConfig();
