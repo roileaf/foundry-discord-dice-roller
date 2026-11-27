@@ -285,11 +285,47 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
   }
 
+  /** Post "@player, roll (critical) damage" with a button in the attack's channel. Returns the updated roll. */
+  async function postDamageRequest(source, critical) {
+    const owner = actorById(source.worldId, source.actorId)?.ownerDiscordId ?? source.discordId;
+    const name = findRollable(actorById(source.worldId, source.actorId), source.key)?.label ?? source.label;
+    let msg;
+    try {
+      const channel = await client.channels.fetch(source.channelId);
+      msg = await channel.send({
+        content: `${critical ? '💥' : '🩸'} <@${owner}>, roll ${critical ? 'critical damage' : 'damage'} for **${name}**`,
+        components: [row(button(`dr:${critical ? 'crit' : 'dmg'}:${source.id}`, critical ? 'Roll critical damage' : 'Roll damage', critical ? 4 : 1, critical ? '💥' : '🩸'))],
+        reply: source.messageId ? { messageReference: source.messageId, failIfNotExists: false } : undefined,
+        allowedMentions: { users: [owner] },
+      });
+    } catch (err) {
+      if (err?.code === 50001 || err?.code === 50013) throw new UserError("I can't post in that channel — check the bot's channel permissions (see the bot README).");
+      throw err;
+    }
+    return store.updateRoll(source.id, { damageAsked: true, damageAskMessageId: msg.id });
+  }
+
+  /** A judged, non-secret hit asks for damage on its own: critical success → critical damage. */
+  const shouldAutoAsk = (roll) => roll.hasDamage && roll.degree >= 2 && !roll.secret && !roll.damageAsked;
+
+  async function autoAskDamage(roll) {
+    if (!shouldAutoAsk(roll)) return roll;
+    try {
+      return await postDamageRequest(roll, roll.degree === 3 && roll.hasCritical);
+    } catch (err) {
+      // Leave the manual "Ask for damage" button in the GM DM as a fallback.
+      log.warn?.(`[discord-roller] automatic damage request failed: ${err.message}`);
+      return roll;
+    }
+  }
+
   async function applyJudgement(i, roll, value, fields) {
     await i.deferReply({ flags: EPHEMERAL });
     const result = judge(roll, value);
-    const updated = await store.updateRoll(roll.id, { ...fields, ...result });
-    await i.editReply({ content: `**${result.outcome}**` });
+    let updated = await store.updateRoll(roll.id, { ...fields, ...result });
+    updated = await autoAskDamage(updated);
+    const asked = updated.damageAsked ? ` — asked for ${updated.degree === 3 && updated.hasCritical ? 'critical ' : ''}damage` : '';
+    await i.editReply({ content: `**${result.outcome}**${asked}` });
     await refreshGmDms(updated);
   }
 
@@ -297,7 +333,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     dmg: (i, id) => rollDamage(i, id, false),
     crit: (i, id) => rollDamage(i, id, true),
 
-    /** GM asks the player (in the roll's channel) to roll damage for a hit. */
+    /** GM asks the player (in the roll's channel) to roll damage for a hit (manual: secret rolls, or a retry). */
     async askdmg(i, id, kind) {
       if (!isGm(i.user.id)) fail('not-gm');
       const source = store.getRoll(id);
@@ -305,23 +341,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (!source.hasDamage) fail('no-damage');
       const critical = kind === 'critical';
       const owner = actorById(source.worldId, source.actorId)?.ownerDiscordId ?? source.discordId;
-      const rollable = findRollable(actorById(source.worldId, source.actorId), source.key);
-      const name = rollable?.label ?? source.label;
       await i.reply({ content: `Asked <@${owner}> to roll ${critical ? 'critical ' : ''}damage.`, flags: EPHEMERAL });
-      let msg;
-      try {
-        const channel = await client.channels.fetch(source.channelId);
-        msg = await channel.send({
-          content: `${critical ? '💥' : '🩸'} <@${owner}>, roll ${critical ? 'critical damage' : 'damage'} for **${name}**`,
-          components: [row(button(`dr:${critical ? 'crit' : 'dmg'}:${id}`, critical ? 'Roll critical damage' : 'Roll damage', critical ? 4 : 1, critical ? '💥' : '🩸'))],
-          reply: source.messageId ? { messageReference: source.messageId, failIfNotExists: false } : undefined,
-          allowedMentions: { users: [owner] },
-        });
-      } catch (err) {
-        if (err?.code === 50001 || err?.code === 50013) throw new UserError("I can't post in that channel — check the bot's channel permissions (see the bot README).");
-        throw err;
-      }
-      const updated = await store.updateRoll(id, { damageAsked: true, damageAskMessageId: msg.id });
+      const updated = await postDamageRequest(source, critical);
       await refreshGmDms(updated);
     },
 
@@ -348,6 +369,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         await i.message?.edit({ components: [] });
       } catch (err) {
         log.warn?.('[discord-roller] could not remove request button', err?.message);
+      }
+      // A /request with a DC is judged at once; a hit asks for damage right away.
+      if (shouldAutoAsk(roll)) {
+        const updated = await autoAskDamage(roll);
+        if (updated.damageAsked) await refreshGmDms(updated);
       }
     },
 

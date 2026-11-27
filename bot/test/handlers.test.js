@@ -348,44 +348,63 @@ test('picking the "none" hint rolls normally', async () => {
   assert.equal(store.getRoll(1).mode, undefined);
 });
 
-test('GM asks for damage from the DM: player gets a request in the thread and rolls it', async () => {
+test('a hit automatically asks the player for damage in the thread', async () => {
   await h.onCommand(roll(A, { what: 'strike:longsword' }));
-  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
-  assert.ok(allText(client.edits.at(-1).payload.components).includes('dr:askdmg:1:normal'));
-
-  const notGm = makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: A, channelId: 'dm-a' });
-  await h.onButton(notGm);
-  assert.ok(isEphemeral(notGm.calls.replies[0]));
-
-  const ask = makeInteraction({ type: 'button', customId: 'dr:askdmg:1:critical', userId: GM, channelId: 'dm-gm' });
-  await h.onButton(ask);
-  assert.ok(isEphemeral(ask.calls.replies[0]));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } })); // 24 vs 15: success
   const posted = client.channelMessages.at(-1);
   assert.equal(posted.channelId, 'kchan');
   assert.match(posted.payload.content, /<@111111111111111111>/);
-  assert.match(posted.payload.content, /critical damage/);
-  assert.ok(allText(posted.payload.components).includes('dr:crit:1'));
+  assert.match(posted.payload.content, /roll damage/);
+  assert.ok(allText(posted.payload.components).includes('dr:dmg:1'));
   assert.equal(store.getRoll(1).damageAsked, true);
   assert.ok(!allText(client.edits.at(-1).payload.components).includes('askdmg'));
 
-  const other = makeInteraction({ type: 'button', customId: 'dr:crit:1', userId: B, channelId: 'kchan' });
+  const other = makeInteraction({ type: 'button', customId: 'dr:dmg:1', userId: B, channelId: 'kchan' });
   await h.onButton(other);
   assert.ok(isEphemeral(other.calls.replies[0]));
-  const press = makeInteraction({ type: 'button', customId: 'dr:crit:1', userId: A, channelId: 'kchan' });
+  const press = makeInteraction({ type: 'button', customId: 'dr:dmg:1', userId: A, channelId: 'kchan' });
   await h.onButton(press);
-  assert.ok(allText(press.calls.replies[0].components).includes('dr:dmgsel:1:critical'));
-  const pick = sel('dr:dmgsel:1:critical', A, ['base']);
-  await h.onSelect(pick);
-  assert.match(client.channelMessages.at(-1).payload.embeds[0].title, /Damage/); // posted in the channel
-  assert.equal(store.getRoll(2).kind, 'critical');
+  await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
+  assert.equal(store.getRoll(2).kind, 'damage');
   const askId = store.getRoll(1).damageAskMessageId;
   assert.ok(client.edits.some((e) => e.messageId === askId && e.payload.components?.length === 0));
+});
+
+test('a critical hit automatically asks for critical damage; a miss asks nothing', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '14' } })); // 24 vs 14: crit
+  assert.match(client.channelMessages.at(-1).payload.content, /critical damage/);
+  assert.ok(allText(client.channelMessages.at(-1).payload.components).includes('dr:crit:1'));
+  const before = client.channelMessages.length;
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:2', userId: GM, fields: { dc: '30' } })); // miss
+  assert.equal(client.channelMessages.length, before);
+});
+
+test('secret attacks keep the manual Ask for damage button (no automatic post)', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword', secret: true }));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
+  assert.equal(client.channelMessages.length, 0);
+  assert.ok(allText(client.edits.at(-1).payload.components).includes('dr:askdmg:1:normal'));
+  const notGm = makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: A, channelId: 'dm-a' });
+  await h.onButton(notGm);
+  assert.ok(isEphemeral(notGm.calls.replies[0]));
+  const ask = makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: GM, channelId: 'dm-gm' });
+  await h.onButton(ask);
+  assert.match(client.channelMessages.at(-1).payload.content, /roll damage/);
+});
+
+test('/request with a DC: a hit asks for damage as soon as the player rolls', async () => {
+  await h.onCommand(cmd('request', GM, { player: A, what: 'strike:longsword', dc: 15 }));
+  const press = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
+  await h.onButton(press);
+  assert.equal(store.getRoll(1).outcome, 'Success');
+  assert.match(client.channelMessages.at(-1).payload.content, /roll damage/);
 });
 
 test('damage request goes to the PC owner when the GM rolled the attack', async () => {
   await h.onCommand(roll(GM, { what: 'strike:longsword', pc: 'valeros' }));
   await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
-  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: GM, channelId: 'dm-gm' }));
   assert.match(client.channelMessages.at(-1).payload.content, /<@111111111111111111>/);
   await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
   assert.equal(store.getRoll(2).kind, 'damage');
@@ -439,7 +458,6 @@ test('situation menu is owner/GM only', async () => {
 test('rolling requested damage removes the request button', async () => {
   await h.onCommand(roll(A, { what: 'strike:longsword' }));
   await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
-  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: GM, channelId: 'dm-gm' }));
   const askId = store.getRoll(1).damageAskMessageId;
   await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
   assert.ok(client.edits.some((e) => e.channelId === 'kchan' && e.messageId === askId && Array.isArray(e.payload.components) && e.payload.components.length === 0));
