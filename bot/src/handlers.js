@@ -228,6 +228,13 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         await channel.send({ content: revealText(roll), reply: { messageReference: roll.messageId, failIfNotExists: false } });
       } catch (err) {
         await store.updateRoll(id, { revealed: false });
+        if (err?.code === 50001 || err?.code === 50013) {
+          log.warn?.(`[discord-roller] reveal blocked by permissions in channel ${roll.channelId}: ${err.message}`);
+          throw new UserError(
+            "I can't post in that channel. Give the bot View Channel, Send Messages, Send Messages in Threads and Read Message History there " +
+              '(re-invite it with the link in the bot README, or edit the channel/role permissions). For a private thread, add the bot to the thread.',
+          );
+        }
         throw err;
       }
       await i.editReply({ content: `Posted: ${revealText(roll)}` });

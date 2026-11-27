@@ -298,3 +298,17 @@ test('GM can press a request Roll button for the player', async () => {
   await h.onButton(again);
   assert.match(again.calls.replies[0].content, /already rolled/);
 });
+
+test('reveal without channel access explains the permission problem and stays unrevealed', async () => {
+  store = await createStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-h-')));
+  await store.setSnapshot(structuredClone(snapshot));
+  client = makeClient({ channelError: Object.assign(new Error('Missing Access'), { code: 50001 }) });
+  h = createHandlers({ store, gmIds: new Set([GM, GM2]), rng: mid, client, log: { warn() {}, error() {} } });
+  await h.onCommand(cmd('check', A, { stat: 'athletics' }));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '20' } }));
+  const r = btn('dr:reveal:1', GM);
+  await h.onButton(r);
+  assert.match(r.calls.edits.at(-1).content, /can't post in that channel/);
+  assert.match(r.calls.edits.at(-1).content, /Read Message History/);
+  assert.equal(store.getRoll(1).revealed, false);
+});
