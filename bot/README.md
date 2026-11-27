@@ -47,7 +47,12 @@ npm start
 
 ## 3. Point Foundry at the bot
 
-In Foundry, open **Configure Settings → PF2e Discord Roller**. Set **Bot URL** (e.g. `https://my-bot.example.com` or `http://localhost:8787`) and **Bot token**. Then open **Link Discord users** and enter each player's Discord user ID. Players can run `/link` to see their ID.
+In each world, open **Configure Settings → Discord Roller → Set up Discord** and set these:
+- **Bot URL** (e.g. `https://my-bot.example.com` or `http://localhost:8787`) and **Bot token**.
+- The campaign's **Discord channels**.
+- Each player's Discord user ID.
+
+Players can run `/link` to see their ID and the channel's ID.
 
 If Foundry is served over **https**, the bot URL has to be **https** too, because browsers block mixed content. The one exception is a bot on `http://localhost`, which browsers allow.
 
@@ -58,25 +63,27 @@ If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) a
 - The bot keeps everything in `DATA_DIR/store.json`. On Fly, Railway and similar hosts, mount a persistent volume there.
 - It needs Node 20.12 or newer. There are no native dependencies.
 - It runs in one process: the HTTP API (on `PORT`, default 8787) plus the Discord connection.
-- `GET /api/health` returns `{ ok, snapshotAgeDays }`, which works as a health check.
+- `GET /api/health` returns `{ ok, worlds: [{ worldId, worldTitle, system, snapshotAgeDays }] }`, which works as a health check.
 
 ## Commands
 
 | Command | Who | What it does |
 |---|---|---|
-| `/check stat [modifier] [secret]` | players | Skill, save, Perception or Lore check |
-| `/strike weapon [map] [modifier]` | players | Strike, with **Damage** and **Critical** buttons |
-| `/spell attack\|dc [entry]` | players | Spell attack roll, or shows the spell DC |
+| `/roll what [mode] [variant] [modifier] [secret]` | players | Anything the character can roll: skills, saves, attacks (with **Damage**/**Critical** buttons), spells, abilities |
 | `/r formula [secret]` | anyone | Free dice, e.g. `4d6kh3`, `2d6+3` |
-| `/request player stat [dc] [secret]` | GMs | Asks a player to roll, with a hidden DC |
-| `/link` | anyone | Shows your Discord ID and linked PC |
+| `/request player what [dc] [secret]` | GMs | Asks a player to roll, with a hidden DC |
+| `/link` | anyone | Shows your Discord ID, this channel's ID and your character in this campaign |
 
-GMs can add `pc:` to `/check`, `/strike` and `/spell` to roll as any synced PC, and can press the **Damage** and **Critical** buttons on anyone's Strike.
+- **`mode`** only offers options that fit the roll: advantage/disadvantage (5e, Daggerheart), or edge/bane/double edge/double bane (Draw Steel).
+- **`variant`** picks an alternate attack, e.g. MAP 2 or MAP 3 in PF2e.
+- GMs can add `pc:` to roll as any synced character, and can press anyone's Damage, Critical and `/request` Roll buttons.
 
-Players never see a DC or a degree of success. Every PC roll is sent to each GM by DM:
-- If the roll came from `/request` with a DC, the DM shows the DC and the outcome.
-- Otherwise, **Set DC** in the DM works out the outcome.
-- **Reveal outcome** posts "Outcome: Success" (or whichever degree it was) in the thread. The DC itself is never revealed.
+**Which campaign:** the bot picks it from the channel (or a thread's parent channel). Each world lists its channels in its setup window.
+
+**What players see:** results the dice decide on their own are public, such as Draw Steel tier and effect, "with Hope / with Fear", natural 20s, 5e attack crits and death saves. Anything that needs a DC stays private. Every roll is DM'd to each GM:
+- With a DC from `/request`, the DM shows the outcome.
+- Otherwise use **Set DC**, or **Easy / Medium / Hard** for Draw Steel tests.
+- **Reveal outcome** posts only the outcome in the thread, never the DC.
 
 ## Tests
 
