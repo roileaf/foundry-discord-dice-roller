@@ -71,7 +71,7 @@ If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) a
 | `/request player stat [dc] [secret]` | GMs | Asks a player to roll, with a hidden DC |
 | `/link` | anyone | Shows your Discord ID and linked PC |
 
-GMs can add `pc:` to `/check` and `/strike` to roll as any synced PC.
+GMs can add `pc:` to `/check`, `/strike` and `/spell` to roll as any synced PC, and can press the **Damage** and **Critical** buttons on anyone's Strike.
 
 Players never see a DC or a degree of success. Every PC roll is sent to each GM by DM:
 - If the roll came from `/request` with a DC, the DM shows the DC and the outcome.

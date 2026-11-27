@@ -254,3 +254,33 @@ test('set DC modal defers before editing DMs', async () => {
   assert.equal(submit.calls.defers.length, 1);
   assert.match(submit.calls.edits[0].content, /Success/);
 });
+
+test('GM can roll /spell as any PC; player cannot', async () => {
+  const g = cmd('spell', GM, { mode: 'attack', pc: 'actorB' });
+  await h.onCommand(g);
+  assert.ok(!isEphemeral(g.calls.replies[0]));
+  assert.match(g.calls.replies[0].embeds[0].title, /Ezren/);
+  const p = cmd('spell', A, { mode: 'dc', pc: 'actorB' });
+  await h.onCommand(p);
+  assert.ok(isEphemeral(p.calls.replies[0]));
+});
+
+test('GM can press damage buttons on a player strike', async () => {
+  await h.onCommand(cmd('strike', A, { weapon: 'longsword' }));
+  const g = btn('dr:dmg:1', GM);
+  await h.onButton(g);
+  assert.ok(!isEphemeral(g.calls.replies[0]));
+  assert.equal(store.getRoll(2).kind, 'damage');
+  assert.equal(store.getRoll(2).actorId, 'actorA');
+});
+
+test('GM entry autocomplete follows pc option', async () => {
+  const i = makeInteraction({ type: 'autocomplete', commandName: 'spell', userId: GM, values: { pc: 'actorB', __focused: { name: 'entry', value: '' } } });
+  await h.onAutocomplete(i);
+  assert.deepEqual(i.calls.responds[0], [{ name: 'Arcane Prepared', value: 'Arcane Prepared' }]);
+});
+
+test('/spell command definition has a pc option', async () => {
+  const { commands } = await import('../src/commands.js');
+  assert.ok(commands.find((c) => c.name === 'spell').options.some((o) => o.name === 'pc'));
+});

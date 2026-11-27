@@ -36,6 +36,7 @@ export const commands = [
       { type: STRING, name: 'mode', description: 'Attack roll or DC', required: true, choices: [{ name: 'attack', value: 'attack' }, { name: 'dc', value: 'dc' }] },
       { type: STRING, name: 'entry', description: 'Spellcasting entry (default: first)', autocomplete: true },
       modifierOption,
+      pcOption,
     ],
   },
   {

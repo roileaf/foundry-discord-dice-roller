@@ -124,7 +124,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       await postRoll(i, partial, { components: (id) => [row(button(`dr:dmg:${id}`, 'Damage'), button(`dr:crit:${id}`, 'Critical', 4))] });
     },
     async spell(i) {
-      const actor = actorFor(i, { allowPc: false });
+      const actor = actorFor(i);
       const entryName = i.options.getString('entry');
       if (i.options.getString('mode') === 'dc') {
         const entries = actor.spellcasting ?? [];
@@ -238,7 +238,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   async function rollDamage(i, id, critical) {
     const strike = store.getRoll(id);
     if (!strike) throw new UserError('That roll no longer exists.');
-    if (strike.discordId !== i.user.id) throw new UserError('Only the person who rolled the Strike can roll its damage.');
+    if (strike.discordId !== i.user.id && !isGm(i.user.id)) throw new UserError('Only the person who rolled the Strike (or a GM) can roll its damage.');
     const actor = actorById(strike.actorId);
     if (!actor) fail('unknown-pc');
     const partial = attempt(() => damageRoll(actor, strike.strikeSlug, { critical, rng }));
@@ -317,7 +317,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           const actor = pc && isGm(i.user.id) ? actorById(pc) : own();
           choices = (actor?.strikes ?? []).map((s) => ({ name: s.label, value: s.slug }));
         } else if (focused.name === 'entry') {
-          choices = (own()?.spellcasting ?? []).map((e) => ({ name: e.name, value: e.name }));
+          const pc = i.options.getString('pc');
+          const actor = pc && isGm(i.user.id) ? actorById(pc) : own();
+          choices = (actor?.spellcasting ?? []).map((e) => ({ name: e.name, value: e.name }));
         }
         await i.respond(choices.filter((c) => c.name.toLowerCase().includes(query)).slice(0, 25));
       } catch (err) {
