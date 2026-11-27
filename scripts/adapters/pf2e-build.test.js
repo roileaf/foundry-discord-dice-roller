@@ -145,3 +145,19 @@ test('pf2eTarget keeps what the bot needs from a scene creature', () => {
   );
   assert.equal(pf2eTarget({ tokenId: 't2', name: 'Trap', ac: null }), null);
 });
+
+test('critical specialization notes pass through on strikes', () => {
+  const cs = [{ when: 'hunted-prey', text: 'The target takes 1d6 persistent bleed damage.' }];
+  const r = byKey(pf2eRollables({ strikes: [{ slug: 'kris', label: 'Kris', attack: [14], damage: '2d4 + 3 piercing', critDamage: '', critSpec: cs }] }));
+  assert.deepEqual(r['strike:kris'].critSpec, cs);
+  const none = byKey(pf2eRollables({ strikes: [{ slug: 'x', label: 'X', attack: [5], damage: '1d4', critDamage: '', critSpec: [] }] }));
+  assert.equal(none['strike:x'].critSpec, undefined);
+});
+
+import { critSpecText } from './pf2e-build.js';
+
+test('critSpecText turns PF2e enriched text into plain text', () => {
+  assert.equal(critSpecText('<p>The target takes [[/r 1d6[bleed]]] persistent bleed damage.</p>'), 'The target takes 1d6 persistent bleed damage.');
+  assert.equal(critSpecText('<p>Knock the target @UUID[Compendium.pf2e.conditionitems.Item.j91X7x0XSomq8d60]{Prone}.</p>'), 'Knock the target Prone.');
+  assert.equal(critSpecText('Push it @Template[type:emanation|distance:5] away.'), 'Push it away.');
+});

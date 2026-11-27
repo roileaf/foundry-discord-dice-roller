@@ -897,3 +897,20 @@ test('recovery result is public and changes dying in Foundry', async () => {
   assert.equal(action.delta, 1);
   assert.ok(!allText(client.sent.find((s) => s.userId === GM)?.payload.components ?? []).includes('dr:setdc'));
 });
+
+// --- critical specialization ---
+
+test('critical damage card shows critical specialization with its condition', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  await h.onSelect(sel('dr:dmgsel:1:critical', A, ['base']));
+  const card = client.channelMessages.at(-1).payload.embeds[0];
+  assert.match(card.description, /⚔️ \*\*Critical specialization:\*\* The target is made off-guard/);
+  assert.match(card.description, /1d6 persistent bleed damage\. \(vs your hunted prey\)/);
+  assert.match(store.getRoll(2).critSpecText, /off-guard/);
+});
+
+test('normal damage does not show critical specialization', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
+  assert.ok(!/Critical specialization/.test(client.channelMessages.at(-1).payload.embeds[0].description));
+});

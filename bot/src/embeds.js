@@ -83,7 +83,8 @@ function resultIcon(text) {
 function body(roll) {
   const line = [expression(roll), ...tags(roll)].join(' · ');
   const result = roll.publicResult ? `\n${resultIcon(roll.publicResult)} **${roll.publicResult}**` : '';
-  return `## ${roll.total}\n-# ${line}${result}`;
+  const critSpec = roll.critSpecText ? roll.critSpecText.split('\n').map((t) => `\n⚔️ **Critical specialization:** ${t}`).join('') : '';
+  return `## ${roll.total}\n-# ${line}${result}${critSpec}`;
 }
 
 function titleIcon(roll) {

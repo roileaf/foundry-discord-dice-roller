@@ -1,4 +1,4 @@
-import { pf2eRollables, extraDamage, situationLabel, pf2eTarget } from './pf2e-build.js';
+import { pf2eRollables, extraDamage, situationLabel, pf2eTarget, critSpecText } from './pf2e-build.js';
 
 /**
  * Creatures on the active scene that attacks can target: NPC tokens with their AC (which already
@@ -38,11 +38,52 @@ const SAVES = ['fortitude', 'reflex', 'will'];
 // Situations that commonly add damage (Sneak Attack, Precision edge, …). PF2e decides what applies.
 const OFF_GUARD = 'target:condition:off-guard';
 const HUNTED_PREY = 'hunted-prey';
+const HUNTED_PREY_MARK = 'target:mark:hunted-prey';
 const SITUATIONS = [
   { kind: 'off-guard', options: [OFF_GUARD] },
-  { kind: 'hunted-prey', options: [HUNTED_PREY] },
-  { kind: 'both', options: [OFF_GUARD, HUNTED_PREY] },
+  { kind: 'hunted-prey', options: [HUNTED_PREY, HUNTED_PREY_MARK] },
+  { kind: 'both', options: [OFF_GUARD, HUNTED_PREY, HUNTED_PREY_MARK] },
 ];
+
+/**
+ * Critical specialization notes for a Strike, per situation: "always", "off-guard" target, or
+ * "hunted-prey". PF2e grants them through rule elements gated on the weapon and the situation.
+ */
+function critSpecsOf(actor, action) {
+  const fns = actor.synthetics?.criticalSpecializations?.standard ?? [];
+  if (!fns.length || !action.item) return [];
+  let base = [];
+  try {
+    base = [...actor.getRollOptions(['all', 'attack-roll', 'strike-damage']), ...(action.item.getRollOptions?.('item') ?? [])];
+  } catch {
+    return [];
+  }
+  const cases = [
+    { when: 'always', extra: [] },
+    { when: 'off-guard', extra: [OFF_GUARD] },
+    { when: 'hunted-prey', extra: ['target:mark:hunted-prey', HUNTED_PREY] },
+  ];
+  const out = [];
+  const seen = new Set();
+  for (const c of cases) {
+    const options = new Set([...base, ...c.extra]);
+    for (const fn of fns) {
+      let notes = null;
+      try {
+        notes = fn(action.item, options);
+      } catch {
+        notes = null;
+      }
+      for (const note of [notes].flat().filter(Boolean)) {
+        const text = critSpecText(game.i18n.localize(note.text ?? ''));
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        out.push({ when: c.when, text });
+      }
+    }
+  }
+  return out;
+}
 
 /** Names of the actor's items whose damage rules depend on one of these roll options (e.g. "Sneak Attack"). */
 function damageSources(actor, options) {
@@ -67,7 +108,10 @@ async function damageVariantsOf(actor, action, normal, critical) {
     const sig = `${n}|${c}`;
     if (!n || seen.has(sig)) continue;
     seen.add(sig);
-    out.push({ kind: s.kind, label: situationLabel(s.kind, damageSources(actor, s.options), extraDamage(normal, n)), normal: n, critical: c });
+    const extra = extraDamage(normal, n);
+    // Only the critical damage changes (e.g. a knife's bleed): that's critical specialization.
+    const sources = extra ? damageSources(actor, s.options) : ['critical specialization'];
+    out.push({ kind: s.kind, label: situationLabel(s.kind, sources, extra), normal: n, critical: c });
   }
   return out;
 }
@@ -102,6 +146,7 @@ async function strikesOf(actor) {
       damage,
       critDamage,
       damageVariants: damage ? await damageVariantsOf(actor, action, damage, critDamage) : [],
+      critSpec: critSpecsOf(actor, action),
     });
   }
   return out;

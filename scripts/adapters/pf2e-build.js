@@ -33,6 +33,18 @@ export function situationLabel(kind, sources, extra) {
   return what ? `${SITUATION_NAMES[kind]}: ${what}` : SITUATION_NAMES[kind];
 }
 
+/** PF2e enriched note text → plain text ("[[/r 1d6[bleed]]]" → "1d6", "@UUID[…]{Prone}" → "Prone"). */
+export function critSpecText(html) {
+  return String(html ?? '')
+    .replace(/\[\[\/r\s*([^\s[\]]+)(?:\[[^\]]*\])?[^\]]*\]\]/g, '$1')
+    .replace(/@\w+\[[^\]]*\]\{([^}]*)\}/g, '$1')
+    .replace(/@\w+\[[^\]]*\]/g, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,;:])/g, '$1')
+    .trim();
+}
+
 /** A creature on the active scene that attacks can target (null if it has no AC). */
 export function pf2eTarget({ tokenId, sceneId = null, name, img = null, ac, offGuard = false, weaknesses = [] }) {
   if (!Number.isFinite(ac)) return null;
@@ -80,6 +92,7 @@ export function pf2eRollables(data) {
       });
     }
     if (s.damage && situations.length) r.damageVariants = situations;
+    if (s.critSpec?.length) r.critSpec = s.critSpec;
     out.push(r);
   }
 

@@ -519,6 +519,17 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       return;
     }
     let partial = attempt(() => damagePartial(rollable, { critical, variant: variant ?? null, rng }));
+    // Critical specialization (PF2e): shown on critical damage, with the condition it depends on.
+    if (critical && rollable.critSpec?.length) {
+      const kind = variant !== null && variant !== undefined ? rollable.damageVariants?.[variant]?.kind : null;
+      const offGuard = kind === 'off-guard' || kind === 'both' || !!source.targetOffGuard;
+      const prey = kind === 'hunted-prey' || kind === 'both';
+      const lines = rollable.critSpec.map((c) => {
+        const cond = c.when === 'off-guard' && !offGuard ? ' (if the target is off-guard)' : c.when === 'hunted-prey' && !prey ? ' (vs your hunted prey)' : '';
+        return `${c.text}${cond}`;
+      });
+      partial = { ...partial, critSpecText: lines.join('\n') };
+    }
     // Damage against a known target can be applied in Foundry from the GM DM.
     const hasTarget = !!(source.targetTokenId || source.targetActorId);
     if (hasTarget) {

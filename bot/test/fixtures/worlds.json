@@ -72,6 +72,16 @@
                 "normal": "1d8+4+1d6 slashing",
                 "critical": "2 * (1d8 + 4 + 1d6) slashing"
               }
+            ],
+            "critSpec": [
+              {
+                "when": "always",
+                "text": "The target is made off-guard until the start of your next turn."
+              },
+              {
+                "when": "hunted-prey",
+                "text": "The target takes 1d6 persistent bleed damage."
+              }
             ]
           },
           {
