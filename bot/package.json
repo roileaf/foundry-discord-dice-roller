@@ -1,0 +1,19 @@
+{
+  "name": "pf2e-discord-roller-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/index.js",
+    "register": "node src/register.js"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "discord.js": "^14.28.1",
+    "fastify": "^5.12.8"
+  }
+}
