@@ -51,6 +51,7 @@ export async function buildSnapshot() {
     worldTitle: game.world.title,
     syncedAt: new Date().toISOString(),
     channels: linkedChannels(),
+    targets: adapter.targets ? adapter.targets() : [],
     mappings: rows.map(({ discordId, foundryUserId, actorId }) => ({ discordId: String(discordId).trim(), foundryUserId, actorId: actorId || null })),
     actors,
   };

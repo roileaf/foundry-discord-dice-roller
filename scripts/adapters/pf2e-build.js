@@ -33,6 +33,12 @@ export function situationLabel(kind, sources, extra) {
   return what ? `${SITUATION_NAMES[kind]}: ${what}` : SITUATION_NAMES[kind];
 }
 
+/** A creature on the active scene that attacks can target (null if it has no AC). */
+export function pf2eTarget({ tokenId, name, img = null, ac, offGuard = false, weaknesses = [] }) {
+  if (!Number.isFinite(ac)) return null;
+  return { tokenId, name, img, ac, offGuard: !!offGuard, weaknesses: weaknesses.map(({ type, value }) => ({ type, value })) };
+}
+
 const check = (key, label, group, mod) => ({ key, label, group, dice: 'd20', mod, rule: 'pf2e-degrees', modes: [] });
 const info = (key, label, group, mod) => ({ key, label, group, dice: '', mod, rule: 'info', modes: [] });
 
@@ -67,6 +73,7 @@ export function pf2eRollables(data) {
     if (s.damage && data.exploitVulnerability) {
       const bonus = 2 + Math.floor((data.level ?? 0) / 2);
       situations.push({
+        kind: 'antithesis',
         label: `Personal Antithesis (+${bonus})`,
         normal: `${s.damage} + ${bonus}`,
         critical: s.critDamage ? `${s.critDamage} + ${bonus}` : '',

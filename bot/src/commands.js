@@ -34,5 +34,13 @@ export const commands = [
       secretOption,
     ],
   },
+  {
+    name: 'target',
+    description: 'GM only: set the creature attacks in this thread are against (or clear it)',
+    options: [
+      { type: STRING, name: 'target', description: 'A creature on the active scene, or "clear"', required: true, autocomplete: true },
+      { type: BOOLEAN, name: 'offguard', description: 'Treat it as off-guard (flanked, can\'t see the attacker, …)' },
+    ],
+  },
   { name: 'link', description: 'Show your Discord ID, this channel ID and your linked character' },
 ];

@@ -138,6 +138,39 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return store.getRoll(roll.id);
   }
 
+  /** The standing target for this thread (or its parent channel) in this world, if any. */
+  function targetFor(i, worldId) {
+    const t = store.getChannelTarget(i.channelId) ?? store.getChannelTarget(i.channel?.parentId);
+    if (!t || t.worldId !== worldId) return null;
+    const token = (snapshotOf(worldId)?.targets ?? []).find((x) => x.tokenId === t.tokenId);
+    return token ? { token, forcedOffGuard: !!t.offGuard } : null;
+  }
+
+  /**
+   * Judge an attack against the thread's target: its AC (−2 when the GM marked it off-guard and
+   * Foundry didn't already), and pre-pick the damage situation (off-guard or normal).
+   */
+  function againstTarget(partial, rollable, target) {
+    if (!target || partial.group !== 'Attack' || partial.needs !== 'dc') return partial;
+    const { token, forcedOffGuard } = target;
+    const offGuard = token.offGuard || forcedOffGuard;
+    const ac = Number(token.ac) - (forcedOffGuard && !token.offGuard ? 2 : 0);
+    const variants = rollable.damageVariants ?? [];
+    const offGuardIdx = variants.findIndex((v) => v.kind === 'off-guard');
+    let damageChoice;
+    if (offGuard && offGuardIdx >= 0) damageChoice = offGuardIdx;
+    else if (!offGuard && variants.every((v) => v.kind === 'off-guard')) damageChoice = 'base';
+    return {
+      ...partial,
+      dc: ac,
+      ...judge(partial, ac),
+      targetName: token.name,
+      targetOffGuard: offGuard,
+      targetWeaknesses: token.weaknesses ?? [],
+      ...(damageChoice !== undefined ? { damageChoice } : {}),
+    };
+  }
+
   /** Marks a roll as able to roll damage, so the GM DM can offer Damage/Critical after a hit. */
   const withDamageFlags = (partial, rollable) => ({ ...partial, hasDamage: !!rollable.damage?.normal, hasCritical: !!rollable.damage?.critical });
 
@@ -157,7 +190,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         await i.reply({ embeds: [{ author: { name: actor.name }, title: `ℹ️ ${rollable.label}`, description: `## ${rollable.mod}`, color: 0x5865f2 }] });
         return;
       }
-      const partial = attempt(() =>
+      let partial = attempt(() =>
         rollRollable(rollable, {
           mode: [null, '', 'none'].includes(i.options.getString('mode')) ? undefined : i.options.getString('mode'),
           variant: Number(i.options.getString('variant')) || 0,
@@ -165,7 +198,28 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           rng,
         }),
       );
-      await postRoll(i, withDamageFlags(partial, rollable), { worldId, actorId: actor.actorId, secret: !!i.options.getBoolean('secret') });
+      partial = againstTarget(withDamageFlags(partial, rollable), rollable, targetFor(i, worldId));
+      const roll = await postRoll(i, partial, { worldId, actorId: actor.actorId, secret: !!i.options.getBoolean('secret') });
+      if (roll.targetName) {
+        const asked = await autoAskDamage(roll);
+        if (asked.damageAsked) await refreshGmDms(asked);
+      }
+    },
+
+    async target(i) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const worldId = worldFor(i);
+      const value = i.options.getString('target');
+      if (value === 'clear') {
+        await store.setChannelTarget(i.channelId, null);
+        await i.reply({ content: '🎯 Target cleared.' });
+        return;
+      }
+      const token = (snapshotOf(worldId)?.targets ?? []).find((t) => t.tokenId === value);
+      if (!token) throw new UserError("That creature isn't on the synced scene. Open the scene in Foundry so it syncs.");
+      const offGuard = !!i.options.getBoolean('offguard');
+      await store.setChannelTarget(i.channelId, { worldId, tokenId: token.tokenId, offGuard });
+      await i.reply({ content: `🎯 Target: **${token.name}**${offGuard || token.offGuard ? ' (off-guard)' : ''}` });
     },
 
     async r(i) {
@@ -294,7 +348,16 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const channel = await client.channels.fetch(source.channelId);
       msg = await channel.send({
         content: `${critical ? '💥' : '🩸'} <@${owner}>, roll ${critical ? 'critical damage' : 'damage'} for **${name}**`,
-        components: [row(button(`dr:${critical ? 'crit' : 'dmg'}:${source.id}`, critical ? 'Roll critical damage' : 'Roll damage', critical ? 4 : 1, critical ? '💥' : '🩸'))],
+        components: [
+          row(
+            button(
+              `dr:${critical ? 'crit' : 'dmg'}:${source.id}${source.damageChoice !== undefined ? `:${source.damageChoice}` : ''}`,
+              critical ? 'Roll critical damage' : 'Roll damage',
+              critical ? 4 : 1,
+              critical ? '💥' : '🩸',
+            ),
+          ),
+        ],
         reply: source.messageId ? { messageReference: source.messageId, failIfNotExists: false } : undefined,
         allowedMentions: { users: [owner] },
       });
@@ -304,6 +367,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
     return store.updateRoll(source.id, { damageAsked: true, damageAskMessageId: msg.id });
   }
+
+  const parseChoice = (c) => (c === undefined || c === '' ? undefined : c === 'base' ? null : Number(c));
 
   /** A judged, non-secret hit asks for damage on its own: critical success → critical damage. */
   const shouldAutoAsk = (roll) => roll.hasDamage && roll.degree >= 2 && !roll.secret && !roll.damageAsked;
@@ -330,8 +395,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   const buttonHandlers = {
-    dmg: (i, id) => rollDamage(i, id, false),
-    crit: (i, id) => rollDamage(i, id, true),
+    // Optional 3rd part: a pre-picked damage situation ("base" or a variant index) from a target.
+    dmg: (i, id, choice) => rollDamage(i, id, false, parseChoice(choice)),
+    crit: (i, id, choice) => rollDamage(i, id, true, parseChoice(choice)),
 
     /** GM asks the player (in the roll's channel) to roll damage for a hit (manual: secret rolls, or a retry). */
     async askdmg(i, id, kind) {
@@ -501,6 +567,13 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         let choices = [];
         if (focused.name === 'pc') {
           if (isGm(i.user.id)) choices = (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name, value: a.actorId }));
+        } else if (i.commandName === 'target') {
+          if (isGm(i.user.id)) {
+            choices = [
+              { name: '— clear target —', value: 'clear' },
+              ...(snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: `${t.name}${t.offGuard ? ' (off-guard)' : ''}`.slice(0, 100), value: t.tokenId })),
+            ];
+          }
         } else {
           const actor = autocompleteActor(i, worldId);
           if (focused.name === 'what') {

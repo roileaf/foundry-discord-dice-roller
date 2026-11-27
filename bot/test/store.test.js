@@ -157,3 +157,14 @@ test('removeSnapshot disconnects a world', async () => {
   assert.equal(await store.removeSnapshot('B'), false);
   assert.deepEqual(store.worldForChannel('x', null), { worldId: 'A' });
 });
+
+test('thread targets are stored per channel and survive reopening', async () => {
+  const dir = await tmpDir();
+  const s1 = await createStore(dir);
+  await s1.setChannelTarget('thread1', { worldId: 'A', tokenId: 't1', offGuard: true });
+  const s2 = await createStore(dir);
+  assert.deepEqual(s2.getChannelTarget('thread1'), { worldId: 'A', tokenId: 't1', offGuard: true });
+  assert.equal(s2.getChannelTarget('other'), null);
+  await s2.setChannelTarget('thread1', null);
+  assert.equal(s2.getChannelTarget('thread1'), null);
+});

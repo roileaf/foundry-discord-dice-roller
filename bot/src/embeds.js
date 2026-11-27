@@ -59,7 +59,13 @@ export function breakdown(roll) {
 }
 
 function tags(roll) {
-  return [roll.variantLabel, MODE_LABELS[roll.mode]].filter(Boolean);
+  return [roll.variantLabel, MODE_LABELS[roll.mode], roll.targetName ? `vs ${roll.targetName}` : null].filter(Boolean);
+}
+
+/** "Goblin (off-guard) · Weak: cold-iron 5" for the GM DM. */
+function targetText(roll) {
+  const weak = (roll.targetWeaknesses ?? []).map((w) => `${w.type} ${w.value}`).join(', ');
+  return `${roll.targetName}${roll.targetOffGuard ? ' (off-guard)' : ''}${weak ? ` · Weak: ${weak}` : ''}`;
 }
 
 function resultIcon(text) {
@@ -131,6 +137,7 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
       inline: true,
     });
   }
+  if (roll.targetName) embed.fields.push({ name: 'Target', value: targetText(roll), inline: false });
   const footer = [];
   if (campaign) footer.push(campaign);
   if (roll.secret) footer.push("🤫 Secret roll — the player didn't see this");

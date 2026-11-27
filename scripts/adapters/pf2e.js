@@ -1,4 +1,26 @@
-import { pf2eRollables, extraDamage, situationLabel } from './pf2e-build.js';
+import { pf2eRollables, extraDamage, situationLabel, pf2eTarget } from './pf2e-build.js';
+
+/**
+ * Creatures on the active scene that attacks can target: NPC tokens with their AC (which already
+ * includes off-guard's −2), whether they're off-guard by condition, and their weaknesses.
+ */
+export function targets(scene = game.scenes.active) {
+  const out = [];
+  for (const token of scene?.tokens ?? []) {
+    const actor = token.actor;
+    if (!actor || actor.type !== 'npc') continue;
+    const t = pf2eTarget({
+      tokenId: token.id,
+      name: token.name,
+      img: token.texture?.src ? new URL(token.texture.src, window.location.origin).href : null,
+      ac: actor.attributes?.ac?.value,
+      offGuard: !!actor.hasCondition?.('off-guard'),
+      weaknesses: actor.attributes?.weaknesses ?? [],
+    });
+    if (t) out.push(t);
+  }
+  return out;
+}
 
 // PF2e and SF2e share the same engine and data model.
 export const pcTypes = ['character'];
@@ -37,7 +59,7 @@ async function damageVariantsOf(actor, action, normal, critical) {
     const sig = `${n}|${c}`;
     if (!n || seen.has(sig)) continue;
     seen.add(sig);
-    out.push({ label: situationLabel(s.kind, damageSources(actor, s.options), extraDamage(normal, n)), normal: n, critical: c });
+    out.push({ kind: s.kind, label: situationLabel(s.kind, damageSources(actor, s.options), extraDamage(normal, n)), normal: n, critical: c });
   }
   return out;
 }

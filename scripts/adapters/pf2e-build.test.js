@@ -104,7 +104,7 @@ test('Thaumaturge: Personal Antithesis adds a flat weakness bonus as a damage si
     strikes: [{ slug: 'mace', label: 'Mace', attack: [12, 7, 2], damage: '1d6 + 4 bludgeoning', critDamage: '2 * (1d6 + 4) bludgeoning', damageVariants: [] }],
   }));
   assert.deepEqual(r['strike:mace'].damageVariants, [
-    { label: 'Personal Antithesis (+4)', normal: '1d6 + 4 bludgeoning + 4', critical: '2 * (1d6 + 4) bludgeoning + 4' },
+    { kind: 'antithesis', label: 'Personal Antithesis (+4)', normal: '1d6 + 4 bludgeoning + 4', critical: '2 * (1d6 + 4) bludgeoning + 4' },
   ]);
 });
 
@@ -134,4 +134,14 @@ test('situationLabel names the condition, the source and the extra', () => {
   assert.equal(situationLabel('hunted-prey', ['Precision'], '1d8'), 'Hunted prey: +1d8 Precision');
   assert.equal(situationLabel('both', ['Sneak Attack', 'Precision'], '1d4 + 1d8'), 'Off-guard hunted prey: +1d4 + 1d8 Sneak Attack, Precision');
   assert.equal(situationLabel('off-guard', [], '1d6'), 'Target off-guard: +1d6');
+});
+
+import { pf2eTarget } from './pf2e-build.js';
+
+test('pf2eTarget keeps what the bot needs from a scene creature', () => {
+  assert.deepEqual(
+    pf2eTarget({ tokenId: 't1', name: 'Goblin', img: 'x.webp', ac: 16, offGuard: true, weaknesses: [{ type: 'cold-iron', value: 5 }], extra: 1 }),
+    { tokenId: 't1', name: 'Goblin', img: 'x.webp', ac: 16, offGuard: true, weaknesses: [{ type: 'cold-iron', value: 5 }] },
+  );
+  assert.equal(pf2eTarget({ tokenId: 't2', name: 'Trap', ac: null }), null);
 });

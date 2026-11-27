@@ -81,6 +81,14 @@ export async function createStore(dataDir) {
       if (unlinked.length === 1) return { worldId: unlinked[0].worldId };
       return { error: 'not-linked-channel' };
     },
+    /** Standing attack target for a Discord channel/thread: { worldId, tokenId, offGuard } or null. */
+    getChannelTarget: (channelId) => (channelId && data.channelTargets?.[channelId]) || null,
+    async setChannelTarget(channelId, target) {
+      data.channelTargets ??= {};
+      if (target) data.channelTargets[channelId] = target;
+      else delete data.channelTargets[channelId];
+      await persist();
+    },
     /** Disconnect a world: forget its snapshot. Returns whether it existed. */
     async removeSnapshot(worldId) {
       if (!(worldId in data.snapshots)) return false;

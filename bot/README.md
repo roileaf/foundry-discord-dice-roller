@@ -72,11 +72,19 @@ If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) a
 | `/roll what [mode] [variant] [modifier] [secret]` | players | Anything the character can roll: skills, saves, attacks (with **Damage**/**Critical** buttons), spells, abilities |
 | `/r formula [secret]` | anyone | Free dice, e.g. `4d6kh3`, `2d6+3` |
 | `/request player what [dc] [secret]` | GMs | Asks a player to roll, with a hidden DC |
+| `/target creature [offguard]` | GMs | Sets the creature attacks in this thread (or channel) are against; `clear` removes it |
 | `/link` | anyone | Shows your Discord ID, this channel's ID and your character in this campaign |
 
 - **`mode`** only offers options that fit the roll: advantage/disadvantage (5e, Daggerheart), or edge/bane/double edge/double bane (Draw Steel).
 - **`variant`** picks an alternate attack, e.g. MAP 2 or MAP 3 in PF2e.
 - GMs can add `pc:` to roll as any synced character, and can press anyone's Damage, Critical and `/request` Roll buttons.
+
+**Targets (PF2e/SF2e):** Foundry syncs the creatures on the active scene, with their AC, off-guard state (from conditions such as prone or grabbed) and weaknesses. With a `/target` set in a thread, attacks there:
+- are judged against the target's AC automatically, so there's no Set AC step;
+- ask for the right damage on a hit, including the off-guard option when the target is off-guard;
+- show the target's weaknesses in the GM DM.
+
+Off-guard from flanking or hidden attackers can't be detected, so use `offguard:true` for those.
 
 **Which campaign:** the bot picks it from the channel (or a thread's parent channel). Each world lists its channels in its setup window.
 

@@ -433,12 +433,12 @@ test('Damage on a strike with situations shows a menu, then rolls the chosen one
   const select = menu.components[0].components[0];
   assert.equal(select.type, 3);
   assert.equal(select.custom_id, 'dr:dmgsel:1:normal');
-  assert.deepEqual(select.options.map((o) => [o.label, o.value]), [['Normal', 'base'], ['vs off-guard', '0']]);
+  assert.deepEqual(select.options.map((o) => [o.label, o.value]), [['Normal', 'base'], ['Target off-guard: +1d6 Sneak Attack', '0']]);
 
   const pick = sel('dr:dmgsel:1:normal', A, ['0']);
   await h.onSelect(pick);
   assert.match(client.channelMessages.at(-1).payload.embeds[0].title, /Damage/); // posted in the channel
-  assert.match(store.getRoll(2).label, /vs off-guard/);
+  assert.match(store.getRoll(2).label, /Target off-guard/);
   assert.equal(store.getRoll(2).kind, 'damage');
 
   const plain = sel('dr:dmgsel:1:critical', A, ['base']);
@@ -473,4 +473,77 @@ test('damage picked from the situation menu posts as a normal channel message an
   assert.equal(posted.channelId, 'kchan');
   assert.match(posted.payload.embeds[0].title, /Damage/);
   assert.equal(store.getRoll(2).messageId, posted.id);
+});
+
+// --- /target ---
+
+test('/target is GM only; autocomplete lists scene targets and clear', async () => {
+  const p = cmd('target', A, { target: 't1' });
+  await h.onCommand(p);
+  assert.ok(isEphemeral(p.calls.replies[0]));
+  const a = ac('target', GM, { __focused: { name: 'target', value: '' } });
+  await h.onAutocomplete(a);
+  assert.deepEqual(a.calls.responds[0].map((c) => c.value), ['clear', 't1', 't2']);
+  assert.match(a.calls.responds[0][2].name, /Prone Bandit.*off-guard/);
+});
+
+test('/target sets a public target without revealing AC', async () => {
+  const g = cmd('target', GM, { target: 't1' });
+  await h.onCommand(g);
+  assert.ok(!isEphemeral(g.calls.replies[0]));
+  assert.match(g.calls.replies[0].content, /Goblin Warrior/);
+  assert.ok(!/18/.test(g.calls.replies[0].content));
+  assert.deepEqual(store.getChannelTarget('kchan'), { worldId: 'kingmaker', tokenId: 't1', offGuard: false });
+});
+
+test('attack against the thread target is judged automatically and asks for normal damage', async () => {
+  await h.onCommand(cmd('target', GM, { target: 't1' }));
+  await h.onCommand(roll(A, { what: 'strike:longsword' })); // 11 + 13 = 24 vs AC 18
+  const r = store.getRoll(1);
+  assert.equal(r.dc, 18);
+  assert.equal(r.outcome, 'Success');
+  assert.equal(r.targetName, 'Goblin Warrior');
+  const request = client.channelMessages.at(-1);
+  assert.match(request.payload.content, /roll damage/);
+  assert.ok(allText(request.payload.components).includes('dr:dmg:1:base'));
+  const dm = client.sent.find((s) => s.userId === GM);
+  assert.ok(allText(dm.payload.embeds).includes('Goblin Warrior'));
+  assert.ok(!allText(dm.payload.components).includes('dr:setdc'));
+});
+
+test('off-guard target: AC already lowered, damage request includes the off-guard situation', async () => {
+  await h.onCommand(cmd('target', GM, { target: 't2' }));
+  await h.onCommand(roll(A, { what: 'strike:longsword' })); // 24 vs AC 15 → success (crit needs 25)
+  const r = store.getRoll(1);
+  assert.equal(r.dc, 15);
+  assert.equal(r.outcome, 'Success');
+  assert.ok(allText(client.channelMessages.at(-1).payload.components).includes('dr:dmg:1:0'));
+  const press = makeInteraction({ type: 'button', customId: 'dr:dmg:1:0', userId: A, channelId: 'kchan' });
+  await h.onButton(press);
+  assert.equal(press.calls.replies.length, 1); // straight to the roll, no menu
+  assert.equal(store.getRoll(2).kind, 'damage');
+  assert.match(store.getRoll(2).label, /Target off-guard/);
+});
+
+test('/target offguard:true lowers AC by 2 and picks the off-guard situation', async () => {
+  await h.onCommand(cmd('target', GM, { target: 't1', offguard: true }));
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  assert.equal(store.getRoll(1).dc, 16);
+  assert.ok(allText(client.channelMessages.at(-1).payload.components).includes(':0'));
+});
+
+test('target applies only to its own thread; parent channel target covers its threads; clear removes it', async () => {
+  await h.onCommand(cmd('target', GM, { target: 't1' }));
+  await h.onCommand(roll(A, { what: 'strike:longsword' }, { channelId: 'thread9', parentId: 'kchan' }));
+  assert.equal(store.getRoll(1).dc, 18);
+  await h.onCommand(cmd('target', GM, { target: 'clear' }));
+  assert.equal(store.getChannelTarget('kchan'), null);
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  assert.equal(store.getRoll(2).dc, undefined);
+});
+
+test('skills are not judged against the target', async () => {
+  await h.onCommand(cmd('target', GM, { target: 't1' }));
+  await h.onCommand(roll(A, { what: 'skill:athletics' }));
+  assert.equal(store.getRoll(1).dc, undefined);
 });

@@ -30,15 +30,31 @@ function scheduleSync() {
   }, DEBOUNCE_MS);
 }
 
-async function syncIfMapped(actor) {
-  if (actor && (await mappedActorIds()).has(actor.id)) scheduleSync();
+/** An actor on the active scene's tokens (a possible attack target, linked or not). */
+function onActiveScene(actor) {
+  const scene = game.scenes.active;
+  if (!scene || !actor) return false;
+  if (actor.isToken) return actor.token?.parent?.id === scene.id;
+  return scene.tokens.some((t) => t.actorId === actor.id);
 }
+
+async function syncIfMapped(actor) {
+  if (!actor) return;
+  if (onActiveScene(actor) || (await mappedActorIds()).has(actor.id)) scheduleSync();
+}
+
+const onActiveSceneDoc = (doc) => doc?.parent?.id && doc.parent.id === game.scenes.active?.id;
 
 export function initAutoSync() {
   Hooks.on('updateActor', (actor) => syncIfMapped(actor));
   for (const hook of ['createItem', 'updateItem', 'deleteItem']) {
     Hooks.on(hook, (item) => syncIfMapped(item.parent));
   }
+  // Attack targets: creatures added/removed/changed on the active scene, or a new active scene.
+  for (const hook of ['createToken', 'updateToken', 'deleteToken']) {
+    Hooks.on(hook, (token) => onActiveSceneDoc(token) && scheduleSync());
+  }
+  Hooks.on('updateScene', (scene, changes) => 'active' in changes && scheduleSync());
   // A user's assigned character changed.
   Hooks.on('updateUser', (user, changes) => 'character' in changes && scheduleSync());
 

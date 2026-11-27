@@ -58,7 +58,8 @@
             },
             "damageVariants": [
               {
-                "label": "vs off-guard",
+                "kind": "off-guard",
+                "label": "Target off-guard: +1d6 Sneak Attack",
                 "normal": "1d8+4+1d6 slashing",
                 "critical": "2 * (1d8 + 4 + 1d6) slashing"
               }
@@ -108,6 +109,29 @@
         "img": null,
         "ownerDiscordId": "333333333333333333",
         "rollables": []
+      }
+    ],
+    "targets": [
+      {
+        "tokenId": "t1",
+        "name": "Goblin Warrior",
+        "img": null,
+        "ac": 18,
+        "offGuard": false,
+        "weaknesses": []
+      },
+      {
+        "tokenId": "t2",
+        "name": "Prone Bandit",
+        "img": null,
+        "ac": 15,
+        "offGuard": true,
+        "weaknesses": [
+          {
+            "type": "cold-iron",
+            "value": 5
+          }
+        ]
       }
     ]
   },
