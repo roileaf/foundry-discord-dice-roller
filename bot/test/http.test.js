@@ -12,61 +12,83 @@ const auth = { authorization: `Bearer ${TOKEN}` };
 let store;
 let app;
 
+const snap = (worldId, rule = 'pf2e-degrees') => ({
+  version: 2,
+  worldId,
+  worldTitle: `World ${worldId}`,
+  system: 'pf2e',
+  syncedAt: new Date().toISOString(),
+  channels: [],
+  mappings: [],
+  actors: [{ actorId: 'a1', name: 'X', ownerDiscordId: '1', rollables: [{ key: 'k', label: 'K', group: 'Skill', dice: 'd20', mod: 1, rule, modes: [] }] }],
+});
+
 beforeEach(async () => {
   store = await createStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-http-')));
   app = buildServer({ store, token: TOKEN, origin: ORIGIN });
 });
 
-for (const [method, url] of [['POST', '/api/snapshot'], ['GET', '/api/rolls?after=0'], ['POST', '/api/rolls/ack']]) {
+for (const [method, url] of [['POST', '/api/snapshot'], ['GET', '/api/rolls?world=A&after=0'], ['POST', '/api/rolls/ack']]) {
   test(`${method} ${url} rejects missing or wrong token`, async () => {
-    const none = await app.inject({ method, url, payload: {} });
-    assert.equal(none.statusCode, 401);
-    const wrong = await app.inject({ method, url, payload: {}, headers: { authorization: 'Bearer nope' } });
-    assert.equal(wrong.statusCode, 401);
+    assert.equal((await app.inject({ method, url, payload: {} })).statusCode, 401);
+    assert.equal((await app.inject({ method, url, payload: {}, headers: { authorization: 'Bearer nope' } })).statusCode, 401);
   });
 }
 
-test('health needs no auth', async () => {
+test('health lists worlds without auth', async () => {
+  await store.setSnapshot(snap('A'));
   const res = await app.inject({ method: 'GET', url: '/api/health' });
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.json(), { ok: true, snapshotAgeDays: null });
+  assert.deepEqual(res.json(), { ok: true, worlds: [{ worldId: 'A', worldTitle: 'World A', system: 'pf2e', snapshotAgeDays: 0 }] });
 });
 
-test('snapshot round trip', async () => {
-  const snap = { worldId: 'w', syncedAt: new Date().toISOString(), actors: [] };
-  const res = await app.inject({ method: 'POST', url: '/api/snapshot', payload: snap, headers: auth });
+test('v2 snapshot stored per world', async () => {
+  const res = await app.inject({ method: 'POST', url: '/api/snapshot', payload: snap('A'), headers: auth });
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.json(), { ok: true });
-  assert.equal(store.getSnapshot().worldId, 'w');
-  const health = await app.inject({ method: 'GET', url: '/api/health' });
-  assert.equal(health.json().snapshotAgeDays, 0);
+  assert.equal(store.getSnapshot('A').worldTitle, 'World A');
 });
 
-test('snapshot without actors array is rejected', async () => {
-  const res = await app.inject({ method: 'POST', url: '/api/snapshot', payload: { worldId: 'w' }, headers: auth });
+test('non-v2 snapshot rejected', async () => {
+  const res = await app.inject({ method: 'POST', url: '/api/snapshot', payload: { worldId: 'A', actors: [] }, headers: auth });
   assert.equal(res.statusCode, 400);
+});
+
+test('unknown rule rejected', async () => {
+  const res = await app.inject({ method: 'POST', url: '/api/snapshot', payload: snap('A', 'yahtzee'), headers: auth });
+  assert.equal(res.statusCode, 400);
+  assert.match(res.json().error, /yahtzee/);
 });
 
 test('oversized snapshot gets 413', async () => {
-  const big = { worldId: 'w', actors: [], pad: 'x'.repeat(1_100_000) };
-  const res = await app.inject({ method: 'POST', url: '/api/snapshot', payload: big, headers: auth });
-  assert.equal(res.statusCode, 413);
+  const big = { ...snap('A'), pad: 'x'.repeat(1_100_000) };
+  assert.equal((await app.inject({ method: 'POST', url: '/api/snapshot', payload: big, headers: auth })).statusCode, 413);
 });
 
-test('rolls list and ack', async () => {
-  const r1 = await store.addRoll({ kind: 'check' });
-  const r2 = await store.addRoll({ kind: 'check' });
-  const list = await app.inject({ method: 'GET', url: '/api/rolls?after=0', headers: auth });
-  assert.deepEqual(list.json().rolls.map((r) => r.id), [r1.id, r2.id]);
-  const ack = await app.inject({ method: 'POST', url: '/api/rolls/ack', payload: { upToId: r2.id }, headers: auth });
-  assert.deepEqual(ack.json(), { ok: true });
-  const after = await app.inject({ method: 'GET', url: `/api/rolls?after=${r2.id}`, headers: auth });
-  assert.deepEqual(after.json().rolls, []);
+test('rolls require world and are scoped to it', async () => {
+  const a = await store.addRoll({ worldId: 'A', kind: 'roll' });
+  await store.addRoll({ worldId: 'B', kind: 'roll' });
+  assert.equal((await app.inject({ method: 'GET', url: '/api/rolls?after=0', headers: auth })).statusCode, 400);
+  const list = await app.inject({ method: 'GET', url: '/api/rolls?world=A&after=0', headers: auth });
+  assert.deepEqual(list.json().rolls.map((r) => r.id), [a.id]);
 });
 
-test('ack requires numeric upToId', async () => {
-  const res = await app.inject({ method: 'POST', url: '/api/rolls/ack', payload: { upToId: 'x' }, headers: auth });
-  assert.equal(res.statusCode, 400);
+test('ack is per world and passes versions', async () => {
+  const a = await store.addRoll({ worldId: 'A', kind: 'roll' });
+  const b = await store.addRoll({ worldId: 'B', kind: 'roll' });
+  const res = await app.inject({ method: 'POST', url: '/api/rolls/ack', payload: { world: 'A', upToId: b.id }, headers: auth });
+  assert.deepEqual(res.json(), { ok: true });
+  assert.equal(store.getRoll(a.id).imported, true);
+  assert.equal(store.getRoll(b.id).imported, false);
+  await store.updateRoll(a.id, { dc: 20 });
+  const stale = { id: a.id, version: store.getRoll(a.id).version - 1 };
+  await app.inject({ method: 'POST', url: '/api/rolls/ack', payload: { world: 'A', upToId: a.id, rolls: [stale] }, headers: auth });
+  assert.equal(store.getRoll(a.id).updatedAfterImport, true);
+});
+
+test('ack validates world and upToId', async () => {
+  assert.equal((await app.inject({ method: 'POST', url: '/api/rolls/ack', payload: { upToId: 1 }, headers: auth })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/rolls/ack', payload: { world: 'A', upToId: 'x' }, headers: auth })).statusCode, 400);
 });
 
 test('CORS preflight allows Foundry origin', async () => {
@@ -76,13 +98,4 @@ test('CORS preflight allows Foundry origin', async () => {
     headers: { origin: ORIGIN, 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization,content-type' },
   });
   assert.equal(res.headers['access-control-allow-origin'], ORIGIN);
-});
-
-test('ack passes imported versions through', async () => {
-  const r = await store.addRoll({ kind: 'check' });
-  await store.ack(r.id);
-  await store.updateRoll(r.id, { dc: 20 });
-  const stale = { id: r.id, version: store.getRoll(r.id).version - 1 };
-  await app.inject({ method: 'POST', url: '/api/rolls/ack', payload: { upToId: r.id, rolls: [stale] }, headers: auth });
-  assert.equal(store.getRoll(r.id).updatedAfterImport, true);
 });
