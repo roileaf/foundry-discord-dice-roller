@@ -283,7 +283,7 @@ test('autocomplete: what, mode, variant, pc', async () => {
 test('request autocomplete lists the target player rollables', async () => {
   const i = ac('request', GM, { player: B, __focused: { name: 'what', value: '' } });
   await h.onAutocomplete(i);
-  assert.deepEqual(i.calls.responds[0], [{ name: 'Save: Will', value: 'save:will' }]);
+  assert.deepEqual(i.calls.responds[0], [{ name: 'Perception: Perception', value: 'perception' }, { name: 'Save: Will', value: 'save:will' }]);
 });
 
 test('allowed channels restrict commands, threads inherit parent', async () => {
@@ -309,7 +309,7 @@ test('reveal blocked by permissions explains why and stays unrevealed', async ()
 test('GM without a PC sees every PC\'s rolls and can roll one directly', async () => {
   const a = ac('roll', GM, { __focused: { name: 'what', value: 'ezren' } });
   await h.onAutocomplete(a);
-  assert.deepEqual(a.calls.responds[0], [{ name: 'Ezren · Save: Will', value: 'ezren::save:will' }]);
+  assert.deepEqual(a.calls.responds[0], [{ name: 'Ezren · Perception: Perception', value: 'ezren::perception' }, { name: 'Ezren · Save: Will', value: 'ezren::save:will' }]);
   const all = ac('roll', GM, { __focused: { name: 'what', value: 'athletics' } });
   await h.onAutocomplete(all);
   assert.deepEqual(all.calls.responds[0].map((c) => c.value), ['valeros::skill:athletics']);
@@ -763,4 +763,54 @@ test('GM dc option judges any roll', async () => {
   const p = roll(A, { what: 'skill:athletics', dc: 15 });
   await h.onCommand(p);
   assert.match(p.calls.replies[0].content, /Only GMs/);
+});
+
+// --- group requests ---
+
+test('group request pings every linked PC that has the roll, with one summary DM', async () => {
+  const g = cmd('request', GM, { everyone: true, what: 'perception', dc: 20 });
+  await h.onCommand(g);
+  const post = g.calls.replies[0];
+  assert.match(post.content, /<@111111111111111111>/);
+  assert.match(post.content, /<@222222222222222222>/);
+  assert.ok(!/<@333333333333333333>/.test(post.content)); // blank sheet has no Perception
+  assert.ok(!allText(post).includes('20'));
+  const summary = client.sent.filter((s) => s.userId === GM);
+  assert.equal(summary.length, 1);
+  assert.match(allText(summary[0].payload.embeds), /Valeros[\s\S]*Ezren/);
+  assert.match(allText(summary[0].payload.embeds), /⏳/);
+});
+
+test('each member rolls once; the summary fills in; others cannot roll', async () => {
+  await h.onCommand(cmd('request', GM, { everyone: true, what: 'perception', dc: 20 }));
+  const sentBefore = client.sent.length;
+  const a = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
+  await h.onButton(a);
+  assert.equal(store.getRoll(1).actorId, 'valeros');
+  assert.equal(store.getRoll(1).outcome, 'Success'); // 11 + 11 = 22 vs 20
+  assert.equal(client.sent.length, sentBefore); // no per-roll GM DM for group rolls
+  assert.match(allText(client.edits.at(-1).payload.embeds), /Valeros.*22.*Success/);
+  const again = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
+  await h.onButton(again);
+  assert.match(again.calls.replies[0].content, /already rolled/);
+  const outsider = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: '444444444444444444', channelId: 'kchan' });
+  await h.onButton(outsider);
+  assert.ok(isEphemeral(outsider.calls.replies[0]));
+  const b = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: B, channelId: 'kchan' });
+  await h.onButton(b);
+  assert.equal(store.getRoll(2).actorId, 'ezren');
+  assert.deepEqual(b.calls.messageEdits.at(-1).components, []); // everyone rolled → button removed
+  assert.match(allText(client.edits.at(-1).payload.embeds), /Ezren.*20.*Success/);
+});
+
+test('request needs a player or everyone', async () => {
+  const g = cmd('request', GM, { what: 'perception' });
+  await h.onCommand(g);
+  assert.ok(isEphemeral(g.calls.replies[0]));
+});
+
+test('group request autocomplete lists rolls across the party', async () => {
+  const i = ac('request', GM, { everyone: true, __focused: { name: 'what', value: 'perc' } });
+  await h.onAutocomplete(i);
+  assert.deepEqual(i.calls.responds[0], [{ name: 'Perception: Perception', value: 'perception' }]);
 });

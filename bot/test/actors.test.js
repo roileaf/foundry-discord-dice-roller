@@ -31,7 +31,7 @@ test('findRollable by key', () => {
 
 test('listRollables names as Group: Label', () => {
   const names = listRollables(kingmaker.actors[0]).map((r) => r.name);
-  assert.deepEqual(names.slice(0, 3), ['Skill: Athletics', 'Skill: Stealth', 'Attack: Longsword']);
+  assert.deepEqual(names.slice(0, 3), ['Perception: Perception', 'Skill: Athletics', 'Skill: Stealth']);
   assert.deepEqual(listRollables(kingmaker.actors[2]), []);
 });
 

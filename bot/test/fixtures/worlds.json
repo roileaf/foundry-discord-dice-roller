@@ -17,6 +17,15 @@
         "ownerDiscordId": "111111111111111111",
         "rollables": [
           {
+            "key": "perception",
+            "label": "Perception",
+            "group": "Perception",
+            "dice": "d20",
+            "mod": 11,
+            "rule": "pf2e-degrees",
+            "modes": []
+          },
+          {
             "key": "skill:athletics",
             "label": "Athletics",
             "group": "Skill",
@@ -100,6 +109,15 @@
         "img": null,
         "ownerDiscordId": "222222222222222222",
         "rollables": [
+          {
+            "key": "perception",
+            "label": "Perception",
+            "group": "Perception",
+            "dice": "d20",
+            "mod": 9,
+            "rule": "pf2e-degrees",
+            "modes": []
+          },
           {
             "key": "save:will",
             "label": "Will",

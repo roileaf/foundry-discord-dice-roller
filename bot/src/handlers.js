@@ -223,6 +223,110 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return (id) => [row(button(`dr:hero:${id}`, 'Reroll (Hero Point)', 2, '🦸'))];
   }
 
+  /** GM summary for a group request: one line per member, filled in as they roll. */
+  function groupSummaryPayload(request) {
+    const snap = snapshotOf(request.worldId);
+    const lines = request.members.map((m) => {
+      const name = snap?.actors?.find((a) => a.actorId === m.actorId)?.name ?? m.actorId;
+      const r = m.rollId ? store.getRoll(m.rollId) : null;
+      if (!r) return `⏳ ${name}`;
+      return `${r.outcome ? (r.degree >= 2 ? '✅' : '❌') : '🎲'} ${name} — ${r.total}${r.outcome ? ` · ${r.outcome}` : ''}${r.natural === 20 || r.natural === 1 ? ` (nat ${r.natural})` : ''}`;
+    });
+    return {
+      embeds: [
+        {
+          title: `🎲 Group check: ${request.label}`,
+          description: lines.join('\n'),
+          color: 0x5865f2,
+          footer: { text: [snap?.worldTitle, request.dc !== null && request.dc !== undefined ? `DC ${request.dc}` : null].filter(Boolean).join(' · ') },
+        },
+      ],
+      components: [],
+    };
+  }
+
+  async function sendGroupSummary(request) {
+    const payload = groupSummaryPayload(request);
+    const gmDms = [];
+    for (const userId of gmIds) {
+      try {
+        const msg = await (await client.users.fetch(userId)).send(payload);
+        gmDms.push({ userId, channelId: msg.channelId, messageId: msg.id });
+      } catch (err) {
+        log.warn?.(`[discord-roller] group summary DM failed: ${err.message}`);
+      }
+    }
+    return store.updateRequest(request.id, { gmDms });
+  }
+
+  async function refreshGroupSummary(request) {
+    const payload = groupSummaryPayload(request);
+    await Promise.allSettled(
+      (request.gmDms ?? []).map(async (dm) => (await client.channels.fetch(dm.channelId)).messages.edit(dm.messageId, payload)),
+    );
+  }
+
+  /** /request everyone:True — every linked PC that has the roll gets pinged; one button, one roll each. */
+  async function groupRequest(i, worldId) {
+    const key = i.options.getString('what');
+    const actors = (snapshotOf(worldId)?.actors ?? []).filter((a) => a.ownerDiscordId && findRollable(a, key));
+    if (!actors.length) throw new UserError('Nobody in this campaign has that roll.');
+    const rollable = findRollable(actors[0], key);
+    const request = await store.addRequest({
+      worldId,
+      group: true,
+      gmDiscordId: i.user.id,
+      members: actors.map((a) => ({ discordId: a.ownerDiscordId, actorId: a.actorId, rollId: null })),
+      key,
+      label: rollable.label,
+      dc: i.options.getInteger('dc') ?? null,
+      secret: !!i.options.getBoolean('secret'),
+      guildId: i.guildId,
+      channelId: i.channelId,
+    });
+    const mentions = actors.map((a) => `<@${a.ownerDiscordId}>`).join(' ');
+    await i.reply({
+      content: `🎲 ${mentions} — everyone roll **${rollable.label}**`,
+      components: [row(button(`dr:req:${request.id}`, `Roll ${rollable.label}`, 3, '🎲'))],
+      allowedMentions: { users: actors.map((a) => a.ownerDiscordId) },
+    });
+    const msg = await i.fetchReply();
+    await store.updateRequest(request.id, { messageId: msg.id });
+    await sendGroupSummary(store.getRequest(request.id));
+  }
+
+  /** A member presses the group request button: roll for their PC, update the summary. */
+  async function rollGroupMember(i, request) {
+    const member = request.members.find((m) => m.discordId === i.user.id);
+    if (!member) throw new UserError(isGm(i.user.id) ? 'Each player rolls their own in a group check.' : "You're not part of this group check.");
+    if (member.rollId) throw new UserError('You already rolled this one.');
+    const actor = actorById(request.worldId, member.actorId);
+    const rollable = findRollable(actor, request.key);
+    if (!actor || !rollable) fail('unknown-pc');
+    member.rollId = -1; // claim
+    await store.updateRequest(request.id, { members: request.members });
+    let partial = attempt(() => rollRollable(rollable, { rng }));
+    if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, ...judge(partial, request.dc) };
+    let roll;
+    try {
+      roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, dmGms: false });
+    } catch (err) {
+      member.rollId = null;
+      await store.updateRequest(request.id, { members: request.members });
+      throw err;
+    }
+    member.rollId = roll.id;
+    const updated = await store.updateRequest(request.id, { members: request.members });
+    await refreshGroupSummary(updated);
+    if (updated.members.every((m) => m.rollId > 0)) {
+      try {
+        await i.message?.edit({ components: [] });
+      } catch (err) {
+        log.warn?.('[discord-roller] could not remove group request button', err?.message);
+      }
+    }
+  }
+
   /** Marks a roll as able to roll damage, so the GM DM can offer Damage/Critical after a hit. */
   const withDamageFlags = (partial, rollable) => ({ ...partial, hasDamage: !!rollable.damage?.normal, hasCritical: !!rollable.damage?.critical });
 
@@ -298,7 +402,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     async request(i) {
       if (!isGm(i.user.id)) fail('not-gm');
       const worldId = worldFor(i);
+      if (i.options.getBoolean('everyone')) return groupRequest(i, worldId);
       const target = i.options.getUser('player');
+      if (!target) throw new UserError('Pick a player, or use everyone:True for the whole party.');
       const res = resolveActor(snapshotOf(worldId), target.id, { gmIds });
       if (res.error === 'not-linked') throw new UserError(`<@${target.id}> isn't linked to a character in this campaign.`);
       if (res.error) fail(res.error, i);
@@ -552,6 +658,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     async req(i, id) {
       const request = store.getRequest(id);
       if (!request) throw new UserError('That request no longer exists.');
+      if (request.group) return rollGroupMember(i, request);
       if (request.targetDiscordId !== i.user.id && !isGm(i.user.id)) throw new UserError('This roll is for someone else.');
       if (request.rolledRollId) throw new UserError('You already rolled this one.');
       const actor = actorById(request.worldId, request.actorId);
@@ -645,7 +752,14 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
   function autocompleteActor(i, worldId) {
     const snap = snapshotOf(worldId);
-    if (i.commandName === 'request') return resolveActor(snap, String(i.options.get('player')?.value ?? ''), { gmIds }).actor;
+    if (i.commandName === 'request') {
+      const player = i.options.get('player')?.value;
+      if (player) return resolveActor(snap, String(player), { gmIds }).actor;
+      // Group request: every roll any linked PC has (each member rolls their own version).
+      const seen = new Map();
+      for (const a of snap?.actors ?? []) for (const r of a.rollables ?? []) if (!seen.has(r.key) && r.rule !== 'info') seen.set(r.key, r);
+      return { rollables: [...seen.values()] };
+    }
     const npc = i.options.getString('npc');
     if (npc && isGm(i.user.id)) return creatureActor(worldId, npc);
     const pc = i.options.getString('pc') || splitWhat(i.options.getString('what')).pc;
