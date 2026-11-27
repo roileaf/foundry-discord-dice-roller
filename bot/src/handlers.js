@@ -22,7 +22,7 @@ class UserError extends Error {}
 
 const BUTTON = 2;
 const ROW = 1;
-const button = (custom_id, label, style = 1) => ({ type: BUTTON, style, label, custom_id });
+const button = (custom_id, label, style = 1, emoji) => ({ type: BUTTON, style, label, custom_id, ...(emoji ? { emoji: { name: emoji } } : {}) });
 const row = (...buttons) => ({ type: ROW, components: buttons });
 const isD20 = (roll) => roll.natural !== undefined;
 
@@ -58,8 +58,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   function gmDmPayload(roll) {
     const actor = actorById(roll.actorId);
     const buttons = [];
-    if (isD20(roll) && (roll.dc === undefined || roll.dc === null)) buttons.push(button(`dr:setdc:${roll.id}`, 'Set DC'));
-    if (isD20(roll) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcome', 2));
+    if (isD20(roll) && (roll.dc === undefined || roll.dc === null)) buttons.push(button(`dr:setdc:${roll.id}`, 'Set DC', 1, '🎯'));
+    if (isD20(roll) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcome', 2, '📢'));
     return { embeds: [gmDmEmbed(roll, actor, messageUrl(roll), { userName: roll.userName })], components: buttons.length ? [row(...buttons)] : [] };
   }
 
@@ -121,7 +121,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     async strike(i) {
       const actor = actorFor(i);
       const partial = attempt(() => strikeRoll(actor, i.options.getString('weapon'), { map: i.options.getInteger('map') ?? 1, modifier: i.options.getInteger('modifier') ?? 0, rng }));
-      await postRoll(i, partial, { components: (id) => [row(button(`dr:dmg:${id}`, 'Damage'), button(`dr:crit:${id}`, 'Critical', 4))] });
+      await postRoll(i, partial, { components: (id) => [row(button(`dr:dmg:${id}`, 'Damage', 1, '🩸'), button(`dr:crit:${id}`, 'Critical', 4, '💥'))] });
     },
     async spell(i) {
       const actor = actorFor(i);
@@ -161,7 +161,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       });
       await i.reply({
         content: `🎲 <@${target.id}>, roll **${stat.label}**`,
-        components: [row(button(`dr:req:${request.id}`, `Roll ${stat.label}`, 3))],
+        components: [row(button(`dr:req:${request.id}`, `Roll ${stat.label}`, 3, '🎲'))],
         allowedMentions: { users: [target.id] },
       });
       const msg = await i.fetchReply();

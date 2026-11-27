@@ -39,7 +39,7 @@ test('player /check posts public embed without DC and DMs each GM once', async (
   await h.onCommand(i);
   const reply = i.calls.replies[0];
   assert.ok(!isEphemeral(reply));
-  assert.match(reply.embeds[0].title, /Valeros/);
+  assert.match(reply.embeds[0].author.name, /Valeros/);
   const roll = store.getRoll(1);
   assert.equal(roll.discordId, A);
   assert.equal(roll.total, 23);
@@ -49,6 +49,7 @@ test('player /check posts public embed without DC and DMs each GM once', async (
   const dmButtons = allText(client.sent[0].payload.components);
   assert.ok(dmButtons.includes('dr:setdc:1'));
   assert.ok(dmButtons.includes('dr:reveal:1'));
+  assert.ok(dmButtons.includes('🎯') && dmButtons.includes('📢'));
 });
 
 test('secret /check replies ephemeral with exact text and posts nothing public', async () => {
@@ -88,7 +89,7 @@ test('GM DM failure does not block the roll', async () => {
 test('GM can roll as any PC with pc option; player cannot', async () => {
   const g = cmd('check', GM, { stat: 'arcana', pc: 'actorB' });
   await h.onCommand(g);
-  assert.match(g.calls.replies[0].embeds[0].title, /Ezren/);
+  assert.match(g.calls.replies[0].embeds[0].author.name, /Ezren/);
   const p = cmd('check', A, { stat: 'arcana', pc: 'actorB' });
   await h.onCommand(p);
   assert.ok(isEphemeral(p.calls.replies[0]));
@@ -259,7 +260,7 @@ test('GM can roll /spell as any PC; player cannot', async () => {
   const g = cmd('spell', GM, { mode: 'attack', pc: 'actorB' });
   await h.onCommand(g);
   assert.ok(!isEphemeral(g.calls.replies[0]));
-  assert.match(g.calls.replies[0].embeds[0].title, /Ezren/);
+  assert.match(g.calls.replies[0].embeds[0].author.name, /Ezren/);
   const p = cmd('spell', A, { mode: 'dc', pc: 'actorB' });
   await h.onCommand(p);
   assert.ok(isEphemeral(p.calls.replies[0]));
