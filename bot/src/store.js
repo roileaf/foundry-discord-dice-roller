@@ -4,7 +4,16 @@ import path from 'node:path';
 const PRUNE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 
 function emptyData() {
-  return { snapshot: null, nextRollId: 1, nextRequestId: 1, rolls: [], requests: [] };
+  return { snapshots: {}, nextRollId: 1, nextRequestId: 1, rolls: [], requests: [] };
+}
+
+/** Drop v1 data (single snapshot, rolls/requests without a world). */
+function migrate(data) {
+  delete data.snapshot;
+  data.snapshots ??= {};
+  data.rolls = (data.rolls ?? []).filter((r) => r.worldId);
+  data.requests = (data.requests ?? []).filter((r) => r.worldId);
+  return data;
 }
 
 async function renameWithRetry(from, to) {
@@ -25,7 +34,7 @@ export async function createStore(dataDir) {
   const file = path.join(dataDir, 'store.json');
   let data;
   try {
-    data = { ...emptyData(), ...JSON.parse(await fs.readFile(file, 'utf8')) };
+    data = migrate({ ...emptyData(), ...JSON.parse(await fs.readFile(file, 'utf8')) });
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
     data = emptyData();
@@ -48,10 +57,26 @@ export async function createStore(dataDir) {
   const findRequest = (id) => data.requests.find((r) => r.id === Number(id));
 
   return {
-    getSnapshot: () => data.snapshot,
+    getSnapshot: (worldId) => data.snapshots[worldId] ?? null,
+    listSnapshots: () => Object.values(data.snapshots),
     async setSnapshot(snapshot) {
-      data.snapshot = snapshot;
+      if (snapshot?.version !== 2 || typeof snapshot.worldId !== 'string') throw new Error('snapshot must be version 2 with a worldId');
+      data.snapshots[snapshot.worldId] = snapshot;
       await persist();
+    },
+    /** Which world a Discord channel (or its thread parent) belongs to. */
+    worldForChannel(channelId, parentId) {
+      const worlds = Object.values(data.snapshots);
+      if (!worlds.length) return { error: 'no-worlds' };
+      for (const id of [channelId, parentId].filter(Boolean)) {
+        const claims = worlds.filter((s) => (s.channels ?? []).includes(id));
+        if (claims.length) {
+          claims.sort((a, b) => Date.parse(b.syncedAt) - Date.parse(a.syncedAt));
+          return { worldId: claims[0].worldId };
+        }
+      }
+      if (worlds.length === 1) return { worldId: worlds[0].worldId };
+      return { error: 'not-linked-channel' };
     },
 
     async addRoll(partial) {
@@ -70,19 +95,19 @@ export async function createStore(dataDir) {
       await persist();
       return roll;
     },
-    rollsForImport(afterId) {
+    rollsForImport(worldId, afterId) {
       const after = Number(afterId) || 0;
-      return data.rolls.filter((r) => r.id > after || r.updatedAfterImport).sort((a, b) => a.id - b.id);
+      return data.rolls.filter((r) => r.worldId === worldId && (r.id > after || r.updatedAfterImport)).sort((a, b) => a.id - b.id);
     },
     /**
      * Mark rolls up to upToId imported. If `imported` ([{id, version}]) is given, a re-sent
      * roll only loses its updatedAfterImport flag when the importer saw its latest version.
      */
-    async ack(upToId, imported) {
+    async ack(worldId, upToId, imported) {
       const upTo = Number(upToId);
       const seen = Array.isArray(imported) ? new Map(imported.map((r) => [Number(r.id), Number(r.version ?? 0)])) : null;
       for (const r of data.rolls) {
-        if (r.id <= upTo) {
+        if (r.worldId === worldId && r.id <= upTo) {
           if (r.updatedAfterImport && seen && seen.get(r.id) !== (r.version ?? 0)) continue;
           r.imported = true;
           r.updatedAfterImport = false;
