@@ -1,0 +1,96 @@
+/** Minimal fakes of discord.js objects used by handlers. */
+
+export function makeClient({ failDmFor = new Set() } = {}) {
+  const sent = []; // { userId, payload }
+  const channelMessages = []; // { channelId, payload }
+  const edits = []; // { channelId, messageId, payload }
+  let nextMsg = 1000;
+  const client = {
+    sent,
+    channelMessages,
+    edits,
+    users: {
+      async fetch(id) {
+        return {
+          id,
+          async send(payload) {
+            if (failDmFor.has(id)) throw new Error('Cannot send messages to this user');
+            const msg = { id: String(nextMsg++), channelId: `dm-${id}` };
+            sent.push({ userId: id, payload, msg });
+            return msg;
+          },
+        };
+      },
+    },
+    channels: {
+      async fetch(channelId) {
+        return {
+          id: channelId,
+          async send(payload) {
+            channelMessages.push({ channelId, payload });
+            return { id: String(nextMsg++) };
+          },
+          messages: {
+            async edit(messageId, payload) {
+              edits.push({ channelId, messageId, payload });
+            },
+          },
+        };
+      },
+    },
+  };
+  return client;
+}
+
+function optionsFrom(values) {
+  return {
+    getString: (n) => values[n] ?? null,
+    getInteger: (n) => values[n] ?? null,
+    getBoolean: (n) => values[n] ?? null,
+    getUser: (n) => (values[n] ? { id: values[n] } : null),
+    get: (n) => (values[n] !== undefined ? { value: values[n] } : null),
+    getFocused: (full) => (full ? values.__focused : values.__focused?.value),
+  };
+}
+
+let nextReplyId = 1;
+
+/** Generic interaction fake recording replies. */
+export function makeInteraction({ type = 'command', commandName, userId, values = {}, customId, channelId = 'chan1', parentId = null, fields = {} }) {
+  const calls = { replies: [], modals: [], responds: [], messageEdits: [] };
+  const i = {
+    calls,
+    commandName,
+    customId,
+    user: { id: userId, username: `user${userId}`, displayName: `User ${userId}` },
+    guildId: 'guild1',
+    channelId,
+    channel: { id: channelId, parentId },
+    options: optionsFrom(values),
+    fields: { getTextInputValue: (n) => fields[n] },
+    message: { id: 'origmsg', async edit(payload) { calls.messageEdits.push(payload); } },
+    replied: false,
+    async reply(payload) {
+      calls.replies.push(payload);
+      i.replied = true;
+      i._replyId = String(nextReplyId++);
+    },
+    async fetchReply() {
+      return { id: i._replyId, channelId };
+    },
+    async followUp(payload) {
+      calls.replies.push(payload);
+    },
+    async showModal(modal) {
+      calls.modals.push(modal);
+    },
+    async respond(choices) {
+      calls.responds.push(choices);
+    },
+    isChatInputCommand: () => type === 'command',
+    isAutocomplete: () => type === 'autocomplete',
+    isButton: () => type === 'button',
+    isModalSubmit: () => type === 'modal',
+  };
+  return i;
+}
