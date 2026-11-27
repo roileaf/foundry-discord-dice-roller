@@ -59,7 +59,7 @@ export function breakdown(roll) {
 }
 
 function tags(roll) {
-  return [roll.variantLabel, MODE_LABELS[roll.mode], roll.targetName ? `vs ${roll.targetName}` : null].filter(Boolean);
+  return [roll.variantLabel, MODE_LABELS[roll.mode], roll.targetName ? `vs ${roll.targetName}` : null, roll.rerollOf ? '🦸 Hero Point reroll' : null].filter(Boolean);
 }
 
 /** "Goblin (off-guard) · Weak: cold-iron 5" for the GM DM. */
@@ -151,6 +151,7 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
   if (campaign) footer.push(campaign);
   if (roll.secret) footer.push("🤫 Secret roll — the player didn't see this");
   if (roll.revealed) footer.push('📢 Outcome revealed in the thread');
+  if (roll.rerolled) footer.push('🦸 Rerolled with a Hero Point — see the new roll');
   if (roll.userName) footer.push(`rolled by ${roll.userName}`);
   if (footer.length) embed.footer = { text: footer.join(' · ') };
   if (messageUrl) embed.url = messageUrl;
@@ -170,6 +171,7 @@ export function targetLabel(roll) {
 
 /** Buttons under a GM DM. */
 export function gmButtons(roll) {
+  if (roll.rerolled) return []; // superseded by the Hero Point reroll
   const buttons = [];
   if (!judged(roll) && roll.needs === 'dc') buttons.push(button(`dr:setdc:${roll.id}`, `Set ${targetLabel(roll)}`, 1, '🎯'));
   if (judged(roll) && roll.hasDamage && roll.degree >= 2 && !roll.damageAsked) {

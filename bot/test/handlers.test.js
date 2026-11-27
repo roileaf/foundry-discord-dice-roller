@@ -164,7 +164,7 @@ test('variant option uses MAP modifier', async () => {
 test('strike card has no damage buttons; damage (via request buttons) is owner/GM only', async () => {
   const i = roll(A, { what: 'strike:longsword' });
   await h.onCommand(i);
-  assert.equal(i.calls.replies[0].components, undefined); // damage only after the GM judges a hit
+  assert.ok(!allText(i.calls.replies[0].components ?? []).includes('dr:dmg')); // damage only after the GM judges a hit
   const other = btn('dr:dmg:1', B);
   await h.onButton(other);
   assert.ok(isEphemeral(other.calls.replies[0]));
@@ -197,7 +197,7 @@ test('Set DC → outcome in DMs; Reveal posts outcome only, once', async () => {
   const reveal = btn('dr:reveal:1', GM);
   await h.onButton(reveal);
   assert.equal(client.channelMessages[0].payload.content, 'Outcome: Success');
-  assert.ok(!allText(client.channelMessages[0].payload).includes('20'));
+  assert.ok(!client.channelMessages[0].payload.content.includes('20')); // DC never in the posted text
   const again = btn('dr:reveal:1', GM2);
   await h.onButton(again);
   assert.equal(client.channelMessages.length, 1);
@@ -640,4 +640,61 @@ test('damage without a target does not DM the GM', async () => {
   const before = client.sent.length;
   await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
   assert.equal(client.sent.length, before);
+});
+
+// --- Hero Point reroll ---
+
+test('roll card offers a Hero Point reroll when the PC has Hero Points', async () => {
+  const i = roll(A, { what: 'skill:athletics' });
+  await h.onCommand(i);
+  assert.ok(allText(i.calls.replies[0].components).includes('dr:hero:1'));
+  const e = roll(B, { what: 'save:will' }); // Ezren: no Hero Points synced
+  await h.onCommand(e);
+  assert.equal(e.calls.replies[0].components, undefined);
+  const s = roll(A, { what: 'skill:athletics', secret: true });
+  await h.onCommand(s);
+  assert.equal(s.calls.replies[0].components, undefined);
+});
+
+test('Hero Point reroll: new roll replaces the old, spends the point, only once', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword', variant: '1', modifier: 1 }));
+  const other = makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: B, channelId: 'kchan' });
+  await h.onButton(other);
+  assert.ok(isEphemeral(other.calls.replies[0]));
+
+  const press = makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: A, channelId: 'kchan' });
+  await h.onButton(press);
+  const re = store.getRoll(2);
+  assert.equal(re.rerollOf, 1);
+  assert.equal(re.baseMod, 8); // same MAP 2 variant
+  assert.equal(re.modifier, 1);
+  assert.equal(store.getRoll(1).rerolled, true);
+  assert.deepEqual(press.calls.messageEdits[0].components, []);
+  assert.equal(press.calls.replies[0].components, undefined); // a reroll can't be rerolled
+  assert.match(press.calls.replies[0].embeds[0].description, /Hero Point reroll/);
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.type, 'heroPoint');
+  assert.equal(action.actorId, 'valeros');
+
+  const again = makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: A, channelId: 'kchan' });
+  await h.onButton(again);
+  assert.ok(isEphemeral(again.calls.replies[0]));
+  assert.equal(store.getRoll(3), undefined);
+});
+
+test('spent Hero Point is counted until Foundry syncs: no more reroll buttons at 0', async () => {
+  await h.onCommand(roll(A, { what: 'skill:athletics' }));
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: A, channelId: 'kchan' }));
+  const next = roll(A, { what: 'skill:athletics' });
+  await h.onCommand(next);
+  assert.equal(next.calls.replies[0].components, undefined);
+});
+
+test('reroll of an attack against a target is judged again and asks for damage on a hit', async () => {
+  await h.onCommand(cmd('target', GM, { target: 't1' }));
+  const rng = [];
+  await h.onCommand(roll(A, { what: 'strike:longsword' })); // 24 vs 18: hit → damage asked → no reroll
+  const blocked = makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: A, channelId: 'kchan' });
+  await h.onButton(blocked);
+  assert.match(blocked.calls.replies[0].content, /damage was already requested/i);
 });

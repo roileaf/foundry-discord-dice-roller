@@ -182,6 +182,26 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     };
   }
 
+  /**
+   * Hero Points the PC can still spend: the synced value minus spends Foundry hasn't applied yet,
+   * or applied after the last sync. null when the system/PC has no Hero Points.
+   */
+  function heroPointsLeft(worldId, actor) {
+    const value = actor?.heroPoints?.value;
+    if (!Number.isFinite(value)) return null;
+    const syncedAt = Date.parse(snapshotOf(worldId)?.syncedAt ?? 0);
+    const spent = store
+      .actionsFor(worldId, 'heroPoint', actor.actorId)
+      .filter((a) => a.state === 'pending' || (a.state === 'applied' && Date.parse(a.appliedAt) > syncedAt)).length;
+    return Math.max(0, value - spent);
+  }
+
+  /** "Reroll (Hero Point)" under a d20 check/attack card, when the PC has a Hero Point to spend. */
+  function heroButton(worldId, actor, partial, secret) {
+    if (secret || partial.natural === undefined || !(heroPointsLeft(worldId, actor) > 0)) return () => [];
+    return (id) => [row(button(`dr:hero:${id}`, 'Reroll (Hero Point)', 2, '🦸'))];
+  }
+
   /** Marks a roll as able to roll damage, so the GM DM can offer Damage/Critical after a hit. */
   const withDamageFlags = (partial, rollable) => ({ ...partial, hasDamage: !!rollable.damage?.normal, hasCritical: !!rollable.damage?.critical });
 
@@ -210,7 +230,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         }),
       );
       partial = againstTarget(withDamageFlags(partial, rollable), rollable, targetFor(i, worldId));
-      const roll = await postRoll(i, partial, { worldId, actorId: actor.actorId, secret: !!i.options.getBoolean('secret') });
+      const secret = !!i.options.getBoolean('secret');
+      const roll = await postRoll(i, partial, { worldId, actorId: actor.actorId, secret, components: heroButton(worldId, actor, partial, secret) });
       if (roll.targetName) {
         const asked = await autoAskDamage(roll);
         if (asked.damageAsked) await refreshGmDms(asked);
@@ -422,6 +443,41 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     // Optional 3rd part: a pre-picked damage situation ("base" or a variant index) from a target.
     dmg: (i, id, choice) => rollDamage(i, id, false, parseChoice(choice)),
     crit: (i, id, choice) => rollDamage(i, id, true, parseChoice(choice)),
+
+    /** Spend a Hero Point to reroll a check; the new result is the one that counts. */
+    async hero(i, id) {
+      const old = store.getRoll(id);
+      if (!old) throw new UserError('That roll no longer exists.');
+      const actor = actorById(old.worldId, old.actorId);
+      if (old.discordId !== i.user.id && actor?.ownerDiscordId !== i.user.id && !isGm(i.user.id)) {
+        throw new UserError('Only the person who rolled this (or a GM) can reroll it.');
+      }
+      if (old.rerollOf) throw new UserError("A Hero Point reroll can't be rerolled.");
+      if (old.rerolled) throw new UserError('This roll was already rerolled.');
+      if (old.damageAsked) throw new UserError('Damage was already requested for this attack, so it can no longer be rerolled.');
+      const rollable = findRollable(actor, old.key);
+      if (!actor || !rollable) fail('unknown-pc');
+      if (!(heroPointsLeft(old.worldId, actor) > 0)) throw new UserError(`${actor.name} has no Hero Points left.`);
+
+      await store.updateRoll(id, { rerolled: true }); // claim first: blocks double clicks
+      await store.addAction({ worldId: old.worldId, type: 'heroPoint', actorId: actor.actorId, rollId: id });
+      let partial = attempt(() => rollRollable(rollable, { mode: old.mode, variant: old.variant ?? 0, modifier: old.modifier ?? 0, rng }));
+      partial = { ...withDamageFlags(partial, rollable), rerollOf: id };
+      // Same DC/AC/target as before, judged again.
+      if (old.outcome && old.needs === 'dc' && old.dc !== undefined && old.dc !== null) {
+        partial = { ...partial, dc: old.dc, ...judge(partial, old.dc) };
+        for (const k of ['targetName', 'targetTokenId', 'targetSceneId', 'targetOffGuard', 'targetWeaknesses', 'damageChoice']) if (old[k] !== undefined) partial[k] = old[k];
+      }
+      const roll = await postRoll(i, partial, { worldId: old.worldId, actorId: actor.actorId });
+      try {
+        await i.message?.edit({ components: [] });
+      } catch (err) {
+        log.warn?.('[discord-roller] could not remove reroll button', err?.message);
+      }
+      await refreshGmDms(store.getRoll(id));
+      const asked = await autoAskDamage(roll);
+      if (asked.damageAsked) await refreshGmDms(asked);
+    },
 
     /** GM applies a damage roll to its target in Foundry (queued; the module carries it out). */
     async apply(i, id, how) {

@@ -70,7 +70,10 @@ export function rollRollable(rollable, { mode, variant = 0, modifier = 0, rng = 
     needs: null,
   };
   if (mode) out.mode = mode;
-  if (v) out.variantLabel = `${v.label} (${penalty(Number(v.mod) - (Number(rollable.mod) || 0))})`;
+  if (v) {
+    out.variant = variant;
+    out.variantLabel = `${v.label} (${penalty(Number(v.mod) - (Number(rollable.mod) || 0))})`;
+  }
   if (rollable.critOnNat) out.critOnNat = true;
   if (rollable.dc !== undefined) out.dc = rollable.dc;
   if (rollable.test) out.test = true;
