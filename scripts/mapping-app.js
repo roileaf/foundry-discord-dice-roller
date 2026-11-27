@@ -1,6 +1,7 @@
 import { MODULE_ID, getSetting, setSetting } from './settings.js';
 import { validateMappings } from './lib/mapping.js';
 import { syncNow, syncState } from './sync.js';
+import { getAdapter } from './adapters/index.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -22,11 +23,12 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
   async _prepareContext() {
     const mappings = getSetting('mappings') ?? [];
     const byUser = new Map(mappings.map((m) => [m.foundryUserId, m]));
+    const pcTypes = (await getAdapter(game.system.id))?.pcTypes ?? ['character'];
     const rows = game.users
       .filter((u) => !u.isGM)
       .map((user) => {
         const m = byUser.get(user.id) ?? {};
-        const owned = game.actors.filter((a) => a.type === 'character' && a.testUserPermission(user, 'OWNER'));
+        const owned = game.actors.filter((a) => pcTypes.includes(a.type) && a.testUserPermission(user, 'OWNER'));
         return {
           userId: user.id,
           userName: user.name,
@@ -39,6 +41,7 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return {
       botUrl: getSetting('botUrl'),
       botToken: getSetting('botToken'),
+      channels: getSetting('channels'),
       rows,
       syncStatus: syncState.lastError
         ? syncState.lastError
@@ -79,6 +82,13 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     await setSetting('botUrl', String(data.botUrl ?? '').trim());
     await setSetting('botToken', String(data.botToken ?? '').trim());
+    const channels = String(data.channels ?? '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const badChannel = channels.find((c) => !/^\d{17,20}$/.test(c));
+    if (badChannel) {
+      ui.notifications.error(game.i18n.format('DISCORD_ROLLER.Errors.BadChannel', { id: badChannel }));
+      return;
+    }
+    await setSetting('channels', channels.join(', '));
     await setSetting('mappings', rows.filter((r) => r.discordId));
     ui.notifications.info(game.i18n.localize('DISCORD_ROLLER.Setup.Saved'));
     await syncNow();

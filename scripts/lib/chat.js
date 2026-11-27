@@ -1,28 +1,49 @@
 const MODULE_ID = 'pf2e-discord-roller';
 const DEGREE_LABELS = ['Critical Failure', 'Failure', 'Success', 'Critical Success'];
 const DEGREE_CLASSES = ['criticalFailure', 'failure', 'success', 'criticalSuccess'];
-const KIND_LABELS = { check: 'Check', strike: 'Strike', spell: 'Spell Attack', damage: 'Damage', critical: 'Critical Damage', free: 'Roll' };
+const MODE_LABELS = { advantage: 'Advantage', disadvantage: 'Disadvantage', edge: 'Edge', bane: 'Bane', 'double-edge': 'Double Edge', 'double-bane': 'Double Bane' };
 
 const escapeHtml = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const signed = (n) => (n < 0 ? `${n}` : `+${n}`);
+const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 const chip = (faces, value, extra = '') => `<span class="dr-die d${faces}${extra ? ` ${extra}` : ''}">${value}</span>`;
 const mod = (n, extra = '') => `<span class="dr-mod${extra ? ` ${extra}` : ''}">${signed(n)}</span>`;
+const OP_PLUS = '<span class="dr-op">+</span>';
+const OP_MINUS = '<span class="dr-op">−</span>';
+
+function modsHtml(roll, edge = 0) {
+  let html = roll.baseMod ? mod(roll.baseMod) : '';
+  if (edge) html += mod(edge, 'edge');
+  if (roll.modifier) html += mod(roll.modifier, 'situational');
+  return html;
+}
 
 function d20Dice(roll) {
   const nat = roll.natural === 20 ? 'max' : roll.natural === 1 ? 'min' : '';
-  let html = chip(20, roll.natural, nat) + mod(roll.baseMod ?? 0);
-  if (roll.modifier) html += mod(roll.modifier, 'situational');
-  return html;
+  if (roll.d20s) {
+    const kept = roll.terms?.[0]?.kept ?? roll.d20s.map((v) => v === roll.natural);
+    return roll.d20s.map((v, i) => chip(20, v, kept[i] ? nat : 'discarded')).join('') + modsHtml(roll);
+  }
+  return chip(20, roll.natural, nat) + (roll.baseMod === undefined ? '' : modsHtml(roll) || mod(roll.baseMod));
+}
+
+function d10Dice(roll) {
+  const edge = roll.mode === 'edge' ? 2 : roll.mode === 'bane' ? -2 : 0;
+  return roll.d10s.map((v) => chip(10, v)).join('') + modsHtml(roll, edge);
 }
 
 function termsDice(terms) {
   return terms
     .map((t, i) => {
-      if (t.type === 'number') return i === 0 && t.sign > 0 ? `<span class="dr-mod">${t.value}</span>` : mod(t.sign * t.value);
-      const dice = t.results.map((v, j) => chip(t.faces, v, t.kept[j] ? '' : 'discarded')).join('');
-      return (t.sign < 0 ? '<span class="dr-op">−</span>' : i ? '<span class="dr-op">+</span>' : '') + dice;
+      if (t.type === 'number') {
+        if (!t.value && i > 0) return '';
+        return i === 0 && t.sign > 0 ? `<span class="dr-mod">${t.value}</span>` : mod(t.sign * t.value);
+      }
+      const extra = t.hope ? 'hope' : t.fear ? 'fear' : '';
+      const dice = t.results.map((v, j) => chip(t.faces, v, t.kept?.[j] === false ? 'discarded' : extra)).join('');
+      return (t.sign < 0 ? OP_MINUS : i ? OP_PLUS : '') + dice;
     })
     .join('');
 }
@@ -44,36 +65,59 @@ function partDice(part) {
 }
 
 function diceHtml(roll) {
+  if (roll.parts?.length) return roll.parts.map(partDice).join(` ${OP_PLUS} `);
+  if (roll.d10s) return d10Dice(roll);
+  if (roll.hope !== undefined) return termsDice(roll.terms ?? []);
   if (roll.natural !== undefined && roll.baseMod !== undefined) return d20Dice(roll);
-  if (roll.parts?.length) return roll.parts.map(partDice).join(' <span class="dr-op">+</span> ');
   return termsDice(roll.terms ?? []);
 }
 
-/** DC + degree block, or '' when neither is known. gmOnly marks it as visible to GMs only. */
+function kindLabel(roll) {
+  if (roll.kind === 'damage') return 'Damage';
+  if (roll.kind === 'critical') return 'Critical Damage';
+  if (roll.kind === 'free') return 'Roll';
+  return escapeHtml(roll.group ?? 'Roll');
+}
+
+/** Public result: Draw Steel tier badge + effect, or a plain result line. */
+function resultHtml(roll) {
+  if (!roll.publicResult) return '';
+  if (roll.rule === 'ds-tiers' && roll.tier) {
+    const [, effect] = String(roll.publicResult).split(' — ');
+    const badge = `<div class="dr-tier tier-${roll.tier}">Tier ${roll.tier}${roll.critical ? ' · Critical' : ''}</div>`;
+    return badge + (effect ? `<div class="dr-result">${escapeHtml(effect)}</div>` : '');
+  }
+  const cls = /Hope/.test(roll.publicResult) ? ' hope' : /Fear/.test(roll.publicResult) ? ' fear' : '';
+  return `<div class="dr-result${cls}">${escapeHtml(roll.publicResult)}</div>`;
+}
+
+/** DC/difficulty + outcome block, or '' when no outcome is known. gmOnly marks it as visible to GMs only. */
 export function outcomeHtml(roll, { gmOnly = false } = {}) {
-  const hasDc = roll.dc !== undefined && roll.dc !== null;
   const hasDegree = roll.degree !== undefined && roll.degree !== null;
-  if (!hasDc && !hasDegree) return '';
+  const outcome = roll.outcome ?? (hasDegree ? DEGREE_LABELS[roll.degree] : null);
+  if (!outcome) return '';
   const cls = ['dr-outcome', hasDegree ? DEGREE_CLASSES[roll.degree] : 'pending', gmOnly ? 'dr-gm-outcome' : ''].filter(Boolean).join(' ');
   const icon = gmOnly ? '<i class="fa-solid fa-eye-slash" data-tooltip="GM only"></i>' : '';
-  const dc = hasDc ? `<span class="dr-dc">DC ${escapeHtml(roll.dc)}</span>` : '';
-  const degree = hasDegree ? `<span class="dr-degree">${DEGREE_LABELS[roll.degree]}</span>` : '';
-  return `<div class="${cls}">${icon}${dc}${degree}</div>`;
+  const target = roll.difficulty ? cap(roll.difficulty) : roll.dc !== undefined && roll.dc !== null ? `DC ${escapeHtml(roll.dc)}` : '';
+  return `<div class="${cls}">${icon}${target ? `<span class="dr-dc">${target}</span>` : ''}<span class="dr-degree">${escapeHtml(outcome)}</span></div>`;
 }
 
 /**
  * Chat message flavor + content for an imported Discord roll. Pure; no Foundry globals.
- * showOutcome:false leaves DC/degree out (players must not see them; GMs get them via a render hook).
+ * showOutcome:false leaves the GM-judged outcome out (players must not see it; GMs get it via a render hook).
  */
 export function rollChatData(roll, actorName, { formatDate = (iso) => new Date(iso).toLocaleString(), showOutcome = true } = {}) {
   const tags = [];
   if (roll.secret) tags.push('<span class="dr-tag secret">Secret</span>');
+  if (roll.variantLabel) tags.push(`<span class="dr-tag">${escapeHtml(roll.variantLabel)}</span>`);
+  if (roll.mode) tags.push(`<span class="dr-tag">${MODE_LABELS[roll.mode] ?? escapeHtml(roll.mode)}</span>`);
   if (roll.modifier) tags.push(`<span class="dr-tag">Situational ${signed(roll.modifier)}</span>`);
   const content = [
     `<div class="discord-roller-chat">`,
-    `<header class="dr-header"><i class="fa-brands fa-discord"></i><h3>${escapeHtml(roll.label)}</h3><span class="dr-kind">${KIND_LABELS[roll.kind] ?? 'Roll'}</span></header>`,
+    `<header class="dr-header"><i class="fa-brands fa-discord"></i><h3>${escapeHtml(roll.label)}</h3><span class="dr-kind">${kindLabel(roll)}</span></header>`,
     `<div class="dr-dice">${diceHtml(roll)}</div>`,
     `<div class="dr-total">${escapeHtml(roll.total)}</div>`,
+    resultHtml(roll),
     showOutcome ? outcomeHtml(roll) : '',
     tags.length ? `<div class="dr-tags">${tags.join('')}</div>` : '',
     `</div>`,

@@ -5,7 +5,9 @@ import { rollChatData, findExisting, outcomeHtml } from './chat.js';
 const base = {
   id: 4,
   at: '2026-11-26T18:30:00.000Z',
-  kind: 'check',
+  kind: 'roll',
+  rule: 'pf2e-degrees',
+  group: 'Skill',
   label: 'Athletics',
   formula: '1d20+12',
   terms: [
@@ -23,7 +25,7 @@ test('card has header, die chip, modifier and framed total', () => {
   const { flavor, content } = rollChatData(base, 'Valeros');
   assert.match(flavor, /Rolled in Discord · /);
   assert.match(content, /<h3>Athletics<\/h3>/);
-  assert.match(content, /<span class="dr-kind">Check<\/span>/);
+  assert.match(content, /<span class="dr-kind">Skill<\/span>/);
   assert.match(content, /<span class="dr-die d20">14<\/span>/);
   assert.match(content, /<span class="dr-mod">\+12<\/span>/);
   assert.match(content, /<div class="dr-total">26<\/div>/);
@@ -39,7 +41,7 @@ test('natural 20 and 1 get max/min chips', () => {
 });
 
 test('outcome shows DC and colored degree', () => {
-  const { content } = rollChatData({ ...base, dc: 20, degree: 2 }, 'Valeros');
+  const { content } = rollChatData({ ...base, dc: 20, outcome: 'Success', degree: 2 }, 'Valeros');
   assert.match(content, /<div class="dr-outcome success">/);
   assert.match(content, /DC 20/);
   assert.match(content, /Success/);
@@ -52,7 +54,7 @@ test('no DC means no outcome block', () => {
 });
 
 test('showOutcome:false hides DC and degree from the public card', () => {
-  const { content } = rollChatData({ ...base, dc: 20, degree: 2 }, 'Valeros', { showOutcome: false });
+  const { content } = rollChatData({ ...base, dc: 20, outcome: 'Success', degree: 2 }, 'Valeros', { showOutcome: false });
   assert.ok(!content.includes('DC'));
   assert.ok(!content.includes('Success'));
 });
@@ -68,7 +70,7 @@ test('secret tag', () => {
 });
 
 test('free roll dice chips mark dropped dice', () => {
-  const roll = { ...base, kind: 'free', label: '2d20kh1', natural: undefined, baseMod: undefined, terms: [{ type: 'dice', count: 2, faces: 20, results: [3, 17], kept: [false, true], sign: 1, mod: 'kh', modCount: 1 }] };
+  const roll = { ...base, kind: 'free', group: undefined, label: '2d20kh1', natural: undefined, baseMod: undefined, terms: [{ type: 'dice', count: 2, faces: 20, results: [3, 17], kept: [false, true], sign: 1, mod: 'kh', modCount: 1 }] };
   const { content } = rollChatData(roll, 'X');
   assert.match(content, /<span class="dr-die d20 discarded">3<\/span><span class="dr-die d20">17<\/span>/);
   assert.match(content, /<span class="dr-kind">Roll<\/span>/);
@@ -89,12 +91,12 @@ test('HTML in labels is escaped', () => {
 });
 
 test('outcomeHtml renders DC and degree, empty when unknown', () => {
-  assert.match(outcomeHtml({ dc: 20, degree: 3 }), /<div class="dr-outcome criticalSuccess"><span class="dr-dc">DC 20<\/span><span class="dr-degree">Critical Success<\/span><\/div>/);
+  assert.match(outcomeHtml({ dc: 20, outcome: 'Critical Success', degree: 3 }), /<div class="dr-outcome criticalSuccess"><span class="dr-dc">DC 20<\/span><span class="dr-degree">Critical Success<\/span><\/div>/);
   assert.equal(outcomeHtml({}), '');
 });
 
 test('outcomeHtml gmOnly marks the block', () => {
-  assert.match(outcomeHtml({ dc: 20, degree: 1 }, { gmOnly: true }), /class="dr-outcome failure dr-gm-outcome"/);
+  assert.match(outcomeHtml({ dc: 20, outcome: 'Failure', degree: 1 }, { gmOnly: true }), /class="dr-outcome failure dr-gm-outcome"/);
 });
 
 test('findExisting matches by roll id flag', () => {
@@ -105,4 +107,54 @@ test('findExisting matches by roll id flag', () => {
   ];
   assert.equal(findExisting(msgs, 4).id, 'c');
   assert.equal(findExisting(msgs, 9), undefined);
+});
+
+test('duality card: Hope and Fear chips and result', () => {
+  const roll = {
+    ...base, rule: 'duality', group: 'Trait', label: 'Agility', natural: undefined, baseMod: 2, total: 15, hope: 9, fear: 4,
+    terms: [{ type: 'dice', count: 1, faces: 12, results: [9], kept: [true], sign: 1, hope: true }, { type: 'dice', count: 1, faces: 12, results: [4], kept: [true], sign: 1, fear: true }, { type: 'number', value: 2, sign: 1 }],
+    publicResult: 'with Hope',
+  };
+  const { content } = rollChatData(roll, 'X');
+  assert.match(content, /<span class="dr-die d12 hope">9<\/span>/);
+  assert.match(content, /<span class="dr-die d12 fear">4<\/span>/);
+  assert.match(content, /<div class="dr-result hope">with Hope<\/div>/);
+});
+
+test('duality advantage d6 chip is shown with its sign', () => {
+  const roll = {
+    ...base, rule: 'duality', natural: undefined, baseMod: 0, total: 10, hope: 5, fear: 4, mode: 'disadvantage',
+    terms: [{ type: 'dice', count: 1, faces: 12, results: [5], kept: [true], sign: 1, hope: true }, { type: 'dice', count: 1, faces: 12, results: [4], kept: [true], sign: 1, fear: true }, { type: 'dice', count: 1, faces: 6, results: [3], kept: [true], sign: -1 }, { type: 'number', value: 0, sign: 1 }],
+  };
+  assert.match(rollChatData(roll, 'X').content, /<span class="dr-op">−<\/span><span class="dr-die d6">3<\/span>/);
+});
+
+test('Draw Steel card: d10 chips, tier badge and effect; difficulty hidden', () => {
+  const roll = {
+    ...base, rule: 'ds-tiers', group: 'Ability', label: 'Mind Spike', natural: 12, baseMod: 2, total: 14, d10s: [6, 6], tier: 2,
+    terms: [{ type: 'dice', count: 2, faces: 10, results: [6, 6], kept: [true, true], sign: 1 }, { type: 'number', value: 2, sign: 1 }],
+    publicResult: 'Tier 2 — 4 damage', difficulty: 'hard', outcome: 'Failure', degree: 1,
+  };
+  const { content } = rollChatData(roll, 'X', { showOutcome: false });
+  assert.match(content, /<span class="dr-die d10">6<\/span><span class="dr-die d10">6<\/span>/);
+  assert.match(content, /<div class="dr-tier tier-2">Tier 2<\/div>/);
+  assert.match(content, /<div class="dr-result">4 damage<\/div>/);
+  assert.ok(!content.includes('Hard'));
+  assert.ok(!content.includes('Failure'));
+});
+
+test('advantage card shows both d20s and a mode tag', () => {
+  const roll = { ...base, rule: 'pass-fail', d20s: [4, 15], natural: 15, baseMod: 5, total: 20, mode: 'advantage', terms: [{ type: 'dice', count: 2, faces: 20, results: [4, 15], kept: [false, true], sign: 1 }, { type: 'number', value: 5, sign: 1 }] };
+  const { content } = rollChatData(roll, 'X');
+  assert.match(content, /<span class="dr-die d20 discarded">4<\/span><span class="dr-die d20">15<\/span>/);
+  assert.match(content, /<span class="dr-tag">Advantage<\/span>/);
+});
+
+test('public result line (death save)', () => {
+  assert.match(rollChatData({ ...base, rule: 'dnd5e-death-save', natural: 20, total: 20, baseMod: 0, publicResult: 'Regain 1 HP' }, 'X').content, /<div class="dr-result">Regain 1 HP<\/div>/);
+});
+
+test('outcomeHtml for a difficulty, and legacy v1 flags', () => {
+  assert.match(outcomeHtml({ difficulty: 'hard', outcome: 'Failure', degree: 1 }), /<span class="dr-dc">Hard<\/span><span class="dr-degree">Failure<\/span>/);
+  assert.match(outcomeHtml({ dc: 20, degree: 2 }), /<span class="dr-degree">Success<\/span>/);
 });

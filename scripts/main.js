@@ -1,8 +1,9 @@
-import { MODULE_ID, registerSettings } from './settings.js';
+import { MODULE_ID, registerSettings, isPrimaryGM } from './settings.js';
 import { MappingApp } from './mapping-app.js';
 import { initAutoSync, syncNow } from './sync.js';
 import { initImporter, importRolls, initOutcomeForGMs } from './importer.js';
 import { buildSnapshot } from './snapshot.js';
+import { SUPPORTED_SYSTEMS } from './adapters/index.js';
 
 Hooks.once('init', () => {
   registerSettings(MappingApp);
@@ -11,7 +12,10 @@ Hooks.once('init', () => {
 });
 
 Hooks.once('ready', () => {
-  if (game.system.id !== 'pf2e') return;
+  if (!SUPPORTED_SYSTEMS.includes(game.system.id)) {
+    if (isPrimaryGM()) ui.notifications.warn(game.i18n.format('DISCORD_ROLLER.Errors.Unsupported', { system: game.system.title ?? game.system.id }));
+    return;
+  }
   initAutoSync();
   initImporter();
 });

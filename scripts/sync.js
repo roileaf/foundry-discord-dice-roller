@@ -30,12 +30,14 @@ function scheduleSync() {
   }, DEBOUNCE_MS);
 }
 
-const touchesMappedPc = (actor) => !!actor && mappedActorIds().has(actor.id);
+async function syncIfMapped(actor) {
+  if (actor && (await mappedActorIds()).has(actor.id)) scheduleSync();
+}
 
 export function initAutoSync() {
-  Hooks.on('updateActor', (actor) => touchesMappedPc(actor) && scheduleSync());
+  Hooks.on('updateActor', (actor) => syncIfMapped(actor));
   for (const hook of ['createItem', 'updateItem', 'deleteItem']) {
-    Hooks.on(hook, (item) => touchesMappedPc(item.parent) && scheduleSync());
+    Hooks.on(hook, (item) => syncIfMapped(item.parent));
   }
   // A user's assigned character changed.
   Hooks.on('updateUser', (user, changes) => 'character' in changes && scheduleSync());

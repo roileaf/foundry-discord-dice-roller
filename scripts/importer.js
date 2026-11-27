@@ -10,7 +10,16 @@ async function upsertMessage(roll) {
   // Secret rolls are GM-only whispers, so the outcome can sit in the content.
   // Public cards leave DC/degree out; the render hook below shows them to GMs only.
   const { flavor, content } = rollChatData(roll, actor?.name ?? null, { showOutcome: !!roll.secret });
-  const flags = { [MODULE_ID]: { rollId: roll.id, dc: roll.dc ?? null, degree: roll.degree ?? null } };
+  const judged = roll.needs === 'dc' || roll.needs === 'difficulty';
+  const flags = {
+    [MODULE_ID]: {
+      rollId: roll.id,
+      dc: judged ? roll.dc ?? null : null,
+      difficulty: roll.difficulty ?? null,
+      outcome: roll.outcome ?? null,
+      degree: roll.degree ?? null,
+    },
+  };
   const existing = findExisting(game.messages.contents, roll.id);
   if (existing) {
     await existing.update({ flavor, content, flags });
@@ -35,11 +44,12 @@ export async function importRolls() {
   running = true;
   try {
     const after = getSetting('lastImportedId') ?? 0;
-    const { rolls } = await botRequest('GET', `/api/rolls?after=${after}`);
+    const world = game.world.id;
+    const { rolls } = await botRequest('GET', `/api/rolls?world=${encodeURIComponent(world)}&after=${after}`);
     if (!rolls?.length) return 0;
     for (const roll of rolls) await upsertMessage(roll);
     const upToId = Math.max(after, ...rolls.map((r) => r.id));
-    await botRequest('POST', '/api/rolls/ack', { upToId, rolls: rolls.map((r) => ({ id: r.id, version: r.version ?? 0 })) });
+    await botRequest('POST', '/api/rolls/ack', { world, upToId, rolls: rolls.map((r) => ({ id: r.id, version: r.version ?? 0 })) });
     await setSetting('lastImportedId', upToId);
     return rolls.length;
   } finally {

@@ -15,6 +15,8 @@ export function registerSettings(MappingApp) {
   game.settings.register(MODULE_ID, 'botToken', { scope: 'client', config: false, type: String, default: '' });
 
   game.settings.register(MODULE_ID, 'mappings', { scope: 'world', config: false, type: Array, default: [] });
+  // Discord channel IDs (comma-separated) that belong to this campaign.
+  game.settings.register(MODULE_ID, 'channels', { scope: 'world', config: false, type: String, default: '' });
   game.settings.register(MODULE_ID, 'lastImportedId', { scope: 'world', config: false, type: Number, default: 0 });
 
   game.settings.register(MODULE_ID, 'autoSync', {

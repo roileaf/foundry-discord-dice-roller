@@ -1,6 +1,5 @@
 import { getSetting } from './settings.js';
-
-const SAVES = ['fortitude', 'reflex', 'will'];
+import { getAdapter } from './adapters/index.js';
 
 function absoluteUrl(path) {
   if (!path) return null;
@@ -11,95 +10,54 @@ function absoluteUrl(path) {
   }
 }
 
+/** Discord channel IDs linked to this world (from the setup window). */
+export function linkedChannels() {
+  return String(getSetting('channels') ?? '')
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter((s) => /^\d{17,20}$/.test(s));
+}
+
 /** The PC a mapping row points at: explicit override, else the user's assigned character. */
-export function mappedActor(row) {
+export function mappedActor(row, adapter) {
   const actor = row.actorId ? game.actors.get(row.actorId) : game.users.get(row.foundryUserId)?.character;
-  return actor?.type === 'character' ? actor : null;
+  return actor && adapter?.pcTypes.includes(actor.type) ? actor : null;
 }
 
-async function formula(fn) {
-  try {
-    const roll = await fn?.({ getFormula: true });
-    return roll ? String(roll) : '';
-  } catch (err) {
-    console.warn('pf2e-discord-roller | could not read damage formula', err);
-    return '';
-  }
-}
+const activeRows = () => (getSetting('mappings') ?? []).filter((m) => String(m.discordId ?? '').trim());
 
-async function strikesOf(actor) {
-  const actions = (actor.system.actions ?? []).filter((a) => a.type === 'strike' && a.visible !== false);
-  const out = [];
-  for (const action of actions) {
-    const base = action.totalModifier ?? action.variants?.[0]?.modifier ?? 0;
-    const attack = (action.variants ?? [{}]).map((v) => base + (v?.penalty ?? 0));
-    out.push({
-      slug: action.slug ?? action.item?.slug ?? action.label,
-      label: action.label,
-      attack,
-      damage: await formula(action.damage),
-      critDamage: await formula(action.critical),
-    });
-  }
-  // Slugs must be unique for autocomplete; suffix duplicates (e.g. thrown vs melee copies).
-  const seen = new Map();
-  for (const s of out) {
-    const n = seen.get(s.slug) ?? 0;
-    seen.set(s.slug, n + 1);
-    if (n) s.slug = `${s.slug}-${n + 1}`;
-  }
-  return out;
-}
-
-function spellcastingOf(actor) {
-  return (actor.itemTypes?.spellcastingEntry ?? [])
-    .map((entry) => entry.statistic && { name: entry.name, attack: entry.statistic.check?.mod ?? entry.statistic.mod, dc: entry.statistic.dc?.value })
-    .filter((e) => e && Number.isFinite(e.attack) && Number.isFinite(e.dc));
-}
-
-async function actorSnapshot(actor, discordId) {
-  const skills = {};
-  for (const [slug, stat] of Object.entries(actor.skills ?? {})) {
-    skills[slug] = { label: stat.label, mod: stat.mod, rank: stat.rank ?? 0 };
-  }
-  const saves = {};
-  for (const key of SAVES) {
-    const save = actor.saves?.[key];
-    if (save) saves[key] = { label: save.label, mod: save.mod };
-  }
-  return {
-    actorId: actor.id,
-    name: actor.name,
-    img: absoluteUrl(actor.img),
-    level: actor.level,
-    ownerDiscordId: discordId,
-    perception: { label: actor.perception?.label ?? game.i18n.localize('PF2E.PerceptionLabel'), mod: actor.perception?.mod ?? 0 },
-    saves,
-    skills,
-    classDC: actor.classDC?.dc?.value ?? null,
-    spellcasting: spellcastingOf(actor),
-    strikes: await strikesOf(actor),
-  };
-}
-
-/** Build the full snapshot envelope the bot expects. */
+/** Build the v2 snapshot envelope the bot expects. Throws if the system isn't supported. */
 export async function buildSnapshot() {
-  const mappings = (getSetting('mappings') ?? []).filter((m) => String(m.discordId ?? '').trim());
+  const adapter = await getAdapter(game.system.id);
+  if (!adapter) throw new Error(`Discord Roller doesn't support ${game.system.title ?? game.system.id} yet.`);
+  const rows = activeRows();
   const actors = [];
-  for (const row of mappings) {
-    const actor = mappedActor(row);
-    if (actor) actors.push(await actorSnapshot(actor, String(row.discordId).trim()));
+  for (const row of rows) {
+    const actor = mappedActor(row, adapter);
+    if (!actor) continue;
+    let rollables = [];
+    try {
+      rollables = await adapter.rollables(actor);
+    } catch (err) {
+      console.error(`pf2e-discord-roller | could not read rolls for ${actor.name}`, err);
+    }
+    actors.push({ actorId: actor.id, name: actor.name, img: absoluteUrl(actor.img), ownerDiscordId: String(row.discordId).trim(), rollables });
   }
   return {
+    version: 2,
+    system: game.system.id,
+    systemVersion: game.system.version,
     worldId: game.world.id,
     worldTitle: game.world.title,
     syncedAt: new Date().toISOString(),
-    mappings: mappings.map(({ discordId, foundryUserId, actorId }) => ({ discordId: String(discordId).trim(), foundryUserId, actorId: actorId || null })),
+    channels: linkedChannels(),
+    mappings: rows.map(({ discordId, foundryUserId, actorId }) => ({ discordId: String(discordId).trim(), foundryUserId, actorId: actorId || null })),
     actors,
   };
 }
 
 /** Actor ids of all currently mapped PCs. */
-export function mappedActorIds() {
-  return new Set((getSetting('mappings') ?? []).filter((m) => String(m.discordId ?? '').trim()).map(mappedActor).filter(Boolean).map((a) => a.id));
+export async function mappedActorIds() {
+  const adapter = await getAdapter(game.system.id);
+  return new Set(activeRows().map((r) => mappedActor(r, adapter)).filter(Boolean).map((a) => a.id));
 }

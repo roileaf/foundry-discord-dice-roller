@@ -11,6 +11,8 @@
       "BotUrlHint": "Where the bot runs, e.g. http://localhost:8787 or https://my-bot.example.com",
       "BotToken": "Bot token",
       "BotTokenHint": "Same value as FOUNDRY_TOKEN in the bot's .env. Stored only in this browser.",
+      "Channels": "Discord channels for this campaign",
+      "ChannelsHint": "Channel IDs where players roll for this world, comma-separated. Threads inside them count. Run /link in a channel to see its ID.",
       "Players": "Players",
       "PlayersHint": "Paste each player's Discord user ID (they can run /link in Discord to see it).",
       "User": "Foundry user",
@@ -31,6 +33,8 @@
       "TokenRejected": "Bot token rejected.",
       "Http": "Bot returned an error ({status}).",
       "BadId": "\"{id}\" is not a Discord user ID (17-20 digits).",
+      "BadChannel": "\"{id}\" is not a Discord channel ID (17-20 digits).",
+      "Unsupported": "Discord Roller doesn't support {system} yet, so nothing is synced for this world.",
       "DuplicateDiscord": "Discord ID {id} is used twice.",
       "DuplicateActor": "{name} is linked to two Discord users."
     },
