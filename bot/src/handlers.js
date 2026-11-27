@@ -174,6 +174,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       dc: ac,
       ...judge(partial, ac),
       targetName: token.name,
+      targetTokenId: token.tokenId,
+      targetSceneId: token.sceneId ?? null,
       targetOffGuard: offGuard,
       targetWeaknesses: token.weaknesses ?? [],
       ...(damageChoice !== undefined ? { damageChoice } : {}),
@@ -316,10 +318,22 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       });
       return;
     }
-    const partial = attempt(() => damagePartial(rollable, { critical, variant: variant ?? null, rng }));
+    let partial = attempt(() => damagePartial(rollable, { critical, variant: variant ?? null, rng }));
+    // Damage against a known target can be applied in Foundry from the GM DM.
+    const hasTarget = !!source.targetTokenId;
+    if (hasTarget) {
+      partial = {
+        ...partial,
+        targetName: source.targetName,
+        targetTokenId: source.targetTokenId,
+        targetSceneId: source.targetSceneId,
+        targetWeaknesses: source.targetWeaknesses ?? [],
+        targetOffGuard: source.targetOffGuard,
+      };
+    }
     const fromMenu = !!i.isStringSelectMenu?.();
     if (i.channelId === source.channelId && !fromMenu) {
-      await postRoll(i, partial, { worldId: source.worldId, actorId: source.actorId, dmGms: false });
+      await postRoll(i, partial, { worldId: source.worldId, actorId: source.actorId, dmGms: hasTarget });
       await clearDamageRequest(source);
       return;
     }
@@ -342,6 +356,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const msg = await channel.send({ embeds: [publicRollEmbed(roll, actor, snapshotAgeDays(snapshotOf(source.worldId)), { userName: roll.userName })] });
       await store.updateRoll(roll.id, { messageId: msg.id });
       await clearDamageRequest(source);
+      if (hasTarget) await sendGmDms(store.getRoll(roll.id));
     } catch (err) {
       if (err?.code === 50001 || err?.code === 50013) throw new UserError("I can't post in that channel — check the bot's channel permissions (see the bot README).");
       throw err;
@@ -407,6 +422,27 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     // Optional 3rd part: a pre-picked damage situation ("base" or a variant index) from a target.
     dmg: (i, id, choice) => rollDamage(i, id, false, parseChoice(choice)),
     crit: (i, id, choice) => rollDamage(i, id, true, parseChoice(choice)),
+
+    /** GM applies a damage roll to its target in Foundry (queued; the module carries it out). */
+    async apply(i, id, how) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = store.getRoll(id);
+      if (!roll?.targetTokenId) throw new UserError('That damage has no target to apply it to.');
+      if (roll.applyState && roll.applyState !== 'failed') throw new UserError('Already sent to Foundry.');
+      const multiplier = how === 'half' ? 0.5 : how === 'double' ? 2 : 1;
+      await store.addAction({
+        worldId: roll.worldId,
+        type: 'applyDamage',
+        rollId: roll.id,
+        tokenId: roll.targetTokenId,
+        sceneId: roll.targetSceneId,
+        multiplier,
+        parts: roll.parts?.length ? roll.parts.map(({ total, type }) => ({ total, type })) : [{ total: roll.total, type: '' }],
+      });
+      const updated = await store.updateRoll(id, { applyState: 'queued', applyMultiplier: multiplier, applyError: null });
+      await i.reply({ content: 'Queued — Foundry applies it within a minute while the world is open in your GM browser.', flags: EPHEMERAL });
+      await refreshGmDms(updated);
+    },
 
     /** GM asks the player (in the roll's channel) to roll damage for a hit (manual: secret rolls, or a retry). */
     async askdmg(i, id, kind) {
@@ -533,6 +569,15 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   return {
+    /** Foundry reported finished actions: update the affected rolls' GM DMs. */
+    async onActionsDone(actions) {
+      for (const a of actions ?? []) {
+        if (a.type !== 'applyDamage' || !store.getRoll(a.rollId)) continue;
+        const updated = await store.updateRoll(a.rollId, { applyState: a.state, applyError: a.error ?? null });
+        await refreshGmDms(updated);
+      }
+    },
+
     onCommand: (i) =>
       guard(i, async () => {
         const handler = commandHandlers[i.commandName];

@@ -17,12 +17,18 @@ loadDotEnv();
 const config = loadConfig();
 const store = await createStore(config.dataDir);
 
-const app = buildServer({ store, token: config.foundryToken, origin: config.foundryOrigin, logger: { level: 'warn' } });
-await app.listen({ port: config.port, host: '0.0.0.0' });
-console.log(`[discord-roller] HTTP API listening on :${config.port}`);
-
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 const handlers = createHandlers({ store, gmIds: config.gmIds, allowedChannels: config.allowedChannels, client });
+
+const app = buildServer({
+  store,
+  token: config.foundryToken,
+  origin: config.foundryOrigin,
+  logger: { level: 'warn' },
+  onActionsDone: (actions) => handlers.onActionsDone(actions),
+});
+await app.listen({ port: config.port, host: '0.0.0.0' });
+console.log(`[discord-roller] HTTP API listening on :${config.port}`);
 
 client.on(Events.InteractionCreate, (i) => {
   if (i.isChatInputCommand()) return handlers.onCommand(i);

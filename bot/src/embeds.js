@@ -138,6 +138,15 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
     });
   }
   if (roll.targetName) embed.fields.push({ name: 'Target', value: targetText(roll), inline: false });
+  if (roll.applyState) {
+    const mult = roll.applyMultiplier === 0.5 ? ' (half)' : roll.applyMultiplier === 2 ? ' (double)' : '';
+    const status = {
+      queued: `⏳ Queued${mult} — applied when the world is open in your GM browser`,
+      applied: `✅ Applied to ${roll.targetName}${mult}`,
+      failed: `⚠️ Couldn't apply: ${roll.applyError ?? 'unknown error'}`,
+    }[roll.applyState];
+    if (status) embed.fields.push({ name: 'Foundry', value: status, inline: false });
+  }
   const footer = [];
   if (campaign) footer.push(campaign);
   if (roll.secret) footer.push("🤫 Secret roll — the player didn't see this");
@@ -172,6 +181,14 @@ export function gmButtons(roll) {
     buttons.push(button(`dr:diff:${roll.id}:easy`, 'Easy', 3), button(`dr:diff:${roll.id}:medium`, 'Medium', 1), button(`dr:diff:${roll.id}:hard`, 'Hard', 4));
   }
   if (judged(roll) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcome', 2, '📢'));
+  const isDamage = roll.kind === 'damage' || roll.kind === 'critical';
+  if (isDamage && roll.targetTokenId && (!roll.applyState || roll.applyState === 'failed')) {
+    buttons.push(
+      button(`dr:apply:${roll.id}:1`, `Apply ${roll.total}`, 4, '🩸'),
+      button(`dr:apply:${roll.id}:half`, `Half (${Math.floor(roll.total / 2)})`, 2),
+      button(`dr:apply:${roll.id}:double`, `Double (${roll.total * 2})`, 2),
+    );
+  }
   return buttons.length ? [row(...buttons)] : [];
 }
 

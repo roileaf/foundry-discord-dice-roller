@@ -584,3 +584,60 @@ test('unknown per-roll target is refused; target on a skill is ignored', async (
   await h.onCommand(roll(A, { what: 'skill:athletics', target: 't1' }));
   assert.equal(store.getRoll(1).dc, undefined);
 });
+
+// --- apply damage ---
+
+async function hitAndRollDamage(multiplierTest) {
+  await h.onCommand(cmd('target', GM, { target: 't1' }));
+  await h.onCommand(roll(A, { what: 'strike:longsword' })); // hit vs AC 18
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:dmg:1:base', userId: A, channelId: 'kchan' }));
+  return store.getRoll(2);
+}
+
+test('damage against a target DMs the GM with Apply / Half / Double', async () => {
+  const dmg = await hitAndRollDamage();
+  assert.equal(dmg.kind, 'damage');
+  assert.equal(dmg.targetTokenId, 't1');
+  assert.equal(dmg.targetSceneId, 's1');
+  const dm = client.sent.filter((s) => s.userId === GM).at(-1);
+  const ids = allText(dm.payload.components);
+  for (const m of ['1', 'half', 'double']) assert.ok(ids.includes(`dr:apply:2:${m}`));
+  assert.match(allText(dm.payload.embeds), /Goblin Warrior/);
+});
+
+test('GM Apply (half) queues an action for Foundry; players cannot', async () => {
+  await hitAndRollDamage();
+  const p = makeInteraction({ type: 'button', customId: 'dr:apply:2:half', userId: A, channelId: 'dm-a' });
+  await h.onButton(p);
+  assert.ok(isEphemeral(p.calls.replies[0]));
+  assert.equal(store.pendingActions('kingmaker').length, 0);
+  const g = makeInteraction({ type: 'button', customId: 'dr:apply:2:half', userId: GM, channelId: 'dm-gm' });
+  await h.onButton(g);
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.type, 'applyDamage');
+  assert.equal(action.tokenId, 't1');
+  assert.equal(action.sceneId, 's1');
+  assert.equal(action.multiplier, 0.5);
+  assert.ok(Array.isArray(action.parts) && action.parts.length);
+  assert.equal(store.getRoll(2).applyState, 'queued');
+  assert.ok(!allText(client.edits.at(-1).payload.components).includes('dr:apply'));
+  const again = makeInteraction({ type: 'button', customId: 'dr:apply:2:1', userId: GM, channelId: 'dm-gm' });
+  await h.onButton(again);
+  assert.equal(store.pendingActions('kingmaker').length, 1);
+});
+
+test('when Foundry applies the damage the GM DM says so', async () => {
+  await hitAndRollDamage();
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:apply:2:1', userId: GM, channelId: 'dm-gm' }));
+  const done = await store.ackActions('kingmaker', [{ id: store.pendingActions('kingmaker')[0].id, ok: true }]);
+  await h.onActionsDone(done);
+  assert.equal(store.getRoll(2).applyState, 'applied');
+  assert.match(allText(client.edits.at(-1).payload.embeds), /Applied/);
+});
+
+test('damage without a target does not DM the GM', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  const before = client.sent.length;
+  await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
+  assert.equal(client.sent.length, before);
+});
