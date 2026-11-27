@@ -141,15 +141,6 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   /** Marks a roll as able to roll damage, so the GM DM can offer Damage/Critical after a hit. */
   const withDamageFlags = (partial, rollable) => ({ ...partial, hasDamage: !!rollable.damage?.normal, hasCritical: !!rollable.damage?.critical });
 
-  function damageButtons(rollable) {
-    if (!rollable.damage?.normal) return () => [];
-    return (id) => [
-      row(
-        button(`dr:dmg:${id}`, 'Damage', 1, '🩸'),
-        ...(rollable.damage.critical ? [button(`dr:crit:${id}`, 'Critical', 4, '💥')] : []),
-      ),
-    ];
-  }
 
   function inAllowedChannel(i) {
     if (!allowedChannels) return true;
@@ -174,7 +165,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           rng,
         }),
       );
-      await postRoll(i, withDamageFlags(partial, rollable), { worldId, actorId: actor.actorId, secret: !!i.options.getBoolean('secret'), components: damageButtons(rollable) });
+      await postRoll(i, withDamageFlags(partial, rollable), { worldId, actorId: actor.actorId, secret: !!i.options.getBoolean('secret') });
     },
 
     async r(i) {
@@ -263,13 +254,16 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       return;
     }
     const partial = attempt(() => damagePartial(rollable, { critical, variant: variant ?? null, rng }));
-    if (i.channelId === source.channelId) {
+    const fromMenu = !!i.isStringSelectMenu?.();
+    if (i.channelId === source.channelId && !fromMenu) {
       await postRoll(i, partial, { worldId: source.worldId, actorId: source.actorId, dmGms: false });
       await clearDamageRequest(source);
       return;
     }
-    // Pressed in a GM DM: post the damage where the attack was rolled, so players see it.
-    await i.reply({ content: `Rolling ${critical ? 'critical ' : ''}damage in the thread…`, flags: EPHEMERAL });
+    // From the private situation menu, or a GM DM: post the damage as a normal message where the
+    // attack was rolled (replying to the private menu would show "message could not be loaded").
+    if (fromMenu) await i.update({ content: `Rolled ${critical ? 'critical ' : ''}damage.`, components: [] });
+    else await i.reply({ content: `Rolling ${critical ? 'critical ' : ''}damage in the thread…`, flags: EPHEMERAL });
     const roll = await store.addRoll({
       ...partial,
       worldId: source.worldId,
@@ -284,6 +278,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const channel = await client.channels.fetch(source.channelId);
       const msg = await channel.send({ embeds: [publicRollEmbed(roll, actor, snapshotAgeDays(snapshotOf(source.worldId)), { userName: roll.userName })] });
       await store.updateRoll(roll.id, { messageId: msg.id });
+      await clearDamageRequest(source);
     } catch (err) {
       if (err?.code === 50001 || err?.code === 50013) throw new UserError("I can't post in that channel — check the bot's channel permissions (see the bot README).");
       throw err;
@@ -343,7 +338,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       try {
         let partial = attempt(() => rollRollable(rollable, { rng }));
         if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, ...judge(partial, request.dc) };
-        roll = await postRoll(i, { ...withDamageFlags(partial, rollable), requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, components: damageButtons(rollable) });
+        roll = await postRoll(i, { ...withDamageFlags(partial, rollable), requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret });
       } catch (err) {
         await store.updateRequest(id, { rolledRollId: null });
         throw err;

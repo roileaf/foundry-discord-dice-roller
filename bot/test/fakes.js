@@ -28,8 +28,9 @@ export function makeClient({ failDmFor = new Set(), channelError = null } = {}) 
         return {
           id: channelId,
           async send(payload) {
-            channelMessages.push({ channelId, payload });
-            return { id: String(nextMsg++) };
+            const id = String(nextMsg++);
+            channelMessages.push({ channelId, payload, id });
+            return { id };
           },
           messages: {
             async edit(messageId, payload) {
@@ -58,7 +59,7 @@ let nextReplyId = 1;
 
 /** Generic interaction fake recording replies. */
 export function makeInteraction({ type = 'command', commandName, userId, values = {}, customId, channelId = 'chan1', parentId = null, fields = {} }) {
-  const calls = { replies: [], modals: [], responds: [], messageEdits: [], defers: [], edits: [] };
+  const calls = { replies: [], modals: [], responds: [], messageEdits: [], defers: [], edits: [], updates: [] };
   const i = {
     calls,
     commandName,
@@ -75,6 +76,9 @@ export function makeInteraction({ type = 'command', commandName, userId, values 
       calls.replies.push(payload);
       i.replied = true;
       i._replyId = String(nextReplyId++);
+    },
+    async update(payload) {
+      calls.updates.push(payload);
     },
     async deferReply(payload) {
       calls.defers.push(payload ?? {});

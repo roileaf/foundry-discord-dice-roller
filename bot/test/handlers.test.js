@@ -161,11 +161,10 @@ test('variant option uses MAP modifier', async () => {
   assert.equal(store.getRoll(1).variantLabel, 'MAP 2 (−5)');
 });
 
-test('damage buttons: owner and GM yes, others no; critical works', async () => {
+test('strike card has no damage buttons; damage (via request buttons) is owner/GM only', async () => {
   const i = roll(A, { what: 'strike:longsword' });
   await h.onCommand(i);
-  const comps = allText(i.calls.replies[0].components);
-  assert.ok(comps.includes('dr:dmg:1') && comps.includes('dr:crit:1'));
+  assert.equal(i.calls.replies[0].components, undefined); // damage only after the GM judges a hit
   const other = btn('dr:dmg:1', B);
   await h.onButton(other);
   assert.ok(isEphemeral(other.calls.replies[0]));
@@ -377,7 +376,7 @@ test('GM asks for damage from the DM: player gets a request in the thread and ro
   assert.ok(allText(press.calls.replies[0].components).includes('dr:dmgsel:1:critical'));
   const pick = sel('dr:dmgsel:1:critical', A, ['base']);
   await h.onSelect(pick);
-  assert.ok(!isEphemeral(pick.calls.replies[0]));
+  assert.match(client.channelMessages.at(-1).payload.embeds[0].title, /Damage/); // posted in the channel
   assert.equal(store.getRoll(2).kind, 'critical');
   const askId = store.getRoll(1).damageAskMessageId;
   assert.ok(client.edits.some((e) => e.messageId === askId && e.payload.components?.length === 0));
@@ -419,7 +418,7 @@ test('Damage on a strike with situations shows a menu, then rolls the chosen one
 
   const pick = sel('dr:dmgsel:1:normal', A, ['0']);
   await h.onSelect(pick);
-  assert.ok(!isEphemeral(pick.calls.replies[0]));
+  assert.match(client.channelMessages.at(-1).payload.embeds[0].title, /Damage/); // posted in the channel
   assert.match(store.getRoll(2).label, /vs off-guard/);
   assert.equal(store.getRoll(2).kind, 'damage');
 
@@ -444,4 +443,16 @@ test('rolling requested damage removes the request button', async () => {
   const askId = store.getRoll(1).damageAskMessageId;
   await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
   assert.ok(client.edits.some((e) => e.channelId === 'kchan' && e.messageId === askId && Array.isArray(e.payload.components) && e.payload.components.length === 0));
+});
+
+test('damage picked from the situation menu posts as a normal channel message and closes the menu', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  const pick = sel('dr:dmgsel:1:normal', A, ['0']);
+  await h.onSelect(pick);
+  assert.equal(pick.calls.replies.length, 0); // no reply → no "message could not be loaded" reference
+  assert.deepEqual(pick.calls.updates[0].components, []);
+  const posted = client.channelMessages.at(-1);
+  assert.equal(posted.channelId, 'kchan');
+  assert.match(posted.payload.embeds[0].title, /Damage/);
+  assert.equal(store.getRoll(2).messageId, posted.id);
 });
