@@ -34,7 +34,18 @@ export function pf2eRollables(data) {
       }
     }
     if (s.damage) r.damage = { normal: s.damage, ...(s.critDamage ? { critical: s.critDamage } : {}) };
-    if (s.damage && s.damageVariants?.length) r.damageVariants = s.damageVariants;
+    const situations = [...(s.damageVariants ?? [])];
+    // Thaumaturge Exploit Vulnerability (Personal Antithesis): the target gains weakness 2 + half level
+    // to your attacks. Foundry applies it on the target; Discord has none, so offer it as a flat bonus.
+    if (s.damage && data.exploitVulnerability) {
+      const bonus = 2 + Math.floor((data.level ?? 0) / 2);
+      situations.push({
+        label: `Personal Antithesis (+${bonus})`,
+        normal: `${s.damage} + ${bonus}`,
+        critical: s.critDamage ? `${s.critDamage} + ${bonus}` : '',
+      });
+    }
+    if (s.damage && situations.length) r.damageVariants = situations;
     out.push(r);
   }
 

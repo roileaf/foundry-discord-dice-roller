@@ -96,3 +96,26 @@ test('strike damage situations (e.g. vs off-guard) pass through', () => {
   const none = byKey(pf2eRollables({ strikes: [{ slug: 'x', label: 'X', attack: [5], damage: '1d4', critDamage: '', damageVariants: [] }] }));
   assert.equal(none['strike:x'].damageVariants, undefined);
 });
+
+test('Thaumaturge: Personal Antithesis adds a flat weakness bonus as a damage situation', () => {
+  const r = byKey(pf2eRollables({
+    level: 5,
+    exploitVulnerability: true,
+    strikes: [{ slug: 'mace', label: 'Mace', attack: [12, 7, 2], damage: '1d6 + 4 bludgeoning', critDamage: '2 * (1d6 + 4) bludgeoning', damageVariants: [] }],
+  }));
+  assert.deepEqual(r['strike:mace'].damageVariants, [
+    { label: 'Personal Antithesis (+4)', normal: '1d6 + 4 bludgeoning + 4', critical: '2 * (1d6 + 4) bludgeoning + 4' },
+  ]);
+});
+
+test('Personal Antithesis scales with level and keeps other situations', () => {
+  const r = byKey(pf2eRollables({
+    level: 10,
+    exploitVulnerability: true,
+    strikes: [{ slug: 'x', label: 'X', attack: [20], damage: '2d6 slashing', critDamage: '', damageVariants: [{ label: 'vs off-guard', normal: '2d6 + 1d6 slashing', critical: '' }] }],
+  }));
+  assert.deepEqual(r['strike:x'].damageVariants.map((v) => [v.label, v.normal, v.critical]), [
+    ['vs off-guard', '2d6 + 1d6 slashing', ''],
+    ['Personal Antithesis (+7)', '2d6 slashing + 7', ''],
+  ]);
+});

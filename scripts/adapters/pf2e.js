@@ -105,6 +105,8 @@ export async function rollables(actor) {
     skills,
     strikes: await strikesOf(actor),
     hunterEdge: hunterEdgeOf(actor),
+    level: actor.level,
+    exploitVulnerability: actor.items.some((i) => i.slug === 'exploit-vulnerability'),
     spellcasting: spellcastingOf(actor),
     classDC: actor.classDC?.dc?.value ?? null,
     damageSpells: await damageSpellsOf(actor),
