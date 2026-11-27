@@ -62,3 +62,29 @@ test('strike without damage has no damage buttons; single-variant strike has no 
   assert.equal(r['strike:x'].damage, undefined);
   assert.equal(r['strike:x'].variants, undefined);
 });
+
+test('Flurry rangers get extra MAP variants against hunted prey', () => {
+  const r = byKey(pf2eRollables({
+    hunterEdge: 'flurry',
+    strikes: [
+      { slug: 'longbow', label: 'Longbow', attack: [14, 9, 4], agile: false },
+      { slug: 'kris', label: 'Kris', attack: [14, 10, 6], agile: true },
+    ],
+  }));
+  assert.deepEqual(r['strike:longbow'].variants, [
+    { label: 'MAP 2', mod: 9 }, { label: 'MAP 3', mod: 4 },
+    { label: 'MAP 2 vs prey', mod: 11 }, { label: 'MAP 3 vs prey', mod: 8 },
+  ]);
+  assert.deepEqual(r['strike:kris'].variants.slice(2), [{ label: 'MAP 2 vs prey', mod: 12 }, { label: 'MAP 3 vs prey', mod: 10 }]);
+});
+
+test('Masterful Hunter flurry uses -2/-4 (agile -1/-2)', () => {
+  const r = byKey(pf2eRollables({ hunterEdge: 'flurry-masterful', strikes: [{ slug: 'k', label: 'K', attack: [20, 16, 12], agile: true }, { slug: 'b', label: 'B', attack: [20, 15, 10], agile: false }] }));
+  assert.deepEqual(r['strike:k'].variants.slice(2), [{ label: 'MAP 2 vs prey', mod: 19 }, { label: 'MAP 3 vs prey', mod: 18 }]);
+  assert.deepEqual(r['strike:b'].variants.slice(2), [{ label: 'MAP 2 vs prey', mod: 18 }, { label: 'MAP 3 vs prey', mod: 16 }]);
+});
+
+test('no hunter edge → no prey variants', () => {
+  const r = byKey(pf2eRollables({ strikes: [{ slug: 'x', label: 'X', attack: [10, 5, 0] }] }));
+  assert.equal(r['strike:x'].variants.length, 2);
+});

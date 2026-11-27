@@ -1,6 +1,11 @@
 import { splitDamageText } from './damage-text.js';
 
 const SAVES = ['fortitude', 'reflex', 'will'];
+// Hunter's Edge: Flurry MAP vs hunted prey (2nd, 3rd+ attack), normal / agile.
+const PREY_MAP = {
+  flurry: { normal: [3, 6], agile: [2, 4] },
+  'flurry-masterful': { normal: [2, 4], agile: [1, 2] },
+};
 const check = (key, label, group, mod) => ({ key, label, group, dice: 'd20', mod, rule: 'pf2e-degrees', modes: [] });
 const info = (key, label, group, mod) => ({ key, label, group, dice: '', mod, rule: 'info', modes: [] });
 
@@ -17,9 +22,17 @@ export function pf2eRollables(data) {
   }
   for (const [slug, s] of Object.entries(data.skills ?? {})) out.push(check(`skill:${slug}`, s.label, 'Skill', s.mod));
 
+  const prey = PREY_MAP[data.hunterEdge];
   for (const s of data.strikes ?? []) {
     const r = check(`strike:${s.slug}`, s.label, 'Attack', s.attack[0]);
-    if (s.attack.length > 1) r.variants = s.attack.slice(1).map((mod, i) => ({ label: `MAP ${i + 2}`, mod }));
+    if (s.attack.length > 1) {
+      r.variants = s.attack.slice(1).map((mod, i) => ({ label: `MAP ${i + 2}`, mod }));
+      // Ranger Flurry edge: smaller MAP against the hunted prey (Foundry only applies it with the prey targeted).
+      if (prey) {
+        const [second, third] = s.agile ? prey.agile : prey.normal;
+        r.variants.push({ label: 'MAP 2 vs prey', mod: s.attack[0] - second }, { label: 'MAP 3 vs prey', mod: s.attack[0] - third });
+      }
+    }
     if (s.damage) r.damage = { normal: s.damage, ...(s.critDamage ? { critical: s.critDamage } : {}) };
     out.push(r);
   }

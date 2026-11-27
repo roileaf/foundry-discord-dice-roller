@@ -29,6 +29,7 @@ async function strikesOf(actor) {
       slug,
       label: action.label,
       attack: (action.variants ?? [{}]).map((v) => base + (v?.penalty ?? 0)),
+      agile: !!action.item?.traits?.has?.('agile'),
       damage: await formula(action.damage),
       critDamage: await formula(action.critical),
     });
@@ -58,6 +59,13 @@ async function damageSpellsOf(actor) {
   return out;
 }
 
+/** Ranger Hunter's Edge that changes MAP against hunted prey. */
+function hunterEdgeOf(actor) {
+  const slugs = new Set(actor.items.map((i) => i.slug));
+  if (!slugs.has('flurry')) return null;
+  return slugs.has('masterful-hunter') ? 'flurry-masterful' : 'flurry';
+}
+
 export async function rollables(actor) {
   const skills = {};
   for (const [slug, stat] of Object.entries(actor.skills ?? {})) skills[slug] = { label: stat.label, mod: stat.mod };
@@ -71,6 +79,7 @@ export async function rollables(actor) {
     saves,
     skills,
     strikes: await strikesOf(actor),
+    hunterEdge: hunterEdgeOf(actor),
     spellcasting: spellcastingOf(actor),
     classDC: actor.classDC?.dc?.value ?? null,
     damageSpells: await damageSpellsOf(actor),
