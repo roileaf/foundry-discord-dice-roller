@@ -165,7 +165,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       }
       const partial = attempt(() =>
         rollRollable(rollable, {
-          mode: i.options.getString('mode') || undefined,
+          mode: [null, '', 'none'].includes(i.options.getString('mode')) ? undefined : i.options.getString('mode'),
           variant: Number(i.options.getString('variant')) || 0,
           modifier: i.options.getInteger('modifier') ?? 0,
           rng,
@@ -391,7 +391,14 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
             else choices = listRollables(actor).map((r) => ({ name: r.name, value: r.key }));
           } else {
             const rollable = findRollable(actor, splitWhat(i.options.getString('what')).key);
-            if (focused.name === 'mode') choices = (rollable?.modes ?? []).map((m) => ({ name: MODE_LABELS[m] ?? m, value: m }));
+            if (focused.name === 'mode') {
+              choices = (rollable?.modes ?? []).map((m) => ({ name: MODE_LABELS[m] ?? m, value: m }));
+              if (rollable && !choices.length) {
+                const hint = rollable.variants?.length ? 'No options for this roll — for MAP use the "variant" option' : 'No options for this roll';
+                await i.respond([{ name: hint, value: 'none' }]);
+                return;
+              }
+            }
             if (focused.name === 'variant' && rollable?.variants?.length) {
               choices = [{ name: 'Normal', value: '0' }, ...rollable.variants.map((v, idx) => ({ name: v.label, value: String(idx + 1) }))];
             }

@@ -331,3 +331,19 @@ test('mode autocomplete works with the GM pc::roll form', async () => {
   await h.onAutocomplete(m);
   assert.equal(m.calls.responds[0].length, 4);
 });
+
+test('mode on a roll with no options explains why, pointing at variant for MAP', async () => {
+  const strike = ac('roll', A, { what: 'strike:longsword', __focused: { name: 'mode', value: '' } });
+  await h.onAutocomplete(strike);
+  assert.deepEqual(strike.calls.responds[0], [{ name: 'No options for this roll — for MAP use the "variant" option', value: 'none' }]);
+  const skill = ac('roll', A, { what: 'skill:athletics', __focused: { name: 'mode', value: '' } });
+  await h.onAutocomplete(skill);
+  assert.deepEqual(skill.calls.responds[0], [{ name: 'No options for this roll', value: 'none' }]);
+});
+
+test('picking the "none" hint rolls normally', async () => {
+  const i = roll(A, { what: 'skill:athletics', mode: 'none' });
+  await h.onCommand(i);
+  assert.ok(!isEphemeral(i.calls.replies[0]));
+  assert.equal(store.getRoll(1).mode, undefined);
+});
