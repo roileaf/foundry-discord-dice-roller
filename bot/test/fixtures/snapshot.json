@@ -1,0 +1,54 @@
+{
+  "worldId": "test-world",
+  "worldTitle": "Test World",
+  "syncedAt": "2026-11-25T12:00:00.000Z",
+  "mappings": [
+    { "discordId": "111111111111111111", "foundryUserId": "userA" },
+    { "discordId": "222222222222222222", "foundryUserId": "userB" },
+    { "discordId": "333333333333333333", "foundryUserId": "userC" }
+  ],
+  "actors": [
+    {
+      "actorId": "actorA",
+      "name": "Valeros",
+      "img": "http://localhost:30000/valeros.webp",
+      "level": 5,
+      "ownerDiscordId": "111111111111111111",
+      "perception": { "label": "Perception", "mod": 11 },
+      "saves": {
+        "fortitude": { "label": "Fortitude", "mod": 13 },
+        "reflex": { "label": "Reflex", "mod": 10 },
+        "will": { "label": "Will", "mod": 9 }
+      },
+      "skills": {
+        "athletics": { "label": "Athletics", "mod": 12, "rank": 2 },
+        "stealth": { "label": "Stealth", "mod": 7, "rank": 1 },
+        "warfare-lore": { "label": "Warfare Lore", "mod": 8, "rank": 1 }
+      },
+      "classDC": 21,
+      "spellcasting": [],
+      "strikes": [
+        { "slug": "longsword", "label": "Longsword", "attack": [13, 8, 3], "damage": "1d8+4 slashing", "critDamage": "2d8+8 slashing" }
+      ]
+    },
+    {
+      "actorId": "actorB",
+      "name": "Ezren",
+      "img": null,
+      "level": 5,
+      "ownerDiscordId": "222222222222222222",
+      "perception": { "label": "Perception", "mod": 9 },
+      "saves": {
+        "fortitude": { "label": "Fortitude", "mod": 8 },
+        "reflex": { "label": "Reflex", "mod": 9 },
+        "will": { "label": "Will", "mod": 12 }
+      },
+      "skills": {
+        "arcana": { "label": "Arcana", "mod": 14, "rank": 2 }
+      },
+      "classDC": 20,
+      "spellcasting": [{ "name": "Arcane Prepared", "attack": 13, "dc": 23 }],
+      "strikes": []
+    }
+  ]
+}
