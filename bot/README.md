@@ -69,9 +69,11 @@ If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) a
 
 | Command | Who | What it does |
 |---|---|---|
-| `/roll what [mode] [variant] [modifier] [secret] [target]` | players | Anything the character can roll: skills, saves, attacks (with **Damage**/**Critical** buttons), spells, abilities |
+| `/roll what [mode] [variant] [modifier] [secret] [target] [initiative]` | players | Anything the character can roll: skills, saves, attacks, spells, abilities |
+| `/roll … npc: [target:pc] [dc]` | GMs | Roll as a creature on the active scene (secret by default) |
 | `/r formula [secret]` | anyone | Free dice, e.g. `4d6kh3`, `2d6+3` |
-| `/request player what [dc] [secret]` | GMs | Asks a player to roll, with a hidden DC |
+| `/request what player [dc] [secret]` | GMs | Asks a player to roll, with a hidden DC |
+| `/request what everyone:True [dc]` | GMs | Asks the whole party; one summary DM fills in as they roll |
 | `/target creature [offguard]` | GMs | Sets the creature attacks in this thread (or channel) are against; `clear` removes it |
 | `/link` | anyone | Shows your Discord ID, this channel's ID and your character in this campaign |
 
@@ -87,6 +89,15 @@ If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) a
 Off-guard from flanking or hidden attackers can't be detected, so use `offguard:true` for those.
 
 Players can also pick the creature on the roll itself with `/roll … target:`, which overrides the thread target. If that creature isn't off-guard, the damage request still shows the situation menu, so a flanking player can choose the off-guard option.
+
+**More PF2e/SF2e features:**
+- **Damage after a hit:** once the AC is set (or a target judges it), the player is asked for damage automatically. A Success asks for damage, a Critical Success for critical damage.
+- **Damage situations:** Damage and Critical offer situations when they change the damage, e.g. "Target off-guard: +1d4 Sneak Attack", "Personal Antithesis (+4)", or "Hunted prey: critical specialization".
+- **Critical specialization:** notes appear on critical damage cards, with the condition they depend on.
+- **Apply damage / healing:** damage against a known target (a creature or a PC) gives the GM DM **Apply / Half / Double**, or **Apply healing**. Foundry applies it with weaknesses, resistances and immunities while the GM's world is open.
+- **Hero Point reroll:** the button on a check or attack card spends a Hero Point in Foundry.
+- **Initiative:** an Initiative roll, or any roll with `initiative:True`, is set in Foundry's active encounter.
+- **Recovery checks:** a dying PC gets "Recovery Check (Dying N)". It's judged publicly against DC 10 + dying, and dying is updated in Foundry.
 
 **Which campaign:** the bot picks it from the channel (or a thread's parent channel). Each world lists its channels in its setup window.
 
