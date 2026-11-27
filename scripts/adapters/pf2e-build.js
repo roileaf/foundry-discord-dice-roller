@@ -1,0 +1,41 @@
+import { splitDamageText } from './damage-text.js';
+
+const SAVES = ['fortitude', 'reflex', 'will'];
+const check = (key, label, group, mod) => ({ key, label, group, dice: 'd20', mod, rule: 'pf2e-degrees', modes: [] });
+const info = (key, label, group, mod) => ({ key, label, group, dice: '', mod, rule: 'info', modes: [] });
+
+/**
+ * Pure: build rollables from the plain data pf2e.js extracts from a PF2e/SF2e character.
+ * data: { perception, saves, skills, strikes, spellcasting, classDC, damageSpells }
+ */
+export function pf2eRollables(data) {
+  const out = [];
+  if (data.perception) out.push(check('perception', data.perception.label, 'Perception', data.perception.mod));
+  for (const key of SAVES) {
+    const s = data.saves?.[key];
+    if (s) out.push(check(`save:${key}`, s.label, 'Save', s.mod));
+  }
+  for (const [slug, s] of Object.entries(data.skills ?? {})) out.push(check(`skill:${slug}`, s.label, 'Skill', s.mod));
+
+  for (const s of data.strikes ?? []) {
+    const r = check(`strike:${s.slug}`, s.label, 'Attack', s.attack[0]);
+    if (s.attack.length > 1) r.variants = s.attack.slice(1).map((mod, i) => ({ label: `MAP ${i + 2}`, mod }));
+    if (s.damage) r.damage = { normal: s.damage, ...(s.critDamage ? { critical: s.critDamage } : {}) };
+    out.push(r);
+  }
+
+  for (const e of data.spellcasting ?? []) {
+    out.push(check(`spell:${e.id}`, `${e.name} Spell Attack`, 'Spell', e.attack));
+    out.push(info(`spelldc:${e.id}`, `${e.name} Spell DC`, 'Spell', e.dc));
+  }
+  for (const sp of data.damageSpells ?? []) {
+    const { formula, types } = splitDamageText(sp.damage);
+    if (!formula) continue;
+    out.push({ key: `spelldmg:${sp.id}`, label: `${sp.name} Damage${types.length ? ` (${types.join(', ')})` : ''}`, group: 'Spell', dice: formula, mod: 0, rule: 'damage', modes: [] });
+  }
+  if (Number.isFinite(data.classDC)) out.push(info('classdc', 'Class DC', 'Other', data.classDC));
+
+  if (data.perception) out.push(check('initiative', 'Initiative (Perception)', 'Other', data.perception.mod));
+  for (const dc of [5, 11]) out.push({ key: `flat:${dc}`, label: `Flat Check (DC ${dc})`, group: 'Other', dice: 'd20', mod: 0, rule: 'flat', modes: [], dc });
+  return out;
+}

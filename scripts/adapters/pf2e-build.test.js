@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { pf2eRollables } from './pf2e-build.js';
+
+// Shape of what pf2e.js extracts from a live actor (values from Flint Glade, Kingmaker).
+const flint = {
+  perception: { label: 'Perception', mod: 12 },
+  saves: { fortitude: { label: 'Fortitude', mod: 11 }, reflex: { label: 'Reflex', mod: 13 }, will: { label: 'Will', mod: 10 } },
+  skills: { stealth: { label: 'Stealth', mod: 13 }, 'warfare-lore': { label: 'Warfare Lore', mod: 8 } },
+  strikes: [{ slug: 'composite-longbow', label: '+1 Composite Longbow', attack: [14, 9, 4], damage: '1d8 + 1 + 1d4 piercing', critDamage: '2 * (1d8 + 1 + 1d4) + 1d10 piercing' }],
+  spellcasting: [{ id: 'e1', name: 'Primal Focus Spells', attack: 10, dc: 20 }],
+  classDC: 21,
+  damageSpells: [{ id: 's1', name: 'Tempest Surge', damage: '1d12 electricity' }],
+};
+
+const byKey = (list) => Object.fromEntries(list.map((r) => [r.key, r]));
+
+test('checks use pf2e-degrees with exact modifiers', () => {
+  const r = byKey(pf2eRollables(flint));
+  assert.deepEqual(r.perception, { key: 'perception', label: 'Perception', group: 'Perception', dice: 'd20', mod: 12, rule: 'pf2e-degrees', modes: [] });
+  assert.equal(r['save:reflex'].mod, 13);
+  assert.equal(r['save:reflex'].group, 'Save');
+  assert.equal(r['skill:stealth'].mod, 13);
+  assert.equal(r['skill:warfare-lore'].label, 'Warfare Lore');
+  assert.equal(r['skill:warfare-lore'].group, 'Skill');
+});
+
+test('strikes have MAP variants and damage', () => {
+  const s = byKey(pf2eRollables(flint))['strike:composite-longbow'];
+  assert.equal(s.group, 'Attack');
+  assert.equal(s.mod, 14);
+  assert.deepEqual(s.variants, [{ label: 'MAP 2', mod: 9 }, { label: 'MAP 3', mod: 4 }]);
+  assert.deepEqual(s.damage, { normal: '1d8 + 1 + 1d4 piercing', critical: '2 * (1d8 + 1 + 1d4) + 1d10 piercing' });
+});
+
+test('spell attack, spell DC, class DC, spell damage', () => {
+  const r = byKey(pf2eRollables(flint));
+  assert.equal(r['spell:e1'].mod, 10);
+  assert.equal(r['spell:e1'].label, 'Primal Focus Spells Spell Attack');
+  assert.equal(r['spelldc:e1'].rule, 'info');
+  assert.equal(r['spelldc:e1'].mod, 20);
+  assert.equal(r.classdc.rule, 'info');
+  assert.equal(r.classdc.mod, 21);
+  assert.deepEqual(r['spelldmg:s1'], { key: 'spelldmg:s1', label: 'Tempest Surge Damage (electricity)', group: 'Spell', dice: '1d12', mod: 0, rule: 'damage', modes: [] });
+});
+
+test('initiative and flat checks', () => {
+  const r = byKey(pf2eRollables(flint));
+  assert.equal(r.initiative.mod, 12);
+  assert.equal(r.initiative.rule, 'pf2e-degrees');
+  assert.deepEqual([r['flat:5'].dc, r['flat:11'].dc], [5, 11]);
+  assert.equal(r['flat:11'].rule, 'flat');
+});
+
+test('missing pieces are skipped, not crashed', () => {
+  const r = pf2eRollables({ perception: { label: 'Perception', mod: 3 } });
+  assert.deepEqual(r.map((x) => x.key), ['perception', 'initiative', 'flat:5', 'flat:11']);
+});
+
+test('strike without damage has no damage buttons; single-variant strike has no variants', () => {
+  const r = byKey(pf2eRollables({ strikes: [{ slug: 'x', label: 'X', attack: [5], damage: '', critDamage: '' }] }));
+  assert.equal(r['strike:x'].damage, undefined);
+  assert.equal(r['strike:x'].variants, undefined);
+});
