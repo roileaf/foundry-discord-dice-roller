@@ -1,0 +1,8 @@
+{
+  "name": "pf2e-discord-roller",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"scripts/lib/*.test.js\" && npm --prefix bot test"
+  }
+}

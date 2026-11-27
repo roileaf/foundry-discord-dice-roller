@@ -1,0 +1,38 @@
+.discord-roller-setup .discord-roller-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem;
+}
+.discord-roller-setup .discord-roller-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.discord-roller-setup .discord-roller-table th,
+.discord-roller-setup .discord-roller-table td {
+  padding: 0.25rem;
+  text-align: start;
+}
+.discord-roller-setup .discord-roller-table input,
+.discord-roller-setup .discord-roller-table select {
+  width: 100%;
+}
+.discord-roller-setup .discord-roller-status {
+  margin: 0;
+  font-style: italic;
+}
+.discord-roller-setup .discord-roller-status.error {
+  color: var(--color-level-error, #c33);
+}
+.discord-roller-chat .dr-dice {
+  font-family: var(--font-mono, monospace);
+}
+.discord-roller-chat .dr-total {
+  font-size: 1.4em;
+  font-weight: bold;
+  text-align: center;
+}
+.discord-roller-chat .dr-meta {
+  font-size: 0.9em;
+  opacity: 0.85;
+}

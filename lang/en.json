@@ -1,0 +1,41 @@
+{
+  "DISCORD_ROLLER": {
+    "Settings": {
+      "AutoSync": { "Name": "Sync character stats to Discord", "Hint": "When a GM is online, send linked PCs' modifiers to the Discord bot automatically." },
+      "ImportRolls": { "Name": "Import Discord rolls into chat", "Hint": "When a GM is online, post rolls made in Discord into the Foundry chat log." },
+      "Setup": { "Name": "Discord Roller setup", "Label": "Set up Discord", "Hint": "Bot address, token and which Discord user plays which PC." }
+    },
+    "Setup": {
+      "Title": "Discord Roller setup",
+      "BotUrl": "Bot URL",
+      "BotUrlHint": "Where the bot runs, e.g. http://localhost:8787 or https://my-bot.example.com",
+      "BotToken": "Bot token",
+      "BotTokenHint": "Same value as FOUNDRY_TOKEN in the bot's .env. Stored only in this browser.",
+      "Players": "Players",
+      "PlayersHint": "Paste each player's Discord user ID (they can run /link in Discord to see it).",
+      "User": "Foundry user",
+      "DiscordId": "Discord user ID",
+      "Pc": "Character",
+      "AssignedCharacter": "Assigned character",
+      "None": "— none —",
+      "Save": "Save",
+      "SyncNow": "Sync now",
+      "LastSync": "Last sync: {time}",
+      "NeverSynced": "Not synced yet this session",
+      "Saved": "Discord Roller settings saved."
+    },
+    "Errors": {
+      "NotConfigured": "Bot URL and token are not set. Open Discord Roller setup.",
+      "Unreachable": "Can't reach the bot at {url}.",
+      "TokenRejected": "Bot token rejected.",
+      "Http": "Bot returned an error ({status}).",
+      "BadId": "\"{id}\" is not a Discord user ID (17-20 digits).",
+      "DuplicateDiscord": "Discord ID {id} is used twice.",
+      "DuplicateActor": "{name} is linked to two Discord users."
+    },
+    "Chat": {
+      "Flavor": "🎲 Rolled in Discord · {date}",
+      "Secret": "Secret"
+    }
+  }
+}

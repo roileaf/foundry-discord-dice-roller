@@ -1,0 +1,55 @@
+<div class="discord-roller-body">
+  <fieldset>
+    <div class="form-group">
+      <label for="dr-bot-url">{{localize "DISCORD_ROLLER.Setup.BotUrl"}}</label>
+      <div class="form-fields">
+        <input id="dr-bot-url" type="url" name="botUrl" value="{{botUrl}}" placeholder="http://localhost:8787">
+      </div>
+      <p class="hint">{{localize "DISCORD_ROLLER.Setup.BotUrlHint"}}</p>
+    </div>
+    <div class="form-group">
+      <label for="dr-bot-token">{{localize "DISCORD_ROLLER.Setup.BotToken"}}</label>
+      <div class="form-fields">
+        <input id="dr-bot-token" type="password" name="botToken" value="{{botToken}}" autocomplete="off">
+      </div>
+      <p class="hint">{{localize "DISCORD_ROLLER.Setup.BotTokenHint"}}</p>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>{{localize "DISCORD_ROLLER.Setup.Players"}}</legend>
+    <p class="hint">{{localize "DISCORD_ROLLER.Setup.PlayersHint"}}</p>
+    <table class="discord-roller-table">
+      <thead>
+        <tr>
+          <th>{{localize "DISCORD_ROLLER.Setup.User"}}</th>
+          <th>{{localize "DISCORD_ROLLER.Setup.DiscordId"}}</th>
+          <th>{{localize "DISCORD_ROLLER.Setup.Pc"}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each rows}}
+        <tr>
+          <td>{{userName}}</td>
+          <td><input type="text" name="rows.{{userId}}.discordId" value="{{discordId}}" inputmode="numeric" placeholder="123456789012345678"></td>
+          <td>
+            <select name="rows.{{userId}}.actorId">
+              <option value="">{{localize "DISCORD_ROLLER.Setup.AssignedCharacter"}}{{#if assignedName}} ({{assignedName}}){{else}} — {{localize "DISCORD_ROLLER.Setup.None"}}{{/if}}</option>
+              {{#each actors}}
+              <option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>
+              {{/each}}
+            </select>
+          </td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </fieldset>
+
+  <p class="discord-roller-status {{#if syncError}}error{{/if}}">{{syncStatus}}</p>
+
+  <footer class="form-footer">
+    <button type="button" data-action="syncNow"><i class="fa-solid fa-rotate"></i> {{localize "DISCORD_ROLLER.Setup.SyncNow"}}</button>
+    <button type="submit"><i class="fa-solid fa-floppy-disk"></i> {{localize "DISCORD_ROLLER.Setup.Save"}}</button>
+  </footer>
+</div>
