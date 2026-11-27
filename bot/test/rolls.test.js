@@ -80,3 +80,11 @@ test('free roll has no actor', () => {
   assert.equal(r.actorId, undefined);
   assert.equal(r.total, 3);
 });
+
+test('critical damage with PF2e doubling formula', () => {
+  const actor = { ...valeros, strikes: [{ slug: 'bow', label: 'Longbow', attack: [14], damage: '1d8 + 1 + 1d4 piercing', critDamage: '2 * (1d8 + 1 + 1d4) + 1d10 piercing' }] };
+  const r = damageRoll(actor, 'bow', { critical: true, rng: () => 0 });
+  assert.equal(r.total, 7);
+  assert.match(r.label, /piercing/);
+  assert.equal(r.parts[0].text, '2 * (1d8 [1] + 1 + 1d4 [1]) + 1d10 [1]');
+});

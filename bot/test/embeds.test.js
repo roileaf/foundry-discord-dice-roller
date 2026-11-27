@@ -64,3 +64,11 @@ test('GM DM without DC says DC not set', () => {
 test('revealText shows outcome only', () => {
   assert.equal(revealText({ degree: 2, dc: 20 }), 'Outcome: Success');
 });
+
+import { damageRoll } from '../src/rolls.js';
+
+test('breakdown for damage shows parts with types', () => {
+  const actor = { ...valeros, strikes: [{ slug: 'bow', label: 'Longbow', attack: [14], damage: '1d8 + 1 piercing + 1d6 fire', critDamage: '' }] };
+  const roll = damageRoll(actor, 'bow', { rng: () => 0 });
+  assert.equal(breakdown(roll), '1d8 [1] + 1 piercing + 1d6 [1] fire = **3**');
+});

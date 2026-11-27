@@ -55,3 +55,22 @@ test('rollD20 negative modifier formula', () => {
   assert.equal(r.formula, '1d20-2');
   assert.equal(r.total, -1);
 });
+
+import { evaluateExpression } from '../src/dice.js';
+
+test('evaluateExpression handles PF2e crit doubling', () => {
+  const r = evaluateExpression('2 * (1d8 + 1 + 1d4) + 1d10', () => 0);
+  assert.equal(r.total, 7);
+  assert.equal(r.text, '2 * (1d8 [1] + 1 + 1d4 [1]) + 1d10 [1]');
+  assert.equal(r.terms.filter((t) => t.type === 'dice').length, 3);
+});
+
+test('evaluateExpression respects precedence and subtraction', () => {
+  assert.equal(evaluateExpression('1 + 2 * 3 - 1', () => 0).total, 6);
+});
+
+for (const bad of ['2 * (', '1d6 / 2', '()', '2 *', '200d6']) {
+  test(`evaluateExpression rejects "${bad}"`, () => {
+    assert.throws(() => evaluateExpression(bad, () => 0), DiceError);
+  });
+}

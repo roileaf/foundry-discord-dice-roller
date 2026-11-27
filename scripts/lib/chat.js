@@ -19,6 +19,9 @@ function diceHtml(roll) {
     if (roll.modifier) s += ` ${sign(roll.modifier)} situational`;
     return s;
   }
+  if (roll.parts?.length) {
+    return roll.parts.map((p) => `${escapeHtml(p.text).replace(/~~(\d+)~~/g, '<s>$1</s>')}${p.type ? ` ${escapeHtml(p.type)}` : ''}`).join(' + ');
+  }
   return (roll.terms ?? [])
     .map((t, i) => (i === 0 ? (t.sign < 0 ? '-' : '') : t.sign < 0 ? ' - ' : ' + ') + termHtml(t))
     .join('');

@@ -20,6 +20,9 @@ export function breakdown(roll) {
     if (roll.modifier) s += ` ${signed(roll.modifier)} (situational)`;
     return `${s} = **${roll.total}**`;
   }
+  if (roll.parts?.length) {
+    return `${roll.parts.map((p) => `${p.text}${p.type ? ` ${p.type}` : ''}`).join(' + ')} = **${roll.total}**`;
+  }
   const parts = roll.terms.map((t, i) => {
     const text = termText(t);
     if (i === 0) return t.sign < 0 ? `-${text}` : text;

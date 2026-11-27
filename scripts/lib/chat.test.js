@@ -56,3 +56,8 @@ test('findExisting matches by roll id flag', () => {
   assert.equal(findExisting(msgs, 4).id, 'c');
   assert.equal(findExisting(msgs, 9), undefined);
 });
+
+test('damage roll shows parts with types', () => {
+  const roll = { id: 5, at: base.at, kind: 'critical', label: 'Longbow Critical Damage (piercing)', total: 7, terms: [], parts: [{ formula: '2*(1d8+1+1d4)+1d10', type: 'piercing', total: 7, text: '2 * (1d8 [1] + 1 + 1d4 [1]) + 1d10 [1]' }] };
+  assert.match(rollChatData(roll, 'Flint').content, /2 \* \(1d8 \[1\] \+ 1 \+ 1d4 \[1\]\) \+ 1d10 \[1\] piercing/);
+});

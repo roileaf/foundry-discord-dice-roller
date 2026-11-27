@@ -1,4 +1,4 @@
-import { rollD20, rollFormula } from './dice.js';
+import { rollD20, rollFormula, evaluateExpression } from './dice.js';
 import { degreeOf } from './degree.js';
 import { getStat } from './actors.js';
 
@@ -32,39 +32,42 @@ export function strikeRoll(actor, strikeSlug, { map = 1, ...opts } = {}) {
   return { kind: 'strike', actorId: actor.actorId, strikeSlug: strike.slug, label, ...d20Roll(strike.attack[idx], opts) };
 }
 
-const DAMAGE_TOKEN = /\d*d\d+(?:k[hl]\d*)?|\d+|[+-]|[a-z]+/gi;
+const DAMAGE_TOKEN = /\d*d\d+(?:k[hl]\d*)?|\d+|[+\-*()]|[a-z]+/gi;
+const isWord = (tok) => /^[a-z]+$/i.test(tok) && !/^\d*d\d+/i.test(tok);
 
-/** Split a PF2e damage string like "(1d8 + 4) slashing + 1d6 fire" into [{formula, type}]. */
+/**
+ * Split a PF2e damage string into typed groups, e.g.
+ * "2 * (1d8 + 1 + 1d4) + 1d10 piercing + 1d6 fire" → [{formula:"2*(1d8+1+1d4)+1d10", type:"piercing"}, {formula:"1d6", type:"fire"}].
+ */
 export function parseDamage(text) {
-  const tokens = String(text ?? '').replace(/[(){}\[\],]/g, ' ').match(DAMAGE_TOKEN) ?? [];
-  const parts = [];
+  const tokens = String(text ?? '').replace(/[{}\[\],]/g, ' ').match(DAMAGE_TOKEN) ?? [];
+  const groups = [];
   let current = null;
-  let pendingSign = '';
   for (const tok of tokens) {
-    if (tok === '+' || tok === '-') {
-      if (current && !current.type) current.formula += tok;
-      else pendingSign = tok === '-' ? '-' : '';
-    } else if (/^[a-z]+$/i.test(tok) && !/^\d*d\d+/i.test(tok)) {
-      if (!current) continue;
-      current.type = current.type ? `${current.type} ${tok}` : tok;
-    } else {
-      if (!current || current.type) {
-        current = { formula: pendingSign, type: '' };
-        parts.push(current);
-      }
-      current.formula += tok;
-      pendingSign = '';
+    if (isWord(tok)) {
+      if (current) current.type = current.type ? `${current.type} ${tok}` : tok;
+      continue;
     }
+    // A "+" right after a type word joins two typed groups; it isn't part of either formula.
+    if (current?.type && (tok === '+' || tok === '-')) {
+      current = null;
+      continue;
+    }
+    if (!current || current.type) {
+      current = { formula: '', type: '' };
+      groups.push(current);
+    }
+    current.formula += tok;
   }
-  return parts.filter((p) => p.formula.replace(/[+-]/g, '')).map((p) => ({ formula: p.formula.replace(/[+-]+$/, ''), type: p.type }));
+  return groups.map((g) => ({ formula: g.formula.replace(/[+\-*]+$/, ''), type: g.type })).filter((g) => /\d/.test(g.formula));
 }
 
 export function damageRoll(actor, strikeSlug, { critical = false, rng } = {}) {
   const strike = findStrike(actor, strikeSlug);
-  const parts = parseDamage(critical ? strike.critDamage : strike.damage);
-  if (!parts.length) throw new Error('no-damage');
-  const rolled = parts.map((p) => ({ ...p, ...rollFormula(p.formula, rng) }));
-  const types = rolled.map((p) => p.type).filter(Boolean);
+  const groups = parseDamage(critical ? strike.critDamage : strike.damage);
+  if (!groups.length) throw new Error('no-damage');
+  const rolled = groups.map((g) => ({ ...g, ...evaluateExpression(g.formula, rng) }));
+  const types = [...new Set(rolled.map((p) => p.type).filter(Boolean))];
   return {
     kind: critical ? 'critical' : 'damage',
     actorId: actor.actorId,
@@ -72,7 +75,7 @@ export function damageRoll(actor, strikeSlug, { critical = false, rng } = {}) {
     label: `${strike.label} ${critical ? 'Critical Damage' : 'Damage'}${types.length ? ` (${types.join(', ')})` : ''}`,
     formula: rolled.map((p) => p.formula).join('+'),
     terms: rolled.flatMap((p) => p.terms),
-    parts: rolled.map(({ formula, type, total }) => ({ formula, type, total })),
+    parts: rolled.map(({ formula, type, total, text }) => ({ formula, type, total, text })),
     total: rolled.reduce((acc, p) => acc + p.total, 0),
   };
 }
