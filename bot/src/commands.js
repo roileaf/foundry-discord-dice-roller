@@ -19,6 +19,7 @@ export const commands = [
       { type: STRING, name: 'target', description: 'Attacks: the creature you attack (from the active scene)', autocomplete: true },
       { type: STRING, name: 'pc', description: 'GM only: roll as this PC', autocomplete: true },
       { type: STRING, name: 'npc', description: 'GM only: roll as a creature on the active scene', autocomplete: true },
+      { type: BOOLEAN, name: 'initiative', description: 'Use this roll as initiative (sets it in the Foundry combat tracker)' },
       { type: INTEGER, name: 'dc', description: 'GM only: judge the roll against this DC', min_value: 0, max_value: 99 },
     ],
   },

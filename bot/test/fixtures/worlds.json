@@ -92,6 +92,15 @@
             "rule": "flat",
             "modes": [],
             "dc": 11
+          },
+          {
+            "key": "initiative",
+            "label": "Initiative (Perception)",
+            "group": "Other",
+            "dice": "d20",
+            "mod": 11,
+            "rule": "pf2e-degrees",
+            "modes": []
           }
         ],
         "heroPoints": {

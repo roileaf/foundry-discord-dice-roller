@@ -138,6 +138,14 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
     });
   }
   if (roll.targetName) embed.fields.push({ name: 'Target', value: targetText(roll), inline: false });
+  if (roll.initiativeState) {
+    const status = {
+      queued: '⏳ Queued for the combat tracker — set when the world is open in your GM browser',
+      applied: `✅ Set to ${roll.total} in the combat tracker`,
+      failed: `⚠️ Couldn't set: ${roll.initiativeError ?? 'unknown error'}`,
+    }[roll.initiativeState];
+    if (status) embed.fields.push({ name: 'Initiative', value: status, inline: false });
+  }
   if (roll.applyState) {
     const mult = roll.applyMultiplier === 0.5 ? ' (half)' : roll.applyMultiplier === 2 ? ' (double)' : '';
     const status = {

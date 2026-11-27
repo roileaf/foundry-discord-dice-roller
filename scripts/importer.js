@@ -89,7 +89,27 @@ async function heroPointAction(a) {
   if (value > 0) await actor.update({ 'system.resources.heroPoints.value': value - 1 });
 }
 
-const ACTIONS = { applyDamage: applyDamageAction, heroPoint: heroPointAction };
+/** Put a Discord initiative roll on the matching combatant in the active encounter. */
+async function initiativeAction(a) {
+  const combat = game.combats?.active ?? game.combat;
+  if (!combat) throw new Error('no active encounter in Foundry');
+  const combatant = a.tokenId ? combat.combatants.find((c) => c.tokenId === a.tokenId) : combat.combatants.find((c) => c.actorId === a.actorId);
+  if (!combatant) throw new Error('not part of the active encounter');
+  await combat.setInitiative(combatant.id, a.total);
+}
+
+/** Recovery check result: change the PC's dying value (PF2e wounded is handled by the system). */
+async function recoveryAction(a) {
+  const actor = game.actors.get(a.actorId);
+  if (!actor) throw new Error('character not found');
+  if (typeof actor.increaseCondition !== 'function') throw new Error('this system has no dying condition');
+  for (let n = 0; n < Math.abs(a.delta ?? 0); n++) {
+    if (a.delta < 0) await actor.decreaseCondition('dying');
+    else await actor.increaseCondition('dying');
+  }
+}
+
+const ACTIONS = { applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction };
 
 /** Carry out what Discord queued (apply damage, spend Hero Points) and report back. */
 export async function processActions() {

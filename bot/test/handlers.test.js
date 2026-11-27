@@ -812,5 +812,34 @@ test('request needs a player or everyone', async () => {
 test('group request autocomplete lists rolls across the party', async () => {
   const i = ac('request', GM, { everyone: true, __focused: { name: 'what', value: 'perc' } });
   await h.onAutocomplete(i);
-  assert.deepEqual(i.calls.responds[0], [{ name: 'Perception: Perception', value: 'perception' }]);
+  assert.deepEqual(i.calls.responds[0].map((c) => c.value), ['perception', 'initiative']);
+});
+
+// --- initiative ---
+
+test('rolling Initiative queues it for the Foundry combat tracker', async () => {
+  await h.onCommand(roll(A, { what: 'initiative' }));
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.type, 'initiative');
+  assert.equal(action.actorId, 'valeros');
+  assert.equal(action.total, 22);
+  assert.equal(store.getRoll(1).initiativeState, 'queued');
+  assert.ok(!allText(client.sent.find((s) => s.userId === GM).payload.components).includes('dr:setdc')); // no DC for initiative
+  assert.match(allText(client.sent.find((s) => s.userId === GM).payload.embeds), /Initiative/);
+});
+
+test('initiative:true makes any check the initiative roll', async () => {
+  await h.onCommand(roll(A, { what: 'skill:stealth', initiative: true }));
+  assert.equal(store.pendingActions('kingmaker')[0].type, 'initiative');
+});
+
+test('creature initiative targets its token; Foundry result updates the GM DM', async () => {
+  await h.onCommand(roll(GM, { npc: 't1', what: 'save:reflex', initiative: true }));
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.tokenId, 't1');
+  assert.equal(action.actorId, null);
+  const done = await store.ackActions('kingmaker', [{ id: action.id, ok: false, error: 'no active encounter' }]);
+  await h.onActionsDone(done);
+  assert.equal(store.getRoll(1).initiativeState, 'failed');
+  assert.match(allText(client.edits.at(-1).payload.embeds), /no active encounter/);
 });

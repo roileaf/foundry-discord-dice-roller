@@ -366,10 +366,25 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       partial = againstTarget(withDamageFlags(partial, rollable), rollable, targetFor(i, worldId));
       if (gmDc !== null && gmDc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: gmDc, ...judge(partial, gmDc) };
       if (actor.npc) partial = { ...partial, npc: true };
+      // Initiative: no DC to set; the total goes to Foundry's combat tracker.
+      const isInitiative = rollable.key === 'initiative' || !!i.options.getBoolean('initiative');
+      if (isInitiative) partial = { ...partial, needs: null, initiative: true, label: rollable.key === 'initiative' ? partial.label : `${partial.label} (Initiative)` };
       // Creature rolls stay hidden unless the GM says secret:false.
       const secretOpt = i.options.getBoolean('secret');
       const secret = actor.npc ? secretOpt !== false : !!secretOpt;
-      const roll = await postRoll(i, partial, { worldId, actorId: actor.actorId, secret, components: heroButton(worldId, actor, partial, secret) });
+      let roll = await postRoll(i, partial, { worldId, actorId: actor.actorId, secret, components: heroButton(worldId, actor, partial, secret) });
+      if (isInitiative) {
+        await store.addAction({
+          worldId,
+          type: 'initiative',
+          rollId: roll.id,
+          actorId: actor.npc ? null : actor.actorId,
+          tokenId: actor.npc ? actor.actorId.slice(4) : null,
+          total: roll.total,
+        });
+        roll = await store.updateRoll(roll.id, { initiativeState: 'queued' });
+        await refreshGmDms(roll);
+      }
       if (roll.targetName) {
         const asked = await autoAskDamage(roll);
         if (asked.damageAsked) await refreshGmDms(asked);
@@ -780,9 +795,14 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     /** Foundry reported finished actions: update the affected rolls' GM DMs. */
     async onActionsDone(actions) {
       for (const a of actions ?? []) {
-        if (a.type !== 'applyDamage' || !store.getRoll(a.rollId)) continue;
-        const updated = await store.updateRoll(a.rollId, { applyState: a.state, applyError: a.error ?? null });
-        await refreshGmDms(updated);
+        if (!store.getRoll(a.rollId)) continue;
+        let patch = null;
+        if (a.type === 'applyDamage') patch = { applyState: a.state, applyError: a.error ?? null };
+        if (a.type === 'initiative') patch = { initiativeState: a.state, initiativeError: a.error ?? null };
+        if (a.type === 'heal') patch = { applyState: a.state, applyError: a.error ?? null };
+        if (a.type === 'recovery') patch = { recoveryState: a.state, recoveryError: a.error ?? null };
+        if (!patch) continue;
+        await refreshGmDms(await store.updateRoll(a.rollId, patch));
       }
     },
 
