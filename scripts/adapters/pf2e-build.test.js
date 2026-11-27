@@ -119,3 +119,19 @@ test('Personal Antithesis scales with level and keeps other situations', () => {
     ['Personal Antithesis (+7)', '2d6 slashing + 7', ''],
   ]);
 });
+
+import { extraDamage, situationLabel } from './pf2e-build.js';
+
+test('extraDamage finds the terms a situation adds', () => {
+  assert.equal(extraDamage('2d4 + 3 piercing', '2d4 + 3 + 1d4 piercing'), '1d4');
+  assert.equal(extraDamage('2d6 + 4 piercing', '2d6 + 4 + 2d6 piercing'), '2d6');
+  assert.equal(extraDamage('1d8 + 6 piercing', '1d8 + 6 + 1d6 + 2 piercing'), '1d6 + 2');
+  assert.equal(extraDamage('1d4 + 3', '1d4 + 3'), '');
+});
+
+test('situationLabel names the condition, the source and the extra', () => {
+  assert.equal(situationLabel('off-guard', ['Sneak Attack'], '1d4'), 'Target off-guard: +1d4 Sneak Attack');
+  assert.equal(situationLabel('hunted-prey', ['Precision'], '1d8'), 'Hunted prey: +1d8 Precision');
+  assert.equal(situationLabel('both', ['Sneak Attack', 'Precision'], '1d4 + 1d8'), 'Off-guard hunted prey: +1d4 + 1d8 Sneak Attack, Precision');
+  assert.equal(situationLabel('off-guard', [], '1d6'), 'Target off-guard: +1d6');
+});

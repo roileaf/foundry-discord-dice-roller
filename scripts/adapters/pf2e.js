@@ -1,4 +1,4 @@
-import { pf2eRollables } from './pf2e-build.js';
+import { pf2eRollables, extraDamage, situationLabel } from './pf2e-build.js';
 
 // PF2e and SF2e share the same engine and data model.
 export const pcTypes = ['character'];
@@ -6,14 +6,29 @@ export const pcTypes = ['character'];
 const SAVES = ['fortitude', 'reflex', 'will'];
 
 // Situations that commonly add damage (Sneak Attack, Precision edge, …). PF2e decides what applies.
+const OFF_GUARD = 'target:condition:off-guard';
+const HUNTED_PREY = 'hunted-prey';
 const SITUATIONS = [
-  { label: 'vs off-guard', options: ['target:condition:off-guard'] },
-  { label: 'vs hunted prey', options: ['hunted-prey'] },
-  { label: 'vs off-guard hunted prey', options: ['target:condition:off-guard', 'hunted-prey'] },
+  { kind: 'off-guard', options: [OFF_GUARD] },
+  { kind: 'hunted-prey', options: [HUNTED_PREY] },
+  { kind: 'both', options: [OFF_GUARD, HUNTED_PREY] },
 ];
 
+/** Names of the actor's items whose damage rules depend on one of these roll options (e.g. "Sneak Attack"). */
+function damageSources(actor, options) {
+  const names = new Set();
+  for (const item of actor.items) {
+    for (const r of item.system.rules ?? []) {
+      if (!['DamageDice', 'FlatModifier', 'AdjustModifier'].includes(r.key)) continue;
+      const pred = JSON.stringify(r.predicate ?? []);
+      if (options.some((o) => pred.includes(`"${o}"`))) names.add(item.name);
+    }
+  }
+  return [...names];
+}
+
 /** Damage formulas for each situation that changes the Strike's damage. */
-async function damageVariantsOf(action, normal, critical) {
+async function damageVariantsOf(actor, action, normal, critical) {
   const out = [];
   const seen = new Set([`${normal}|${critical}`]);
   for (const s of SITUATIONS) {
@@ -22,7 +37,7 @@ async function damageVariantsOf(action, normal, critical) {
     const sig = `${n}|${c}`;
     if (!n || seen.has(sig)) continue;
     seen.add(sig);
-    out.push({ label: s.label, normal: n, critical: c });
+    out.push({ label: situationLabel(s.kind, damageSources(actor, s.options), extraDamage(normal, n)), normal: n, critical: c });
   }
   return out;
 }
@@ -56,7 +71,7 @@ async function strikesOf(actor) {
       agile: !!action.item?.traits?.has?.('agile'),
       damage,
       critDamage,
-      damageVariants: damage ? await damageVariantsOf(action, damage, critDamage) : [],
+      damageVariants: damage ? await damageVariantsOf(actor, action, damage, critDamage) : [],
     });
   }
   return out;

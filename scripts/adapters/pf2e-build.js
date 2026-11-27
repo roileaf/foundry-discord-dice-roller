@@ -6,6 +6,33 @@ const PREY_MAP = {
   flurry: { normal: [3, 6], agile: [2, 4] },
   'flurry-masterful': { normal: [2, 4], agile: [1, 2] },
 };
+const termsOf = (formula) =>
+  String(formula ?? '')
+    .replace(/\b[a-z]{2,}\b/gi, ' ') // damage-type words, not the "d" in "2d4"
+    .split('+')
+    .map((t) => t.replace(/\s+/g, ''))
+    .filter(Boolean);
+
+/** Terms a situation's damage adds over the normal damage, e.g. "1d4" (simple "a + b" formulas). */
+export function extraDamage(base, variant) {
+  const remaining = termsOf(base);
+  const extra = [];
+  for (const t of termsOf(variant)) {
+    const at = remaining.indexOf(t);
+    if (at >= 0) remaining.splice(at, 1);
+    else extra.push(t);
+  }
+  return extra.join(' + ');
+}
+
+const SITUATION_NAMES = { 'off-guard': 'Target off-guard', 'hunted-prey': 'Hunted prey', both: 'Off-guard hunted prey' };
+
+/** "Target off-guard: +1d4 Sneak Attack" */
+export function situationLabel(kind, sources, extra) {
+  const what = [extra ? `+${extra}` : '', sources.join(', ')].filter(Boolean).join(' ');
+  return what ? `${SITUATION_NAMES[kind]}: ${what}` : SITUATION_NAMES[kind];
+}
+
 const check = (key, label, group, mod) => ({ key, label, group, dice: 'd20', mod, rule: 'pf2e-degrees', modes: [] });
 const info = (key, label, group, mod) => ({ key, label, group, dice: '', mod, rule: 'info', modes: [] });
 
