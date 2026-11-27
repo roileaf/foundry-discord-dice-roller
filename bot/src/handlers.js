@@ -184,7 +184,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     async req(i, id) {
       const request = store.getRequest(id);
       if (!request) throw new UserError('That request no longer exists.');
-      if (request.targetDiscordId !== i.user.id) throw new UserError('This roll is for someone else.');
+      if (request.targetDiscordId !== i.user.id && !isGm(i.user.id)) throw new UserError('This roll is for someone else.');
       if (request.rolledRollId) throw new UserError('You already rolled this one.');
       const actor = actorById(request.actorId);
       if (!actor) fail('unknown-pc');

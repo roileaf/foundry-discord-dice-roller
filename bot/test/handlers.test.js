@@ -285,3 +285,16 @@ test('/spell command definition has a pc option', async () => {
   const { commands } = await import('../src/commands.js');
   assert.ok(commands.find((c) => c.name === 'spell').options.some((o) => o.name === 'pc'));
 });
+
+test('GM can press a request Roll button for the player', async () => {
+  await h.onCommand(cmd('request', GM, { player: B, stat: 'arcana', dc: 20 }));
+  const g = btn('dr:req:1', GM2);
+  await h.onButton(g);
+  assert.ok(!isEphemeral(g.calls.replies[0]));
+  const roll = store.getRoll(1);
+  assert.equal(roll.actorId, 'actorB');
+  assert.equal(roll.degree, 2);
+  const again = btn('dr:req:1', B);
+  await h.onButton(again);
+  assert.match(again.calls.replies[0].content, /already rolled/);
+});

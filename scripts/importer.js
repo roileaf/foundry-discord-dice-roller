@@ -61,15 +61,11 @@ export function initOutcomeForGMs() {
   Hooks.on('renderChatMessageHTML', (message, html) => {
     const f = message.flags?.[MODULE_ID];
     if (!f || message.blind || !game.user.isGM) return;
-    const outcome = outcomeHtml(f);
+    const outcome = outcomeHtml(f, { gmOnly: true });
     if (!outcome) return;
     const card = html.querySelector('.discord-roller-chat');
-    if (!card || card.querySelector('.dr-gm-outcome')) return;
-    const div = document.createElement('div');
-    div.className = 'dr-meta dr-gm-outcome';
-    div.dataset.tooltip = 'GM only';
-    div.innerHTML = `<i class="fa-solid fa-eye-slash"></i> ${outcome}`;
-    card.append(div);
+    if (!card || card.querySelector('.dr-outcome')) return;
+    card.querySelector('.dr-total')?.insertAdjacentHTML('afterend', outcome);
   });
 }
 

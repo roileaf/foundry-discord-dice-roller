@@ -24,15 +24,143 @@
 .discord-roller-setup .discord-roller-status.error {
   color: var(--color-level-error, #c33);
 }
+/* ---------- Imported Discord roll card ---------- */
+.discord-roller-chat {
+  --dr-discord: #5865f2;
+  --dr-crit-success: #0b8043;
+  --dr-success: #1e7d34;
+  --dr-failure: #c4501a;
+  --dr-crit-failure: #b3261e;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.discord-roller-chat .dr-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 4px;
+  border-bottom: 2px solid var(--dr-discord);
+}
+.discord-roller-chat .dr-header i {
+  color: var(--dr-discord);
+}
+.discord-roller-chat .dr-header h3 {
+  flex: 1;
+  margin: 0;
+  border: none;
+  font-size: 1.1em;
+  font-weight: bold;
+}
+.discord-roller-chat .dr-kind {
+  font-size: 0.75em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.7;
+}
 .discord-roller-chat .dr-dice {
-  font-family: var(--font-mono, monospace);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 0.95em;
+}
+.discord-roller-chat .dr-die {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.08);
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  font-weight: bold;
+}
+.discord-roller-chat .dr-die.d20 {
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  min-width: 30px;
+  height: 30px;
+  border-radius: 0;
+  background: rgba(88, 101, 242, 0.18);
+}
+.discord-roller-chat .dr-die.max {
+  color: var(--dr-crit-success);
+  background: rgba(11, 128, 67, 0.2);
+}
+.discord-roller-chat .dr-die.min {
+  color: var(--dr-crit-failure);
+  background: rgba(179, 38, 30, 0.2);
+}
+.discord-roller-chat .dr-die.discarded {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+.discord-roller-chat .dr-mod,
+.discord-roller-chat .dr-op {
+  font-weight: bold;
+  opacity: 0.85;
+}
+.discord-roller-chat .dr-mod.situational {
+  font-style: italic;
+}
+.discord-roller-chat .dr-dmg-type {
+  font-style: italic;
+  opacity: 0.8;
 }
 .discord-roller-chat .dr-total {
-  font-size: 1.4em;
+  margin: 0 auto;
+  min-width: 60%;
+  padding: 2px 12px;
+  border: 1px solid rgba(0, 0, 0, 0.3);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.06);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.15);
+  font-size: 1.8em;
   font-weight: bold;
   text-align: center;
 }
-.discord-roller-chat .dr-meta {
-  font-size: 0.9em;
-  opacity: 0.85;
+.discord-roller-chat .dr-outcome {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: #fff;
+  font-weight: bold;
+  background: #666;
+}
+.discord-roller-chat .dr-outcome.criticalSuccess { background: var(--dr-crit-success); }
+.discord-roller-chat .dr-outcome.success { background: var(--dr-success); }
+.discord-roller-chat .dr-outcome.failure { background: var(--dr-failure); }
+.discord-roller-chat .dr-outcome.criticalFailure { background: var(--dr-crit-failure); }
+.discord-roller-chat .dr-outcome .dr-dc {
+  font-weight: normal;
+  opacity: 0.9;
+}
+.discord-roller-chat .dr-outcome .dr-dc::after {
+  content: '·';
+  margin-left: 8px;
+}
+.discord-roller-chat .dr-outcome .dr-dc:last-child::after {
+  content: none;
+}
+.discord-roller-chat .dr-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+}
+.discord-roller-chat .dr-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.75em;
+  background: rgba(0, 0, 0, 0.12);
+  border: 1px solid rgba(0, 0, 0, 0.2);
+}
+.discord-roller-chat .dr-tag.secret {
+  background: rgba(155, 89, 182, 0.25);
+  border-color: rgba(155, 89, 182, 0.6);
 }
