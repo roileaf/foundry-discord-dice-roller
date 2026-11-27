@@ -226,12 +226,22 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   async function rollDamage(i, id, critical) {
     const source = store.getRoll(id);
     if (!source) throw new UserError('That roll no longer exists.');
-    if (source.discordId !== i.user.id && !isGm(i.user.id)) throw new UserError('Only the person who rolled this (or a GM) can roll its damage.');
+    const owner = actorById(source.worldId, source.actorId)?.ownerDiscordId;
+    if (source.discordId !== i.user.id && owner !== i.user.id && !isGm(i.user.id)) {
+      throw new UserError('Only the person who rolled this (or a GM) can roll its damage.');
+    }
     const rollable = findRollable(actorById(source.worldId, source.actorId), source.key);
     if (!rollable) fail('unknown-pc');
     const partial = attempt(() => damagePartial(rollable, { critical, rng }));
     if (i.channelId === source.channelId) {
       await postRoll(i, partial, { worldId: source.worldId, actorId: source.actorId, dmGms: false });
+      if (source.damageAskMessageId && i.message?.id === source.damageAskMessageId) {
+        try {
+          await i.message.edit({ components: [] });
+        } catch (err) {
+          log.warn?.('[discord-roller] could not remove damage request button', err?.message);
+        }
+      }
       return;
     }
     // Pressed in a GM DM: post the damage where the attack was rolled, so players see it.
@@ -267,6 +277,34 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   const buttonHandlers = {
     dmg: (i, id) => rollDamage(i, id, false),
     crit: (i, id) => rollDamage(i, id, true),
+
+    /** GM asks the player (in the roll's channel) to roll damage for a hit. */
+    async askdmg(i, id, kind) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const source = store.getRoll(id);
+      if (!source) throw new UserError('That roll no longer exists.');
+      if (!source.hasDamage) fail('no-damage');
+      const critical = kind === 'critical';
+      const owner = actorById(source.worldId, source.actorId)?.ownerDiscordId ?? source.discordId;
+      const rollable = findRollable(actorById(source.worldId, source.actorId), source.key);
+      const name = rollable?.label ?? source.label;
+      await i.reply({ content: `Asked <@${owner}> to roll ${critical ? 'critical ' : ''}damage.`, flags: EPHEMERAL });
+      let msg;
+      try {
+        const channel = await client.channels.fetch(source.channelId);
+        msg = await channel.send({
+          content: `${critical ? '💥' : '🩸'} <@${owner}>, roll ${critical ? 'critical damage' : 'damage'} for **${name}**`,
+          components: [row(button(`dr:${critical ? 'crit' : 'dmg'}:${id}`, critical ? 'Roll critical damage' : 'Roll damage', critical ? 4 : 1, critical ? '💥' : '🩸'))],
+          reply: source.messageId ? { messageReference: source.messageId, failIfNotExists: false } : undefined,
+          allowedMentions: { users: [owner] },
+        });
+      } catch (err) {
+        if (err?.code === 50001 || err?.code === 50013) throw new UserError("I can't post in that channel — check the bot's channel permissions (see the bot README).");
+        throw err;
+      }
+      const updated = await store.updateRoll(id, { damageAsked: true, damageAskMessageId: msg.id });
+      await refreshGmDms(updated);
+    },
 
     async req(i, id) {
       const request = store.getRequest(id);

@@ -129,18 +129,20 @@ test('attacks use AC wording; Daggerheart uses Difficulty', () => {
   assert.ok(JSON.stringify(gmButtons(dh)).includes('"label":"Set Difficulty"'));
 });
 
-test('after a hit, GM DM offers damage buttons with the matching one highlighted', () => {
+test('after a hit, GM DM offers "ask for damage" buttons with the matching one highlighted', () => {
   const strike = { ...pf2, key: 'strike:x', label: 'Kris', group: 'Attack', damage: { normal: '1d4', critical: '2d4' } };
   const partial = rollRollable(strike, { rng: dice([20, 10]) }); // 22
   const hit = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 20, ...judge(partial, 20) });
   const btns = gmButtons(hit)[0].components;
-  const dmg = btns.find((b) => b.custom_id === 'dr:dmg:7');
-  const crit = btns.find((b) => b.custom_id === 'dr:crit:7');
+  const dmg = btns.find((b) => b.custom_id === 'dr:askdmg:7:normal');
+  const crit = btns.find((b) => b.custom_id === 'dr:askdmg:7:critical');
+  assert.equal(dmg.label, 'Ask for damage');
   assert.equal(dmg.style, 1); // primary
   assert.equal(crit.style, 2); // secondary
   const critHit = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 12, ...judge(partial, 12) });
-  const cbtns = gmButtons(critHit)[0].components;
-  assert.equal(cbtns.find((b) => b.custom_id === 'dr:crit:7').style, 1);
+  assert.equal(gmButtons(critHit)[0].components.find((b) => b.custom_id === 'dr:askdmg:7:critical').style, 1);
   const miss = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 30, ...judge(partial, 30) });
-  assert.ok(!JSON.stringify(gmButtons(miss)).includes('dr:dmg'));
+  assert.ok(!JSON.stringify(gmButtons(miss)).includes('askdmg'));
+  const asked = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 20, ...judge(partial, 20), damageAsked: true });
+  assert.ok(!JSON.stringify(gmButtons(asked)).includes('askdmg'));
 });

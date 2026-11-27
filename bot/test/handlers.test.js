@@ -348,20 +348,44 @@ test('picking the "none" hint rolls normally', async () => {
   assert.equal(store.getRoll(1).mode, undefined);
 });
 
-test('GM pressing Damage in the DM posts the damage card in the roll channel', async () => {
+test('GM asks for damage from the DM: player gets a request in the thread and rolls it', async () => {
   await h.onCommand(roll(A, { what: 'strike:longsword' }));
-  assert.equal(store.getRoll(1).hasDamage, true);
   await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
-  const ids = allText(client.edits.at(-1).payload.components);
-  assert.ok(ids.includes('dr:dmg:1') && ids.includes('dr:crit:1'));
-  const press = makeInteraction({ type: 'button', customId: 'dr:dmg:1', userId: GM, channelId: 'dm-gm' });
-  press.guildId = null;
-  await h.onButton(press);
+  assert.ok(allText(client.edits.at(-1).payload.components).includes('dr:askdmg:1:normal'));
+
+  const notGm = makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: A, channelId: 'dm-a' });
+  await h.onButton(notGm);
+  assert.ok(isEphemeral(notGm.calls.replies[0]));
+
+  const ask = makeInteraction({ type: 'button', customId: 'dr:askdmg:1:critical', userId: GM, channelId: 'dm-gm' });
+  await h.onButton(ask);
+  assert.ok(isEphemeral(ask.calls.replies[0]));
   const posted = client.channelMessages.at(-1);
   assert.equal(posted.channelId, 'kchan');
-  assert.match(posted.payload.embeds[0].title, /Damage/);
-  assert.ok(isEphemeral(press.calls.replies[0]));
-  assert.equal(store.getRoll(2).channelId, 'kchan');
+  assert.match(posted.payload.content, /<@111111111111111111>/);
+  assert.match(posted.payload.content, /critical damage/);
+  assert.ok(allText(posted.payload.components).includes('dr:crit:1'));
+  assert.equal(store.getRoll(1).damageAsked, true);
+  assert.ok(!allText(client.edits.at(-1).payload.components).includes('askdmg'));
+
+  const other = makeInteraction({ type: 'button', customId: 'dr:crit:1', userId: B, channelId: 'kchan' });
+  await h.onButton(other);
+  assert.ok(isEphemeral(other.calls.replies[0]));
+  const press = makeInteraction({ type: 'button', customId: 'dr:crit:1', userId: A, channelId: 'kchan' });
+  press.message = { id: store.getRoll(1).damageAskMessageId, async edit(p) { press.calls.messageEdits.push(p); } };
+  await h.onButton(press);
+  assert.ok(!isEphemeral(press.calls.replies[0]));
+  assert.equal(store.getRoll(2).kind, 'critical');
+  assert.deepEqual(press.calls.messageEdits[0].components, []);
+});
+
+test('damage request goes to the PC owner when the GM rolled the attack', async () => {
+  await h.onCommand(roll(GM, { what: 'strike:longsword', pc: 'valeros' }));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: GM, channelId: 'dm-gm' }));
+  assert.match(client.channelMessages.at(-1).payload.content, /<@111111111111111111>/);
+  const owner = makeInteraction({ type: 'button', customId: 'dr:dmg:1', userId: A, channelId: 'kchan' });
+  await h.onButton(owner);
   assert.equal(store.getRoll(2).kind, 'damage');
 });
 
