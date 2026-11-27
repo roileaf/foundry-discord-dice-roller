@@ -11,6 +11,7 @@ export function targets(scene = game.scenes.active) {
     if (!actor || actor.type !== 'npc') continue;
     const t = pf2eTarget({
       tokenId: token.id,
+      sceneId: scene.id,
       name: token.name,
       img: token.texture?.src ? new URL(token.texture.src, window.location.origin).href : null,
       ac: actor.attributes?.ac?.value,
@@ -119,6 +120,12 @@ async function damageSpellsOf(actor) {
     }
   }
   return out;
+}
+
+/** Extra per-character data for the bot: Hero Points (for the reroll button). */
+export function actorExtras(actor) {
+  const hp = actor.system?.resources?.heroPoints;
+  return hp ? { heroPoints: { value: Number(hp.value) || 0, max: Number(hp.max) || 0 } } : {};
 }
 
 /** Ranger Hunter's Edge that changes MAP against hunted prey. */

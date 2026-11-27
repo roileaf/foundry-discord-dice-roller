@@ -34,9 +34,9 @@ export function situationLabel(kind, sources, extra) {
 }
 
 /** A creature on the active scene that attacks can target (null if it has no AC). */
-export function pf2eTarget({ tokenId, name, img = null, ac, offGuard = false, weaknesses = [] }) {
+export function pf2eTarget({ tokenId, sceneId = null, name, img = null, ac, offGuard = false, weaknesses = [] }) {
   if (!Number.isFinite(ac)) return null;
-  return { tokenId, name, img, ac, offGuard: !!offGuard, weaknesses: weaknesses.map(({ type, value }) => ({ type, value })) };
+  return { tokenId, sceneId, name, img, ac, offGuard: !!offGuard, weaknesses: weaknesses.map(({ type, value }) => ({ type, value })) };
 }
 
 const check = (key, label, group, mod) => ({ key, label, group, dice: 'd20', mod, rule: 'pf2e-degrees', modes: [] });

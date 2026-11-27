@@ -1,8 +1,9 @@
 import { MODULE_ID, getSetting, setSetting, isPrimaryGM } from './settings.js';
 import { botRequest, notifyOnce } from './api.js';
 import { rollChatData, findExisting, outcomeHtml, rollFlags } from './lib/chat.js';
+import { scaleParts, damageRollFormula } from './lib/actions.js';
 
-const INTERVAL_MS = 60_000;
+const INTERVAL_MS = 20_000;
 let running = false;
 
 async function upsertMessage(roll) {
@@ -59,12 +60,59 @@ export async function importRolls() {
   }
 }
 
+/** Apply a damage roll from Discord to its target token, with PF2e's weaknesses/resistances. */
+async function applyDamageAction(a) {
+  const scene = game.scenes.get(a.sceneId) ?? game.scenes.active;
+  const token = scene?.tokens.get(a.tokenId);
+  if (!token?.actor) throw new Error('target token is no longer on its scene');
+  const DamageRoll = CONFIG.Dice.rolls.find((r) => r.name === 'DamageRoll');
+  if (!DamageRoll || typeof token.actor.applyDamage !== 'function') throw new Error('this system cannot apply damage automatically');
+  const roll = await new DamageRoll(damageRollFormula(scaleParts(a.parts ?? [], a.multiplier ?? 1))).evaluate();
+  await token.actor.applyDamage({ damage: roll, token });
+}
+
+/** Spend one Hero Point on the PC. */
+async function heroPointAction(a) {
+  const actor = game.actors.get(a.actorId);
+  const value = actor?.system?.resources?.heroPoints?.value;
+  if (!actor || !Number.isFinite(value)) throw new Error('character has no Hero Points');
+  if (value > 0) await actor.update({ 'system.resources.heroPoints.value': value - 1 });
+}
+
+const ACTIONS = { applyDamage: applyDamageAction, heroPoint: heroPointAction };
+
+/** Carry out what Discord queued (apply damage, spend Hero Points) and report back. */
+export async function processActions() {
+  const world = game.world.id;
+  const { actions } = await botRequest('GET', `/api/actions?world=${encodeURIComponent(world)}`);
+  if (!actions?.length) return 0;
+  const results = [];
+  for (const a of actions) {
+    try {
+      const run = ACTIONS[a.type];
+      if (!run) throw new Error(`unknown action ${a.type}`);
+      await run(a);
+      results.push({ id: a.id, ok: true });
+    } catch (err) {
+      console.warn(`discord-roller | action ${a.id} (${a.type}) failed`, err);
+      results.push({ id: a.id, ok: false, error: err.message });
+    }
+  }
+  await botRequest('POST', '/api/actions/ack', { world, results });
+  return results.length;
+}
+
+let ticking = false;
 async function tick() {
-  if (!isPrimaryGM() || !getSetting('importRolls') || !getSetting('botUrl')) return;
+  if (ticking || !isPrimaryGM() || !getSetting('botUrl')) return;
+  ticking = true;
   try {
-    await importRolls();
+    await processActions();
+    if (getSetting('importRolls')) await importRolls();
   } catch (err) {
     notifyOnce(err.message);
+  } finally {
+    ticking = false;
   }
 }
 

@@ -41,7 +41,7 @@ export async function buildSnapshot() {
     } catch (err) {
       console.error(`discord-roller | could not read rolls for ${actor.name}`, err);
     }
-    actors.push({ actorId: actor.id, name: actor.name, img: absoluteUrl(actor.img), ownerDiscordId: String(row.discordId).trim(), rollables });
+    actors.push({ actorId: actor.id, name: actor.name, img: absoluteUrl(actor.img), ownerDiscordId: String(row.discordId).trim(), rollables, ...(adapter.actorExtras?.(actor) ?? {}) });
   }
   return {
     version: 2,

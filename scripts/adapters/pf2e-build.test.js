@@ -140,8 +140,8 @@ import { pf2eTarget } from './pf2e-build.js';
 
 test('pf2eTarget keeps what the bot needs from a scene creature', () => {
   assert.deepEqual(
-    pf2eTarget({ tokenId: 't1', name: 'Goblin', img: 'x.webp', ac: 16, offGuard: true, weaknesses: [{ type: 'cold-iron', value: 5 }], extra: 1 }),
-    { tokenId: 't1', name: 'Goblin', img: 'x.webp', ac: 16, offGuard: true, weaknesses: [{ type: 'cold-iron', value: 5 }] },
+    pf2eTarget({ tokenId: 't1', sceneId: 's1', name: 'Goblin', img: 'x.webp', ac: 16, offGuard: true, weaknesses: [{ type: 'cold-iron', value: 5 }], extra: 1 }),
+    { tokenId: 't1', sceneId: 's1', name: 'Goblin', img: 'x.webp', ac: 16, offGuard: true, weaknesses: [{ type: 'cold-iron', value: 5 }] },
   );
   assert.equal(pf2eTarget({ tokenId: 't2', name: 'Trap', ac: null }), null);
 });
