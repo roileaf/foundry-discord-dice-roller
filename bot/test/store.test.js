@@ -168,3 +168,28 @@ test('thread targets are stored per channel and survive reopening', async () => 
   await s2.setChannelTarget('thread1', null);
   assert.equal(s2.getChannelTarget('thread1'), null);
 });
+
+test('actions queue: add, list pending per world, ack results', async () => {
+  const store = await createStore(await tmpDir());
+  const a = await store.addAction({ worldId: 'A', type: 'applyDamage', rollId: 3 });
+  await store.addAction({ worldId: 'B', type: 'heroPoint', actorId: 'x' });
+  assert.equal(a.state, 'pending');
+  assert.deepEqual(store.pendingActions('A').map((x) => x.id), [a.id]);
+  const done = await store.ackActions('A', [{ id: a.id, ok: true }]);
+  assert.equal(done[0].state, 'applied');
+  assert.ok(done[0].appliedAt);
+  assert.deepEqual(store.pendingActions('A'), []);
+  assert.equal(store.pendingActions('B').length, 1);
+  const f = await store.addAction({ worldId: 'A', type: 'applyDamage', rollId: 4 });
+  const [failed] = await store.ackActions('A', [{ id: f.id, ok: false, error: 'token gone' }]);
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.error, 'token gone');
+  assert.deepEqual(await store.ackActions('A', [{ id: 999, ok: true }]), []);
+});
+
+test('actionsFor lists an actor\'s actions of a type', async () => {
+  const store = await createStore(await tmpDir());
+  await store.addAction({ worldId: 'A', type: 'heroPoint', actorId: 'x' });
+  await store.addAction({ worldId: 'A', type: 'heroPoint', actorId: 'y' });
+  assert.equal(store.actionsFor('A', 'heroPoint', 'x').length, 1);
+});

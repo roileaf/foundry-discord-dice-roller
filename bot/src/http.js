@@ -13,7 +13,7 @@ function tokenMatches(header, token) {
 }
 
 /** HTTP API used by the Foundry module. Not listening; caller calls .listen(). */
-export function buildServer({ store, token, origin, logger = false }) {
+export function buildServer({ store, token, origin, logger = false, onActionsDone = () => {} }) {
   const app = Fastify({ logger, bodyLimit: SNAPSHOT_LIMIT });
   const origins = String(origin ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   app.register(cors, { origin: origins, methods: ['GET', 'POST', 'DELETE'], allowedHeaders: ['authorization', 'content-type'] });
@@ -38,6 +38,24 @@ export function buildServer({ store, token, origin, logger = false }) {
       }
     }
     await store.setSnapshot(body);
+    return { ok: true };
+  });
+
+  app.get('/api/actions', { preHandler: requireAuth }, async (req, reply) => {
+    const world = req.query.world;
+    if (!world) return reply.code(400).send({ error: 'world is required' });
+    return { actions: store.pendingActions(String(world)) };
+  });
+
+  app.post('/api/actions/ack', { preHandler: requireAuth }, async (req, reply) => {
+    const world = req.body?.world;
+    if (typeof world !== 'string' || !world) return reply.code(400).send({ error: 'world is required' });
+    const done = await store.ackActions(world, Array.isArray(req.body?.results) ? req.body.results : []);
+    try {
+      await onActionsDone(done);
+    } catch (err) {
+      req.log?.warn?.(err);
+    }
     return { ok: true };
   });
 

@@ -107,3 +107,17 @@ test('DELETE /api/snapshot/:world removes a world (auth required)', async () => 
   assert.deepEqual(res.json(), { ok: true, removed: true });
   assert.equal(store.getSnapshot('A'), null);
 });
+
+test('actions API: list pending for a world and ack with results', async () => {
+  const done = [];
+  app = buildServer({ store, token: TOKEN, origin: ORIGIN, onActionsDone: (list) => done.push(...list) });
+  const a = await store.addAction({ worldId: 'A', type: 'applyDamage', rollId: 1 });
+  assert.equal((await app.inject({ method: 'GET', url: '/api/actions?world=A' })).statusCode, 401);
+  const list = await app.inject({ method: 'GET', url: '/api/actions?world=A', headers: auth });
+  assert.deepEqual(list.json().actions.map((x) => x.id), [a.id]);
+  const ack = await app.inject({ method: 'POST', url: '/api/actions/ack', payload: { world: 'A', results: [{ id: a.id, ok: true }] }, headers: auth });
+  assert.deepEqual(ack.json(), { ok: true });
+  assert.equal(done[0].id, a.id);
+  assert.equal(done[0].state, 'applied');
+  assert.equal((await app.inject({ method: 'POST', url: '/api/actions/ack', payload: { results: [] }, headers: auth })).statusCode, 400);
+});

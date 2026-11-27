@@ -81,6 +81,32 @@ export async function createStore(dataDir) {
       if (unlinked.length === 1) return { worldId: unlinked[0].worldId };
       return { error: 'not-linked-channel' };
     },
+    /** Queue something for Foundry to do (apply damage, spend a Hero Point). */
+    async addAction(partial) {
+      data.actions ??= [];
+      data.nextActionId ??= 1;
+      const action = { ...partial, id: data.nextActionId++, state: 'pending', createdAt: new Date().toISOString() };
+      data.actions.push(action);
+      await persist();
+      return action;
+    },
+    pendingActions: (worldId) => (data.actions ?? []).filter((a) => a.worldId === worldId && a.state === 'pending'),
+    actionsFor: (worldId, type, actorId) => (data.actions ?? []).filter((a) => a.worldId === worldId && a.type === type && a.actorId === actorId),
+    /** Record Foundry's results ([{id, ok, error}]); returns the updated actions. */
+    async ackActions(worldId, results) {
+      const done = [];
+      for (const r of results ?? []) {
+        const action = (data.actions ?? []).find((a) => a.id === Number(r.id) && a.worldId === worldId && a.state === 'pending');
+        if (!action) continue;
+        Object.assign(action, r.ok ? { state: 'applied', appliedAt: new Date().toISOString() } : { state: 'failed', error: String(r.error ?? 'failed') });
+        done.push(action);
+      }
+      // Keep the queue small: drop finished actions older than 30 days.
+      const cutoff = Date.now() - PRUNE_AFTER_MS;
+      data.actions = (data.actions ?? []).filter((a) => a.state === 'pending' || Date.parse(a.appliedAt ?? a.createdAt) >= cutoff);
+      await persist();
+      return done;
+    },
     /** Standing attack target for a Discord channel/thread: { worldId, tokenId, offGuard } or null. */
     getChannelTarget: (channelId) => (channelId && data.channelTargets?.[channelId]) || null,
     async setChannelTarget(channelId, target) {
