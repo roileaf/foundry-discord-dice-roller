@@ -157,9 +157,9 @@ export function gmButtons(roll) {
   const buttons = [];
   if (!judged(roll) && roll.needs === 'dc') buttons.push(button(`dr:setdc:${roll.id}`, `Set ${targetLabel(roll)}`, 1, '🎯'));
   if (judged(roll) && roll.hasDamage && roll.degree >= 2 && !roll.damageAsked) {
+    // The outcome decides: a critical success asks for critical damage, any other hit for normal damage.
     const crit = roll.degree === 3 && roll.hasCritical;
-    buttons.push(button(`dr:askdmg:${roll.id}:normal`, 'Ask for damage', crit ? 2 : 1, '🩸'));
-    if (roll.hasCritical) buttons.push(button(`dr:askdmg:${roll.id}:critical`, 'Ask for critical', crit ? 1 : 2, '💥'));
+    buttons.push(crit ? button(`dr:askdmg:${roll.id}:critical`, 'Ask for critical damage', 1, '💥') : button(`dr:askdmg:${roll.id}:normal`, 'Ask for damage', 1, '🩸'));
   }
   if (!judged(roll) && roll.needs === 'difficulty') {
     buttons.push(button(`dr:diff:${roll.id}:easy`, 'Easy', 3), button(`dr:diff:${roll.id}:medium`, 'Medium', 1), button(`dr:diff:${roll.id}:hard`, 'Hard', 4));

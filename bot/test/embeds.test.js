@@ -133,14 +133,13 @@ test('after a hit, GM DM offers "ask for damage" buttons with the matching one h
   const strike = { ...pf2, key: 'strike:x', label: 'Kris', group: 'Attack', damage: { normal: '1d4', critical: '2d4' } };
   const partial = rollRollable(strike, { rng: dice([20, 10]) }); // 22
   const hit = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 20, ...judge(partial, 20) });
-  const btns = gmButtons(hit)[0].components;
-  const dmg = btns.find((b) => b.custom_id === 'dr:askdmg:7:normal');
-  const crit = btns.find((b) => b.custom_id === 'dr:askdmg:7:critical');
-  assert.equal(dmg.label, 'Ask for damage');
-  assert.equal(dmg.style, 1); // primary
-  assert.equal(crit.style, 2); // secondary
+  const btns = gmButtons(hit)[0].components.filter((b) => b.custom_id.startsWith('dr:askdmg'));
+  assert.deepEqual(btns.map((b) => [b.custom_id, b.label]), [['dr:askdmg:7:normal', 'Ask for damage']]);
   const critHit = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 12, ...judge(partial, 12) });
-  assert.equal(gmButtons(critHit)[0].components.find((b) => b.custom_id === 'dr:askdmg:7:critical').style, 1);
+  const cbtns = gmButtons(critHit)[0].components.filter((b) => b.custom_id.startsWith('dr:askdmg'));
+  assert.deepEqual(cbtns.map((b) => [b.custom_id, b.label]), [['dr:askdmg:7:critical', 'Ask for critical damage']]);
+  const critNoCritFormula = stored({ ...partial, hasDamage: true, hasCritical: false }, { dc: 12, ...judge(partial, 12) });
+  assert.ok(JSON.stringify(gmButtons(critNoCritFormula)).includes('dr:askdmg:7:normal'));
   const miss = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 30, ...judge(partial, 30) });
   assert.ok(!JSON.stringify(gmButtons(miss)).includes('askdmg'));
   const asked = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 20, ...judge(partial, 20), damageAsked: true });
