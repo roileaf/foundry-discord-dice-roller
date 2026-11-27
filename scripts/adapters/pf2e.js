@@ -5,9 +5,31 @@ export const pcTypes = ['character'];
 
 const SAVES = ['fortitude', 'reflex', 'will'];
 
-async function formula(fn) {
+// Situations that commonly add damage (Sneak Attack, Precision edge, …). PF2e decides what applies.
+const SITUATIONS = [
+  { label: 'vs off-guard', options: ['target:condition:off-guard'] },
+  { label: 'vs hunted prey', options: ['hunted-prey'] },
+  { label: 'vs off-guard hunted prey', options: ['target:condition:off-guard', 'hunted-prey'] },
+];
+
+/** Damage formulas for each situation that changes the Strike's damage. */
+async function damageVariantsOf(action, normal, critical) {
+  const out = [];
+  const seen = new Set([`${normal}|${critical}`]);
+  for (const s of SITUATIONS) {
+    const n = await formula(action.damage, s.options);
+    const c = await formula(action.critical, s.options);
+    const sig = `${n}|${c}`;
+    if (!n || seen.has(sig)) continue;
+    seen.add(sig);
+    out.push({ label: s.label, normal: n, critical: c });
+  }
+  return out;
+}
+
+async function formula(fn, options = []) {
   try {
-    const roll = await fn?.({ getFormula: true });
+    const roll = await fn?.({ getFormula: true, options });
     return roll ? String(roll) : '';
   } catch (err) {
     console.warn('discord-roller | could not read damage formula', err);
@@ -25,13 +47,16 @@ async function strikesOf(actor) {
     const n = seen.get(slug) ?? 0;
     seen.set(slug, n + 1);
     if (n) slug = `${slug}-${n + 1}`;
+    const damage = await formula(action.damage);
+    const critDamage = await formula(action.critical);
     out.push({
       slug,
       label: action.label,
       attack: (action.variants ?? [{}]).map((v) => base + (v?.penalty ?? 0)),
       agile: !!action.item?.traits?.has?.('agile'),
-      damage: await formula(action.damage),
-      critDamage: await formula(action.critical),
+      damage,
+      critDamage,
+      damageVariants: damage ? await damageVariantsOf(action, damage, critDamage) : [],
     });
   }
   return out;

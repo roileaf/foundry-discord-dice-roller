@@ -34,6 +34,7 @@ export function pf2eRollables(data) {
       }
     }
     if (s.damage) r.damage = { normal: s.damage, ...(s.critDamage ? { critical: s.critDamage } : {}) };
+    if (s.damage && s.damageVariants?.length) r.damageVariants = s.damageVariants;
     out.push(r);
   }
 

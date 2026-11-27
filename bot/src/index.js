@@ -28,6 +28,7 @@ client.on(Events.InteractionCreate, (i) => {
   if (i.isChatInputCommand()) return handlers.onCommand(i);
   if (i.isAutocomplete()) return handlers.onAutocomplete(i);
   if (i.isButton()) return handlers.onButton(i);
+  if (i.isStringSelectMenu()) return handlers.onSelect(i);
   if (i.isModalSubmit()) return handlers.onModal(i);
 });
 client.once(Events.ClientReady, (c) => console.log(`[discord-roller] Logged in to Discord as ${c.user.tag}`));

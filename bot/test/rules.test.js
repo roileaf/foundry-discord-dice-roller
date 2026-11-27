@@ -212,3 +212,15 @@ test('damagePartial handles multi-type damage', () => {
   assert.equal(r.total, 6);
   assert.match(r.label, /slashing, fire/);
 });
+
+test('damagePartial uses a damage variant when chosen', () => {
+  const r = { key: 'k', label: 'Kris', group: 'Attack', damage: { normal: '2d4+3 piercing', critical: '2 * (2d4 + 3) piercing' }, damageVariants: [{ label: 'vs off-guard', normal: '2d4+3+1d4 piercing', critical: '2 * (2d4 + 3 + 1d4) piercing' }] };
+  const n = damagePartial(r, { variant: 0, rng: () => 0 });
+  assert.equal(n.total, 1 + 1 + 3 + 1);
+  assert.match(n.label, /vs off-guard/);
+  const c = damagePartial(r, { critical: true, variant: 0, rng: () => 0 });
+  assert.equal(c.total, 2 * (1 + 1 + 3 + 1));
+  const base = damagePartial(r, { rng: () => 0 });
+  assert.equal(base.total, 5);
+  assert.ok(!/off-guard/.test(base.label));
+});

@@ -223,7 +223,22 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     },
   };
 
-  async function rollDamage(i, id, critical) {
+  /** Remove the button from a GM's "roll damage" request once damage is rolled. */
+  async function clearDamageRequest(source) {
+    if (!source.damageAskMessageId) return;
+    try {
+      const channel = await client.channels.fetch(source.channelId);
+      await channel.messages.edit(source.damageAskMessageId, { components: [] });
+    } catch (err) {
+      log.warn?.('[discord-roller] could not remove damage request button', err?.message);
+    }
+  }
+
+  /**
+   * Roll damage for a stored attack. `variant`: undefined = not chosen yet (show the situation
+   * menu if the attack has damage variants), null = normal damage, number = that variant.
+   */
+  async function rollDamage(i, id, critical, variant) {
     const source = store.getRoll(id);
     if (!source) throw new UserError('That roll no longer exists.');
     const owner = actorById(source.worldId, source.actorId)?.ownerDiscordId;
@@ -232,16 +247,25 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
     const rollable = findRollable(actorById(source.worldId, source.actorId), source.key);
     if (!rollable) fail('unknown-pc');
-    const partial = attempt(() => damagePartial(rollable, { critical, rng }));
+    if (variant === undefined && rollable.damageVariants?.length) {
+      await i.reply({
+        content: `Which situation for the ${critical ? 'critical ' : ''}damage?`,
+        flags: EPHEMERAL,
+        components: [
+          row({
+            type: 3,
+            custom_id: `dr:dmgsel:${id}:${critical ? 'critical' : 'normal'}`,
+            placeholder: 'Pick one',
+            options: [{ label: 'Normal', value: 'base' }, ...rollable.damageVariants.map((v, idx) => ({ label: v.label.slice(0, 100), value: String(idx) }))],
+          }),
+        ],
+      });
+      return;
+    }
+    const partial = attempt(() => damagePartial(rollable, { critical, variant: variant ?? null, rng }));
     if (i.channelId === source.channelId) {
       await postRoll(i, partial, { worldId: source.worldId, actorId: source.actorId, dmGms: false });
-      if (source.damageAskMessageId && i.message?.id === source.damageAskMessageId) {
-        try {
-          await i.message.edit({ components: [] });
-        } catch (err) {
-          log.warn?.('[discord-roller] could not remove damage request button', err?.message);
-        }
-      }
+      await clearDamageRequest(source);
       return;
     }
     // Pressed in a GM DM: post the damage where the attack was rolled, so players see it.
@@ -426,6 +450,14 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         const [prefix, action, id, extra] = String(i.customId).split(':');
         if (prefix !== 'dr' || !buttonHandlers[action]) return;
         await buttonHandlers[action](i, Number(id), extra);
+      }),
+
+    onSelect: (i) =>
+      guard(i, async () => {
+        const [prefix, action, id, kind] = String(i.customId).split(':');
+        if (prefix !== 'dr' || action !== 'dmgsel') return;
+        const value = i.values?.[0];
+        await rollDamage(i, Number(id), kind === 'critical', value === 'base' || value === undefined ? null : Number(value));
       }),
 
     onModal: (i) =>

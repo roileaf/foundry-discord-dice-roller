@@ -99,6 +99,7 @@ export function makeInteraction({ type = 'command', commandName, userId, values 
     isAutocomplete: () => type === 'autocomplete',
     isButton: () => type === 'button',
     isModalSubmit: () => type === 'modal',
+    isStringSelectMenu: () => type === 'select',
   };
   return i;
 }

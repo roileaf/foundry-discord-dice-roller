@@ -88,3 +88,11 @@ test('no hunter edge → no prey variants', () => {
   const r = byKey(pf2eRollables({ strikes: [{ slug: 'x', label: 'X', attack: [10, 5, 0] }] }));
   assert.equal(r['strike:x'].variants.length, 2);
 });
+
+test('strike damage situations (e.g. vs off-guard) pass through', () => {
+  const v = [{ label: 'vs off-guard', normal: '2d4 + 3 + 1d4 piercing', critical: '2 * (2d4 + 3 + 1d4) piercing' }];
+  const r = byKey(pf2eRollables({ strikes: [{ slug: 'kris', label: 'Kris', attack: [14, 10, 6], damage: '2d4 + 3 piercing', critDamage: '2 * (2d4 + 3) piercing', damageVariants: v }] }));
+  assert.deepEqual(r['strike:kris'].damageVariants, v);
+  const none = byKey(pf2eRollables({ strikes: [{ slug: 'x', label: 'X', attack: [5], damage: '1d4', critDamage: '', damageVariants: [] }] }));
+  assert.equal(none['strike:x'].damageVariants, undefined);
+});

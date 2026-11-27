@@ -171,9 +171,10 @@ test('damage buttons: owner and GM yes, others no; critical works', async () => 
   assert.ok(isEphemeral(other.calls.replies[0]));
   const gm = btn('dr:dmg:1', GM);
   await h.onButton(gm);
+  assert.ok(allText(gm.calls.replies[0].components).includes('dr:dmgsel:1:normal')); // longsword has a situation menu
+  await h.onSelect(sel('dr:dmgsel:1:normal', GM, ['base']));
   assert.equal(store.getRoll(2).kind, 'damage');
-  const crit = btn('dr:crit:1', A);
-  await h.onButton(crit);
+  await h.onSelect(sel('dr:dmgsel:1:critical', A, ['base']));
   assert.equal(store.getRoll(3).kind, 'critical');
   assert.equal(store.getRoll(3).worldId, 'kingmaker');
 });
@@ -372,11 +373,14 @@ test('GM asks for damage from the DM: player gets a request in the thread and ro
   await h.onButton(other);
   assert.ok(isEphemeral(other.calls.replies[0]));
   const press = makeInteraction({ type: 'button', customId: 'dr:crit:1', userId: A, channelId: 'kchan' });
-  press.message = { id: store.getRoll(1).damageAskMessageId, async edit(p) { press.calls.messageEdits.push(p); } };
   await h.onButton(press);
-  assert.ok(!isEphemeral(press.calls.replies[0]));
+  assert.ok(allText(press.calls.replies[0].components).includes('dr:dmgsel:1:critical'));
+  const pick = sel('dr:dmgsel:1:critical', A, ['base']);
+  await h.onSelect(pick);
+  assert.ok(!isEphemeral(pick.calls.replies[0]));
   assert.equal(store.getRoll(2).kind, 'critical');
-  assert.deepEqual(press.calls.messageEdits[0].components, []);
+  const askId = store.getRoll(1).damageAskMessageId;
+  assert.ok(client.edits.some((e) => e.messageId === askId && e.payload.components?.length === 0));
 });
 
 test('damage request goes to the PC owner when the GM rolled the attack', async () => {
@@ -384,8 +388,7 @@ test('damage request goes to the PC owner when the GM rolled the attack', async 
   await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
   await h.onButton(makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: GM, channelId: 'dm-gm' }));
   assert.match(client.channelMessages.at(-1).payload.content, /<@111111111111111111>/);
-  const owner = makeInteraction({ type: 'button', customId: 'dr:dmg:1', userId: A, channelId: 'kchan' });
-  await h.onButton(owner);
+  await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
   assert.equal(store.getRoll(2).kind, 'damage');
 });
 
@@ -394,4 +397,51 @@ test('Set AC modal title for attacks', async () => {
   const open = btn('dr:setdc:1', GM);
   await h.onButton(open);
   assert.equal(open.calls.modals[0].title, 'Set AC');
+});
+
+const sel = (customId, userId, values, channelId = 'kchan') => {
+  const i = makeInteraction({ type: 'select', customId, userId, channelId });
+  i.values = values;
+  return i;
+};
+
+test('Damage on a strike with situations shows a menu, then rolls the chosen one', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  const press = btn('dr:dmg:1', A);
+  press.channelId = 'kchan';
+  await h.onButton(press);
+  const menu = press.calls.replies[0];
+  assert.ok(isEphemeral(menu));
+  const select = menu.components[0].components[0];
+  assert.equal(select.type, 3);
+  assert.equal(select.custom_id, 'dr:dmgsel:1:normal');
+  assert.deepEqual(select.options.map((o) => [o.label, o.value]), [['Normal', 'base'], ['vs off-guard', '0']]);
+
+  const pick = sel('dr:dmgsel:1:normal', A, ['0']);
+  await h.onSelect(pick);
+  assert.ok(!isEphemeral(pick.calls.replies[0]));
+  assert.match(store.getRoll(2).label, /vs off-guard/);
+  assert.equal(store.getRoll(2).kind, 'damage');
+
+  const plain = sel('dr:dmgsel:1:critical', A, ['base']);
+  await h.onSelect(plain);
+  assert.equal(store.getRoll(3).kind, 'critical');
+  assert.ok(!/off-guard/.test(store.getRoll(3).label));
+});
+
+test('situation menu is owner/GM only', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  const other = sel('dr:dmgsel:1:normal', B, ['0']);
+  await h.onSelect(other);
+  assert.ok(isEphemeral(other.calls.replies[0]));
+  assert.equal(store.getRoll(2), undefined);
+});
+
+test('rolling requested damage removes the request button', async () => {
+  await h.onCommand(roll(A, { what: 'strike:longsword' }));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '15' } }));
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:askdmg:1:normal', userId: GM, channelId: 'dm-gm' }));
+  const askId = store.getRoll(1).damageAskMessageId;
+  await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
+  assert.ok(client.edits.some((e) => e.channelId === 'kchan' && e.messageId === askId && Array.isArray(e.payload.components) && e.payload.components.length === 0));
 });

@@ -157,8 +157,10 @@ export function rollRollable(rollable, { mode, variant = 0, modifier = 0, rng = 
 }
 
 /** Roll a rollable's damage (normal or critical). */
-export function damagePartial(rollable, { critical = false, rng = Math.random } = {}) {
-  const groups = parseDamage(critical ? rollable.damage?.critical : rollable.damage?.normal);
+export function damagePartial(rollable, { critical = false, variant = null, rng = Math.random } = {}) {
+  const v = variant !== null && variant !== undefined ? rollable.damageVariants?.[variant] : null;
+  const source = v ?? rollable.damage;
+  const groups = parseDamage(critical ? source?.critical : source?.normal);
   if (!groups.length) throw new Error('no-damage');
   const rolled = groups.map((g) => ({ ...g, ...evaluateExpression(g.formula, rng) }));
   const types = [...new Set(rolled.map((p) => p.type).filter(Boolean))];
@@ -167,7 +169,7 @@ export function damagePartial(rollable, { critical = false, rng = Math.random } 
     rule: 'damage',
     kind: critical ? 'critical' : 'damage',
     group: rollable.group,
-    label: `${rollable.label} ${critical ? 'Critical Damage' : 'Damage'}${types.length ? ` (${types.join(', ')})` : ''}`,
+    label: `${rollable.label} ${critical ? 'Critical Damage' : 'Damage'}${types.length ? ` (${types.join(', ')})` : ''}${v ? ` · ${v.label}` : ''}`,
     formula: rolled.map((p) => p.formula).join('+'),
     terms: rolled.flatMap((p) => p.terms),
     parts: rolled.map(({ formula, type, total, text }) => ({ formula, type, total, text })),
