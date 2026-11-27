@@ -137,3 +137,23 @@ test('updateRequest patches', async () => {
   await store.updateRequest(req.id, { rolledRollId: 7 });
   assert.equal(store.getRequest(req.id).rolledRollId, 7);
 });
+
+test('unclaimed channel falls back to the one world with no channels configured', async () => {
+  const store = await createStore(await tmpDir());
+  await store.setSnapshot(snap('kingmaker', []));
+  await store.setSnapshot(snap('dandd', ['c5e']));
+  assert.deepEqual(store.worldForChannel('anything', null), { worldId: 'kingmaker' });
+  assert.deepEqual(store.worldForChannel('c5e', null), { worldId: 'dandd' });
+  await store.setSnapshot(snap('drawsteel', []));
+  assert.deepEqual(store.worldForChannel('anything', null), { error: 'not-linked-channel' });
+});
+
+test('removeSnapshot disconnects a world', async () => {
+  const store = await createStore(await tmpDir());
+  await store.setSnapshot(snap('A'));
+  await store.setSnapshot(snap('B'));
+  assert.equal(await store.removeSnapshot('B'), true);
+  assert.equal(store.getSnapshot('B'), null);
+  assert.equal(await store.removeSnapshot('B'), false);
+  assert.deepEqual(store.worldForChannel('x', null), { worldId: 'A' });
+});

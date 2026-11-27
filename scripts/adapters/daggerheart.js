@@ -17,12 +17,18 @@ export async function rollables(actor) {
     const atk = item.system.attack;
     const trait = atk?.roll?.trait;
     if (!trait) continue;
-    const part = atk.damage?.parts?.[0];
-    const dice = part?.value?.dice ?? '';
-    const flat = Number(part?.value?.bonus ?? 0) || 0;
-    const multiplier = part?.value?.multiplier === 'prof' ? Number(sys.proficiency ?? 1) || 1 : Number(part?.value?.flatMultiplier ?? 1) || 1;
-    const damage = dice ? `${multiplier > 1 ? `${multiplier}${dice.replace(/^1?(?=d)/, '')}` : dice}${flat ? (flat > 0 ? `+${flat}` : flat) : ''}` : '';
-    attacks.push({ id: item.id, name: item.name, mod: traits[trait]?.value ?? 0, damage, type: [...(part?.type ?? [])].join('/') });
+    // 2.13: damage lives in damage.main (damage.parts was migrated away); value.getFormula() may use @prof etc.
+    const main = atk.damage?.main;
+    let damage = '';
+    try {
+      const raw = main?.value?.getFormula?.() ?? '';
+      const resolved = raw ? Roll.replaceFormulaData(raw, item.getRollData?.() ?? actor.getRollData()) : '';
+      damage = resolved.replace(/\s+/g, '').replace(/(^|[+\-*])1(?=d)/g, '$1');
+    } catch (err) {
+      console.warn(`pf2e-discord-roller | could not read damage for ${item.name}`, err);
+    }
+    const type = main?.type ? [...main.type].join('/') : '';
+    attacks.push({ id: item.id, name: item.name, mod: traits[trait]?.value ?? 0, damage, type });
   }
 
   const sc = sys.spellcastModifierTrait;

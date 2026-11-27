@@ -2,6 +2,7 @@ import { MODULE_ID, getSetting, setSetting } from './settings.js';
 import { validateMappings } from './lib/mapping.js';
 import { syncNow, syncState } from './sync.js';
 import { getAdapter } from './adapters/index.js';
+import { botRequest } from './api.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -13,7 +14,7 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
     window: { title: 'DISCORD_ROLLER.Setup.Title', icon: 'fa-brands fa-discord', resizable: true },
     position: { width: 640, height: 'auto' },
     form: { handler: MappingApp.#onSubmit, closeOnSubmit: false, submitOnChange: false },
-    actions: { syncNow: MappingApp.#onSyncNow },
+    actions: { syncNow: MappingApp.#onSyncNow, disconnect: MappingApp.#onDisconnect },
   };
 
   static PARTS = { form: { template: `modules/${MODULE_ID}/templates/mapping.hbs` } };
@@ -92,6 +93,16 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
     await setSetting('mappings', rows.filter((r) => r.discordId));
     ui.notifications.info(game.i18n.localize('DISCORD_ROLLER.Setup.Saved'));
     await syncNow();
+  }
+
+  static async #onDisconnect() {
+    try {
+      await botRequest('DELETE', `/api/snapshot/${encodeURIComponent(game.world.id)}`);
+      await setSetting('autoSync', false);
+      ui.notifications.info(game.i18n.localize('DISCORD_ROLLER.Setup.Disconnected'));
+    } catch (err) {
+      ui.notifications.error(`Discord Roller: ${err.message}`);
+    }
   }
 
   static async #onSyncNow() {

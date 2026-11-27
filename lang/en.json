@@ -23,6 +23,9 @@
       "None": "— none —",
       "Save": "Save",
       "SyncNow": "Sync now",
+      "Disconnect": "Disconnect this world",
+      "DisconnectHint": "Remove this world's characters from the Discord bot and stop auto-sync here (e.g. for a test world).",
+      "Disconnected": "This world was removed from the Discord bot and auto-sync is off.",
       "LastSync": "Last sync: {time}",
       "NeverSynced": "Not synced yet this session",
       "Saved": "Discord Roller settings saved."

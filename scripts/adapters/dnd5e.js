@@ -37,7 +37,8 @@ export async function rollables(actor) {
     const multiple = activities.filter((a) => a.type === 'attack').length > 1;
     for (const act of activities) {
       if (act.type === 'attack') {
-        const toHit = toHitNumber(act.labels?.toHit);
+        // labels.modifier is the deterministic bonus; labels.toHit can contain dice (e.g. Bless → "+5+1d4").
+        const toHit = num(parseInt(act.labels?.modifier, 10)) ?? toHitNumber(act.labels?.toHit);
         if (toHit === null) continue;
         attacks.push({ id: `${item.id}:${act.id}`, name: multiple && act.name ? `${item.name} (${act.name})` : item.name, toHit, damage: damageParts(act) });
       } else if (act.type === 'save' && item.type === 'spell') {

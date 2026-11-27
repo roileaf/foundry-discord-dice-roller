@@ -56,6 +56,7 @@
   <p class="discord-roller-status {{#if syncError}}error{{/if}}">{{syncStatus}}</p>
 
   <footer class="form-footer">
+    <button type="button" data-action="disconnect" data-tooltip="{{localize "DISCORD_ROLLER.Setup.DisconnectHint"}}"><i class="fa-solid fa-link-slash"></i> {{localize "DISCORD_ROLLER.Setup.Disconnect"}}</button>
     <button type="button" data-action="syncNow"><i class="fa-solid fa-rotate"></i> {{localize "DISCORD_ROLLER.Setup.SyncNow"}}</button>
     <button type="submit"><i class="fa-solid fa-floppy-disk"></i> {{localize "DISCORD_ROLLER.Setup.Save"}}</button>
   </footer>

@@ -76,7 +76,17 @@ export async function createStore(dataDir) {
         }
       }
       if (worlds.length === 1) return { worldId: worlds[0].worldId };
+      // A single world with no channels configured acts as the default for unclaimed channels.
+      const unlinked = worlds.filter((s) => !(s.channels ?? []).length);
+      if (unlinked.length === 1) return { worldId: unlinked[0].worldId };
       return { error: 'not-linked-channel' };
+    },
+    /** Disconnect a world: forget its snapshot. Returns whether it existed. */
+    async removeSnapshot(worldId) {
+      if (!(worldId in data.snapshots)) return false;
+      delete data.snapshots[worldId];
+      await persist();
+      return true;
     },
 
     async addRoll(partial) {

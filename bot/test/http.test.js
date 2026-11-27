@@ -99,3 +99,11 @@ test('CORS preflight allows Foundry origin', async () => {
   });
   assert.equal(res.headers['access-control-allow-origin'], ORIGIN);
 });
+
+test('DELETE /api/snapshot/:world removes a world (auth required)', async () => {
+  await store.setSnapshot(snap('A'));
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/snapshot/A' })).statusCode, 401);
+  const res = await app.inject({ method: 'DELETE', url: '/api/snapshot/A', headers: auth });
+  assert.deepEqual(res.json(), { ok: true, removed: true });
+  assert.equal(store.getSnapshot('A'), null);
+});

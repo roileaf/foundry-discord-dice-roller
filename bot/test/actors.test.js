@@ -38,3 +38,10 @@ test('listRollables names as Group: Label', () => {
 test('snapshotAgeDays', () => {
   assert.equal(snapshotAgeDays(kingmaker, Date.parse('2026-11-29T12:00:00.000Z')), 2);
 });
+
+test('autocomplete names are capped at 100 characters', () => {
+  const long = { rollables: [{ key: 'k', label: 'x'.repeat(150), group: 'Experience' }] };
+  const [choice] = listRollables(long);
+  assert.equal(choice.name.length, 100);
+  assert.ok(choice.name.endsWith('…'));
+});

@@ -16,7 +16,7 @@ function tokenMatches(header, token) {
 export function buildServer({ store, token, origin, logger = false }) {
   const app = Fastify({ logger, bodyLimit: SNAPSHOT_LIMIT });
   const origins = String(origin ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  app.register(cors, { origin: origins, methods: ['GET', 'POST'], allowedHeaders: ['authorization', 'content-type'] });
+  app.register(cors, { origin: origins, methods: ['GET', 'POST', 'DELETE'], allowedHeaders: ['authorization', 'content-type'] });
 
   const requireAuth = async (req, reply) => {
     if (!tokenMatches(req.headers.authorization, token)) return reply.code(401).send({ error: 'unauthorized' });
@@ -40,6 +40,8 @@ export function buildServer({ store, token, origin, logger = false }) {
     await store.setSnapshot(body);
     return { ok: true };
   });
+
+  app.delete('/api/snapshot/:world', { preHandler: requireAuth }, async (req) => ({ ok: true, removed: await store.removeSnapshot(req.params.world) }));
 
   app.get('/api/rolls', { preHandler: requireAuth }, async (req, reply) => {
     const world = req.query.world;

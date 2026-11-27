@@ -18,9 +18,11 @@ export function findRollable(actor, key) {
   return (actor?.rollables ?? []).find((r) => r.key === key) ?? null;
 }
 
-/** Autocomplete choices: { key, name: "Group: Label" }. */
+const cap100 = (s) => (s.length > 100 ? `${s.slice(0, 99)}…` : s);
+
+/** Autocomplete choices: { key, name: "Group: Label" } (Discord limits names to 100 chars). */
 export function listRollables(actor) {
-  return (actor?.rollables ?? []).map((r) => ({ key: r.key, name: `${r.group}: ${r.label}` }));
+  return (actor?.rollables ?? []).filter((r) => String(r.key).length <= 100).map((r) => ({ key: r.key, name: cap100(`${r.group}: ${r.label}`) }));
 }
 
 export function snapshotAgeDays(snapshot, now = Date.now()) {
