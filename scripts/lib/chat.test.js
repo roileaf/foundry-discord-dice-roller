@@ -158,3 +158,17 @@ test('outcomeHtml for a difficulty, and legacy v1 flags', () => {
   assert.match(outcomeHtml({ difficulty: 'hard', outcome: 'Failure', degree: 1 }), /<span class="dr-dc">Hard<\/span><span class="dr-degree">Failure<\/span>/);
   assert.match(outcomeHtml({ dc: 20, degree: 2 }), /<span class="dr-degree">Success<\/span>/);
 });
+
+import { rollFlags } from './chat.js';
+
+test('cards from before the rename (old module id) are still found and read', () => {
+  const msgs = [
+    { id: 'old', flags: { 'pf2e-discord-roller': { rollId: 7, dc: 20, degree: 2 } } },
+    { id: 'new', flags: { 'discord-roller': { rollId: 8 } } },
+  ];
+  assert.equal(findExisting(msgs, 7).id, 'old');
+  assert.equal(findExisting(msgs, 8).id, 'new');
+  assert.deepEqual(rollFlags(msgs[0]), { rollId: 7, dc: 20, degree: 2 });
+  assert.deepEqual(rollFlags(msgs[1]), { rollId: 8 });
+  assert.equal(rollFlags({ flags: {} }), null);
+});

@@ -25,7 +25,7 @@ export async function rollables(actor) {
       const resolved = raw ? Roll.replaceFormulaData(raw, item.getRollData?.() ?? actor.getRollData()) : '';
       damage = resolved.replace(/\s+/g, '').replace(/(^|[+\-*])1(?=d)/g, '$1');
     } catch (err) {
-      console.warn(`pf2e-discord-roller | could not read damage for ${item.name}`, err);
+      console.warn(`discord-roller | could not read damage for ${item.name}`, err);
     }
     const type = main?.type ? [...main.type].join('/') : '';
     attacks.push({ id: item.id, name: item.name, mod: traits[trait]?.value ?? 0, damage, type });

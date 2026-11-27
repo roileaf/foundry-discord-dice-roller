@@ -39,7 +39,7 @@ export async function buildSnapshot() {
     try {
       rollables = await adapter.rollables(actor);
     } catch (err) {
-      console.error(`pf2e-discord-roller | could not read rolls for ${actor.name}`, err);
+      console.error(`discord-roller | could not read rolls for ${actor.name}`, err);
     }
     actors.push({ actorId: actor.id, name: actor.name, img: absoluteUrl(actor.img), ownerDiscordId: String(row.discordId).trim(), rollables });
   }

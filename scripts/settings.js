@@ -1,4 +1,5 @@
-export const MODULE_ID = 'pf2e-discord-roller';
+export const MODULE_ID = 'discord-roller';
+export const LEGACY_ID = 'pf2e-discord-roller'; // id before the rename (settings are migrated from it)
 
 export const getSetting = (key) => game.settings.get(MODULE_ID, key);
 export const setSetting = (key, value) => game.settings.set(MODULE_ID, key, value);
@@ -18,6 +19,7 @@ export function registerSettings(MappingApp) {
   // Discord channel IDs (comma-separated) that belong to this campaign.
   game.settings.register(MODULE_ID, 'channels', { scope: 'world', config: false, type: String, default: '' });
   game.settings.register(MODULE_ID, 'lastImportedId', { scope: 'world', config: false, type: Number, default: 0 });
+  game.settings.register(MODULE_ID, 'legacyMigrated', { scope: 'world', config: false, type: Boolean, default: false });
 
   game.settings.register(MODULE_ID, 'autoSync', {
     name: 'DISCORD_ROLLER.Settings.AutoSync.Name',
@@ -44,4 +46,35 @@ export function registerSettings(MappingApp) {
     type: MappingApp,
     restricted: true,
   });
+}
+
+const parseStored = (raw) => {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+};
+
+/**
+ * One-time copy of settings saved under the pre-rename id (pf2e-discord-roller).
+ * Client settings (bot URL/token) are copied in every browser that has them; world
+ * settings are copied once by the primary GM.
+ */
+export async function migrateLegacySettings() {
+  for (const key of ['botUrl', 'botToken']) {
+    const raw = globalThis.localStorage?.getItem(`${LEGACY_ID}.${key}`);
+    if (raw !== null && raw !== undefined && !getSetting(key)) await setSetting(key, parseStored(raw));
+  }
+  if (!isPrimaryGM() || getSetting('legacyMigrated')) return;
+  const world = game.settings.storage.get('world');
+  let copied = 0;
+  for (const key of ['mappings', 'channels', 'lastImportedId', 'autoSync', 'importRolls']) {
+    const doc = world?.getSetting?.(`${LEGACY_ID}.${key}`) ?? world?.find?.((s) => s.key === `${LEGACY_ID}.${key}`);
+    if (!doc) continue;
+    await setSetting(key, parseStored(doc.value));
+    copied++;
+  }
+  await setSetting('legacyMigrated', true);
+  if (copied) console.log(`${MODULE_ID} | copied ${copied} settings from ${LEGACY_ID}`);
 }

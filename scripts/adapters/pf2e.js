@@ -10,7 +10,7 @@ async function formula(fn) {
     const roll = await fn?.({ getFormula: true });
     return roll ? String(roll) : '';
   } catch (err) {
-    console.warn('pf2e-discord-roller | could not read damage formula', err);
+    console.warn('discord-roller | could not read damage formula', err);
     return '';
   }
 }
@@ -52,7 +52,7 @@ async function damageSpellsOf(actor) {
       const text = dmg?.template?.damage?.roll?.formula ?? dmg?.roll?.formula ?? (dmg?.roll ? String(dmg.roll) : '');
       if (text) out.push({ id: spell.id, name: spell.name, damage: text });
     } catch (err) {
-      console.warn(`pf2e-discord-roller | could not read damage for spell ${spell.name}`, err);
+      console.warn(`discord-roller | could not read damage for spell ${spell.name}`, err);
     }
   }
   return out;

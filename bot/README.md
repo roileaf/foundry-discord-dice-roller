@@ -23,7 +23,7 @@ The bot has to run on something that stays on, such as a small VPS, Fly.io, Rail
 **Windows (PowerShell):**
 
 ```powershell
-robocopy "$env:LOCALAPPDATA\FoundryVTT\Data\modules\pf2e-discord-roller\bot" "$env:USERPROFILE\discord-roller-bot" /E /XD node_modules data
+robocopy "$env:LOCALAPPDATA\FoundryVTT\Data\modules\discord-roller\bot" "$env:USERPROFILE\discord-roller-bot" /E /XD node_modules data
 cd "$env:USERPROFILE\discord-roller-bot"
 Copy-Item .env.example .env   # then fill it in: notepad .env
 npm install

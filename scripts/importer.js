@@ -1,6 +1,6 @@
 import { MODULE_ID, getSetting, setSetting, isPrimaryGM } from './settings.js';
 import { botRequest, notifyOnce } from './api.js';
-import { rollChatData, findExisting, outcomeHtml } from './lib/chat.js';
+import { rollChatData, findExisting, outcomeHtml, rollFlags } from './lib/chat.js';
 
 const INTERVAL_MS = 60_000;
 let running = false;
@@ -69,7 +69,7 @@ async function tick() {
 /** Show DC/degree on public Discord-roll cards to GMs only. */
 export function initOutcomeForGMs() {
   Hooks.on('renderChatMessageHTML', (message, html) => {
-    const f = message.flags?.[MODULE_ID];
+    const f = rollFlags(message);
     if (!f || message.blind || !game.user.isGM) return;
     const outcome = outcomeHtml(f, { gmOnly: true });
     if (!outcome) return;

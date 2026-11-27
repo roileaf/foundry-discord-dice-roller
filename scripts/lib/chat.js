@@ -1,4 +1,10 @@
-const MODULE_ID = 'pf2e-discord-roller';
+const MODULE_ID = 'discord-roller';
+const LEGACY_ID = 'pf2e-discord-roller'; // module id before the rename; old chat cards still carry it
+
+/** This module's flags on a chat message, from either the current or the pre-rename id. */
+export function rollFlags(message) {
+  return message?.flags?.[MODULE_ID] ?? message?.flags?.[LEGACY_ID] ?? null;
+}
 const DEGREE_LABELS = ['Critical Failure', 'Failure', 'Success', 'Critical Success'];
 const DEGREE_CLASSES = ['criticalFailure', 'failure', 'success', 'criticalSuccess'];
 const MODE_LABELS = { advantage: 'Advantage', disadvantage: 'Disadvantage', edge: 'Edge', bane: 'Bane', 'double-edge': 'Double Edge', 'double-bane': 'Double Bane' };
@@ -127,6 +133,6 @@ export function rollChatData(roll, actorName, { formatDate = (iso) => new Date(i
 
 /** Find an already-imported chat message for a roll id. */
 export function findExisting(messages, rollId) {
-  for (const m of messages) if (m.flags?.[MODULE_ID]?.rollId === rollId) return m;
+  for (const m of messages) if (rollFlags(m)?.rollId === rollId) return m;
   return undefined;
 }
