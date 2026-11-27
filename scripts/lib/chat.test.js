@@ -172,3 +172,14 @@ test('cards from before the rename (old module id) are still found and read', ()
   assert.deepEqual(rollFlags(msgs[1]), { rollId: 8 });
   assert.equal(rollFlags({ flags: {} }), null);
 });
+
+test('outcome says AC for attacks, Difficulty for Daggerheart, DC otherwise', () => {
+  assert.match(outcomeHtml({ group: 'Attack', rule: 'pf2e-degrees', dc: 11, outcome: 'Critical Success', degree: 3 }), /<span class="dr-dc">AC 11<\/span>/);
+  assert.match(outcomeHtml({ group: 'Trait', rule: 'duality', dc: 15, outcome: 'Success with Hope', degree: 2 }), /<span class="dr-dc">Difficulty 15<\/span>/);
+  assert.match(outcomeHtml({ group: 'Skill', rule: 'pf2e-degrees', dc: 20, outcome: 'Success', degree: 2 }), /<span class="dr-dc">DC 20<\/span>/);
+});
+
+test('attack card shows AC when the outcome is visible', () => {
+  const { content } = rollChatData({ ...base, group: 'Attack', label: 'Kris', dc: 11, outcome: 'Critical Success', degree: 3 }, 'X');
+  assert.match(content, /AC 11/);
+});

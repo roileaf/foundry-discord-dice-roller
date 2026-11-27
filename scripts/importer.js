@@ -14,6 +14,8 @@ async function upsertMessage(roll) {
   const flags = {
     [MODULE_ID]: {
       rollId: roll.id,
+      group: roll.group ?? null,
+      rule: roll.rule ?? null,
       dc: judged ? roll.dc ?? null : null,
       difficulty: roll.difficulty ?? null,
       outcome: roll.outcome ?? null,
@@ -71,9 +73,11 @@ export function initOutcomeForGMs() {
   Hooks.on('renderChatMessageHTML', (message, html) => {
     const f = rollFlags(message);
     if (!f || message.blind || !game.user.isGM) return;
-    const outcome = outcomeHtml(f, { gmOnly: true });
-    if (!outcome) return;
     const card = html.querySelector('.discord-roller-chat');
+    // Cards imported before group/rule were stored: read the group from the card header.
+    const group = f.group ?? card?.querySelector('.dr-kind')?.textContent?.trim();
+    const outcome = outcomeHtml({ ...f, group }, { gmOnly: true });
+    if (!outcome) return;
     if (!card || card.querySelector('.dr-outcome')) return;
     card.querySelector('.dr-total')?.insertAdjacentHTML('afterend', outcome);
   });

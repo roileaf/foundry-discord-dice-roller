@@ -97,6 +97,13 @@ function resultHtml(roll) {
   return `<div class="dr-result${cls}">${escapeHtml(roll.publicResult)}</div>`;
 }
 
+/** What the GM set: AC for attacks, Difficulty for Daggerheart, otherwise DC (matches the bot). */
+export function targetLabel(roll) {
+  if (roll.rule === 'duality' || roll.rule === 'duality-reaction') return 'Difficulty';
+  if (roll.group === 'Attack') return 'AC';
+  return 'DC';
+}
+
 /** DC/difficulty + outcome block, or '' when no outcome is known. gmOnly marks it as visible to GMs only. */
 export function outcomeHtml(roll, { gmOnly = false } = {}) {
   const hasDegree = roll.degree !== undefined && roll.degree !== null;
@@ -104,7 +111,7 @@ export function outcomeHtml(roll, { gmOnly = false } = {}) {
   if (!outcome) return '';
   const cls = ['dr-outcome', hasDegree ? DEGREE_CLASSES[roll.degree] : 'pending', gmOnly ? 'dr-gm-outcome' : ''].filter(Boolean).join(' ');
   const icon = gmOnly ? '<i class="fa-solid fa-eye-slash" data-tooltip="GM only"></i>' : '';
-  const target = roll.difficulty ? cap(roll.difficulty) : roll.dc !== undefined && roll.dc !== null ? `DC ${escapeHtml(roll.dc)}` : '';
+  const target = roll.difficulty ? cap(roll.difficulty) : roll.dc !== undefined && roll.dc !== null ? `${targetLabel(roll)} ${escapeHtml(roll.dc)}` : '';
   return `<div class="${cls}">${icon}${target ? `<span class="dr-dc">${target}</span>` : ''}<span class="dr-degree">${escapeHtml(outcome)}</span></div>`;
 }
 

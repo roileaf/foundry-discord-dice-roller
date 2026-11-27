@@ -83,7 +83,7 @@
   min-width: 30px;
   height: 30px;
   border-radius: 0;
-  background: rgba(88, 101, 242, 0.18);
+  background: color-mix(in srgb, var(--dr-discord) 18%, transparent);
 }
 .discord-roller-chat .dr-die.max {
   color: var(--dr-crit-success);
@@ -195,3 +195,13 @@
 }
 .discord-roller-chat .dr-result.hope { color: #a57800; }
 .discord-roller-chat .dr-result.fear { color: #6a35a0; }
+
+/* PF2e / SF2e: use the system's own degree-of-success colors and primary accent. */
+body.system-pf2e .discord-roller-chat,
+body.system-sf2e .discord-roller-chat {
+  --dr-discord: var(--color-pf-primary, #5e0000);
+  --dr-crit-success: var(--color-pf-text-critical-success, rgb(0, 128, 0));
+  --dr-success: var(--color-pf-text-success, rgb(0, 0, 255));
+  --dr-failure: var(--color-pf-text-failure, rgb(255, 69, 0));
+  --dr-crit-failure: var(--color-pf-text-critical-failure, rgb(255, 0, 0));
+}
