@@ -101,6 +101,15 @@
             "mod": 11,
             "rule": "pf2e-degrees",
             "modes": []
+          },
+          {
+            "key": "spelldmg:heal",
+            "label": "Heal Damage (vitality, healing)",
+            "group": "Spell",
+            "dice": "1d8",
+            "mod": 0,
+            "rule": "damage",
+            "modes": []
           }
         ],
         "heroPoints": {

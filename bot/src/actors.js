@@ -15,14 +15,37 @@ export function resolveActor(snapshot, discordId, { gmIds, pcActorId } = {}) {
 }
 
 export function findRollable(actor, key) {
-  return (actor?.rollables ?? []).find((r) => r.key === key) ?? null;
+  return rollablesOf(actor).find((r) => r.key === key) ?? null;
+}
+
+/** A dying PC's recovery check: flat check against DC 10 + dying (PF2e). */
+function recoveryRollable(actor) {
+  const dying = Number(actor?.dying) || 0;
+  if (dying <= 0) return null;
+  return {
+    key: 'recovery',
+    label: `Recovery Check (Dying ${dying})`,
+    group: 'Other',
+    dice: 'd20',
+    mod: 0,
+    rule: 'pf2e-degrees',
+    modes: [],
+    dc: 10 + dying,
+    recovery: { dying, max: Number(actor.dyingMax) || 4 },
+  };
+}
+
+/** The actor's synced rolls plus rolls derived from its state (recovery check while dying). */
+export function rollablesOf(actor) {
+  const extra = recoveryRollable(actor);
+  return [...(actor?.rollables ?? []), ...(extra ? [extra] : [])];
 }
 
 const cap100 = (s) => (s.length > 100 ? `${s.slice(0, 99)}…` : s);
 
 /** Autocomplete choices: { key, name: "Group: Label" } (Discord limits names to 100 chars). */
 export function listRollables(actor) {
-  return (actor?.rollables ?? []).filter((r) => String(r.key).length <= 100).map((r) => ({ key: r.key, name: cap100(`${r.group}: ${r.label}`) }));
+  return rollablesOf(actor).filter((r) => String(r.key).length <= 100).map((r) => ({ key: r.key, name: cap100(`${r.group}: ${r.label}`) }));
 }
 
 export function snapshotAgeDays(snapshot, now = Date.now()) {

@@ -843,3 +843,57 @@ test('creature initiative targets its token; Foundry result updates the GM DM', 
   assert.equal(store.getRoll(1).initiativeState, 'failed');
   assert.match(allText(client.edits.at(-1).payload.embeds), /no active encounter/);
 });
+
+// --- healing ---
+
+test('healing spell target list includes PCs', async () => {
+  const a = ac('roll', A, { what: 'spelldmg:heal', __focused: { name: 'target', value: '' } });
+  await h.onAutocomplete(a);
+  assert.ok(a.calls.responds[0].some((c) => c.value === 'pc:ezren'));
+});
+
+test('healing a PC gives the GM an Apply healing button that queues healing', async () => {
+  await h.onCommand(roll(A, { what: 'spelldmg:heal', target: 'pc:ezren' }));
+  const r = store.getRoll(1);
+  assert.equal(r.targetActorId, 'ezren');
+  assert.equal(r.healing, true);
+  const dm = client.sent.find((s) => s.userId === GM);
+  assert.match(allText(dm.payload.components), /Apply healing/);
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:apply:1:1', userId: GM, channelId: 'dm-gm' }));
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.actorId, 'ezren');
+  assert.deepEqual(action.parts.map((p) => p.type), ['healing']);
+});
+
+// --- recovery checks ---
+
+async function makeDying(actorId, dying) {
+  const snap = structuredClone(store.getSnapshot('kingmaker'));
+  snap.actors.find((a) => a.actorId === actorId).dying = dying;
+  await store.setSnapshot(snap);
+}
+
+test('a dying PC can roll a recovery check against DC 10 + dying', async () => {
+  const before = ac('roll', B, { __focused: { name: 'what', value: 'recovery' } });
+  await h.onAutocomplete(before);
+  assert.deepEqual(before.calls.responds[0], []); // not dying → no recovery check
+  await makeDying('ezren', 2);
+  const a = ac('roll', B, { __focused: { name: 'what', value: 'recovery' } });
+  await h.onAutocomplete(a);
+  assert.deepEqual(a.calls.responds[0], [{ name: 'Other: Recovery Check (Dying 2)', value: 'recovery' }]);
+});
+
+test('recovery result is public and changes dying in Foundry', async () => {
+  await makeDying('ezren', 2);
+  const i = roll(B, { what: 'recovery' }); // nat 11 vs DC 12 → failure → dying +1
+  await h.onCommand(i);
+  const r = store.getRoll(1);
+  assert.equal(r.dc, 12);
+  assert.equal(r.outcome, 'Failure');
+  assert.match(i.calls.replies[0].embeds[0].description, /Failure — Dying 2 → 3/);
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.type, 'recovery');
+  assert.equal(action.actorId, 'ezren');
+  assert.equal(action.delta, 1);
+  assert.ok(!allText(client.sent.find((s) => s.userId === GM)?.payload.components ?? []).includes('dr:setdc'));
+});

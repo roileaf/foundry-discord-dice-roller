@@ -138,6 +138,10 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
     });
   }
   if (roll.targetName) embed.fields.push({ name: 'Target', value: targetText(roll), inline: false });
+  if (roll.recoveryState) {
+    const status = { queued: '⏳ Dying change queued for Foundry', applied: '✅ Dying updated in Foundry', failed: `⚠️ Couldn't update dying: ${roll.recoveryError ?? 'unknown error'}` }[roll.recoveryState];
+    if (status) embed.fields.push({ name: 'Recovery', value: status, inline: false });
+  }
   if (roll.initiativeState) {
     const status = {
       queued: '⏳ Queued for the combat tracker — set when the world is open in your GM browser',
@@ -197,13 +201,17 @@ export function gmButtons(roll) {
     buttons.push(button(`dr:diff:${roll.id}:easy`, 'Easy', 3), button(`dr:diff:${roll.id}:medium`, 'Medium', 1), button(`dr:diff:${roll.id}:hard`, 'Hard', 4));
   }
   if (judged(roll) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcome', 2, '📢'));
-  const isDamage = roll.kind === 'damage' || roll.kind === 'critical';
+  const isDamage = roll.kind === 'damage' || roll.kind === 'critical' || roll.rule === 'damage';
   if (isDamage && (roll.targetTokenId || roll.targetActorId) && (!roll.applyState || roll.applyState === 'failed')) {
-    buttons.push(
-      button(`dr:apply:${roll.id}:1`, `Apply ${roll.total}`, 4, '🩸'),
-      button(`dr:apply:${roll.id}:half`, `Half (${Math.floor(roll.total / 2)})`, 2),
-      button(`dr:apply:${roll.id}:double`, `Double (${roll.total * 2})`, 2),
-    );
+    if (roll.healing) {
+      buttons.push(button(`dr:apply:${roll.id}:1`, `Apply healing ${roll.total}`, 3, '💚'));
+    } else {
+      buttons.push(
+        button(`dr:apply:${roll.id}:1`, `Apply ${roll.total}`, 4, '🩸'),
+        button(`dr:apply:${roll.id}:half`, `Half (${Math.floor(roll.total / 2)})`, 2),
+        button(`dr:apply:${roll.id}:double`, `Double (${roll.total * 2})`, 2),
+      );
+    }
   }
   return buttons.length ? [row(...buttons)] : [];
 }

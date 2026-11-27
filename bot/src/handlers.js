@@ -1,5 +1,5 @@
 import { DiceError, rollFormula } from './dice.js';
-import { resolveActor, findRollable, listRollables, snapshotAgeDays } from './actors.js';
+import { resolveActor, findRollable, listRollables, rollablesOf, snapshotAgeDays } from './actors.js';
 import { rollRollable, damagePartial, judge, penalty } from './rules.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 
@@ -71,7 +71,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   function rollableFor(i, actor, key) {
-    if (!actor.rollables?.length) throw new UserError('No rolls are synced for this character yet — the GM may need to open Foundry so it can sync.');
+    if (!rollablesOf(actor).length) throw new UserError('No rolls are synced for this character yet — the GM may need to open Foundry so it can sync.');
     const rollable = findRollable(actor, key);
     if (!rollable) throw new UserError("Your character doesn't have that roll. Pick one from the list.");
     return rollable;
@@ -363,7 +363,26 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           rng,
         }),
       );
-      partial = againstTarget(withDamageFlags(partial, rollable), rollable, targetFor(i, worldId));
+      const target = targetFor(i, worldId);
+      partial = againstTarget(withDamageFlags(partial, rollable), rollable, target);
+      // Healing/damage-only rolls with a target: the GM can apply them in Foundry.
+      if (rollable.rule === 'damage' && target) {
+        partial = {
+          ...partial,
+          healing: /heal/i.test(rollable.label),
+          targetName: target.token.name,
+          ...(target.isPc ? { targetActorId: target.token.actorId } : { targetTokenId: target.token.tokenId, targetSceneId: target.token.sceneId ?? null }),
+        };
+      }
+      // Recovery check: judged at once against DC 10 + dying; the result is public.
+      let recoveryDelta = null;
+      if (rollable.recovery) {
+        const result = judge(partial, rollable.dc);
+        recoveryDelta = [2, 1, -1, -2][result.degree];
+        const { dying, max } = rollable.recovery;
+        const next = Math.max(0, Math.min(max, dying + recoveryDelta));
+        partial = { ...partial, dc: rollable.dc, ...result, needs: null, publicResult: `${result.outcome} — Dying ${dying} → ${next}${next === 0 ? ' (stable)' : next >= max ? ' (dead)' : ''}` };
+      }
       if (gmDc !== null && gmDc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: gmDc, ...judge(partial, gmDc) };
       if (actor.npc) partial = { ...partial, npc: true };
       // Initiative: no DC to set; the total goes to Foundry's combat tracker.
@@ -385,7 +404,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         roll = await store.updateRoll(roll.id, { initiativeState: 'queued' });
         await refreshGmDms(roll);
       }
-      if (roll.targetName) {
+      if (recoveryDelta !== null) {
+        await store.addAction({ worldId, type: 'recovery', rollId: roll.id, actorId: actor.actorId, delta: recoveryDelta });
+        roll = await store.updateRoll(roll.id, { recoveryState: 'queued' });
+        await refreshGmDms(roll);
+      }
+      if (roll.targetName && rollable.rule !== 'damage') {
         const asked = await autoAskDamage(roll);
         if (asked.damageAsked) await refreshGmDms(asked);
       }
@@ -650,7 +674,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         actorId: roll.targetActorId ?? null,
         sceneId: roll.targetSceneId ?? null,
         multiplier,
-        parts: roll.parts?.length ? roll.parts.map(({ total, type }) => ({ total, type })) : [{ total: roll.total, type: '' }],
+        // Healing is applied as PF2e "healing" damage, which restores HP.
+        parts: roll.healing
+          ? [{ total: roll.total, type: 'healing' }]
+          : roll.parts?.length
+            ? roll.parts.map(({ total, type }) => ({ total, type }))
+            : [{ total: roll.total, type: '' }],
       });
       const updated = await store.updateRoll(id, { applyState: 'queued', applyMultiplier: multiplier, applyError: null });
       await i.reply({ content: 'Queued — Foundry applies it within a minute while the world is open in your GM browser.', flags: EPHEMERAL });
@@ -855,7 +884,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           // A creature rolling: its targets are the PCs.
           choices = (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name.slice(0, 100), value: `pc:${a.actorId}` }));
         } else if (focused.name === 'target' && i.commandName === 'roll') {
-          choices = (snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: `${t.name}${t.offGuard ? ' (off-guard)' : ''}`.slice(0, 100), value: t.tokenId }));
+          const creatures = (snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: `${t.name}${t.offGuard ? ' (off-guard)' : ''}`.slice(0, 100), value: t.tokenId }));
+          // Healing / damage-only rolls can also target PCs.
+          const rollable = findRollable(autocompleteActor(i, worldId), splitWhat(i.options.getString('what')).key);
+          const pcs = rollable?.rule === 'damage' ? (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name.slice(0, 100), value: `pc:${a.actorId}` })) : [];
+          choices = [...pcs, ...creatures];
         } else if (i.commandName === 'target') {
           if (isGm(i.user.id)) {
             choices = [
