@@ -37,7 +37,7 @@ export function buildServer({ store, token, origin, logger = false }) {
   app.post('/api/rolls/ack', { preHandler: requireAuth }, async (req, reply) => {
     const upToId = Number(req.body?.upToId);
     if (!Number.isInteger(upToId)) return reply.code(400).send({ error: 'upToId must be an integer' });
-    await store.ack(upToId);
+    await store.ack(upToId, Array.isArray(req.body?.rolls) ? req.body.rolls : undefined);
     return { ok: true };
   });
 

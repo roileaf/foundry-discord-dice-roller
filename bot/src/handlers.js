@@ -219,11 +219,19 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (!roll) throw new UserError('That roll no longer exists.');
       if (roll.secret) throw new UserError("Secret rolls can't be revealed in the thread.");
       if (roll.degree === undefined || roll.degree === null) throw new UserError('Set a DC first.');
-      const channel = await client.channels.fetch(roll.channelId);
-      await channel.send({ content: revealText(roll), reply: { messageReference: roll.messageId, failIfNotExists: false } });
+      if (roll.revealed) throw new UserError('Already revealed.');
+      await i.deferReply({ flags: EPHEMERAL });
+      // Claim before awaiting Discord so a second click (or second GM) can't post twice.
       const updated = await store.updateRoll(id, { revealed: true });
+      try {
+        const channel = await client.channels.fetch(roll.channelId);
+        await channel.send({ content: revealText(roll), reply: { messageReference: roll.messageId, failIfNotExists: false } });
+      } catch (err) {
+        await store.updateRoll(id, { revealed: false });
+        throw err;
+      }
+      await i.editReply({ content: `Posted: ${revealText(roll)}` });
       await refreshGmDms(updated);
-      await i.reply({ content: `Posted: ${revealText(roll)}`, flags: EPHEMERAL });
     },
   };
 
@@ -245,7 +253,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (!(err instanceof UserError)) log.error?.('[discord-roller]', err);
       const payload = { content, flags: EPHEMERAL };
       try {
-        if (i.replied || i.deferred) await i.followUp(payload);
+        if (i.deferred && !i.replied) await i.editReply({ content });
+        else if (i.replied) await i.followUp(payload);
         else await i.reply(payload);
       } catch (replyErr) {
         log.error?.('[discord-roller] could not report error', replyErr);
@@ -278,11 +287,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         if (!roll) throw new UserError('That roll no longer exists.');
         const raw = String(i.fields.getTextInputValue('dc') ?? '').trim();
         if (!/^\d{1,2}$/.test(raw)) throw new UserError('DC must be a number from 0 to 99.');
+        await i.deferReply({ flags: EPHEMERAL });
         const dc = Number(raw);
         const degree = degreeOf(roll.total, dc, roll.natural);
         const updated = await store.updateRoll(roll.id, { dc, degree });
+        await i.editReply({ content: `DC ${dc}: **${DEGREE_LABELS[degree]}**` });
         await refreshGmDms(updated);
-        await i.reply({ content: `DC ${dc}: **${DEGREE_LABELS[degree]}**`, flags: EPHEMERAL });
       }),
 
     onAutocomplete: async (i) => {

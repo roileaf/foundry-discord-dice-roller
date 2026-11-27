@@ -57,7 +57,7 @@ let nextReplyId = 1;
 
 /** Generic interaction fake recording replies. */
 export function makeInteraction({ type = 'command', commandName, userId, values = {}, customId, channelId = 'chan1', parentId = null, fields = {} }) {
-  const calls = { replies: [], modals: [], responds: [], messageEdits: [] };
+  const calls = { replies: [], modals: [], responds: [], messageEdits: [], defers: [], edits: [] };
   const i = {
     calls,
     commandName,
@@ -74,6 +74,13 @@ export function makeInteraction({ type = 'command', commandName, userId, values 
       calls.replies.push(payload);
       i.replied = true;
       i._replyId = String(nextReplyId++);
+    },
+    async deferReply(payload) {
+      calls.defers.push(payload ?? {});
+      i.deferred = true;
+    },
+    async editReply(payload) {
+      calls.edits.push(payload);
     },
     async fetchReply() {
       return { id: i._replyId, channelId };

@@ -77,3 +77,12 @@ test('CORS preflight allows Foundry origin', async () => {
   });
   assert.equal(res.headers['access-control-allow-origin'], ORIGIN);
 });
+
+test('ack passes imported versions through', async () => {
+  const r = await store.addRoll({ kind: 'check' });
+  await store.ack(r.id);
+  await store.updateRoll(r.id, { dc: 20 });
+  const stale = { id: r.id, version: store.getRoll(r.id).version - 1 };
+  await app.inject({ method: 'POST', url: '/api/rolls/ack', payload: { upToId: r.id, rolls: [stale] }, headers: auth });
+  assert.equal(store.getRoll(r.id).updatedAfterImport, true);
+});

@@ -61,3 +61,15 @@ test('damage roll shows parts with types', () => {
   const roll = { id: 5, at: base.at, kind: 'critical', label: 'Longbow Critical Damage (piercing)', total: 7, terms: [], parts: [{ formula: '2*(1d8+1+1d4)+1d10', type: 'piercing', total: 7, text: '2 * (1d8 [1] + 1 + 1d4 [1]) + 1d10 [1]' }] };
   assert.match(rollChatData(roll, 'Flint').content, /2 \* \(1d8 \[1\] \+ 1 \+ 1d4 \[1\]\) \+ 1d10 \[1\] piercing/);
 });
+
+test('showOutcome:false hides DC and degree from the public card', () => {
+  const { content } = rollChatData({ ...base, dc: 20, degree: 2 }, 'Valeros', { showOutcome: false });
+  assert.ok(!content.includes('DC'));
+  assert.ok(!content.includes('Success'));
+});
+
+test('outcomeHtml renders DC and degree', async () => {
+  const { outcomeHtml } = await import('./chat.js');
+  assert.match(outcomeHtml({ dc: 20, degree: 3 }), /DC 20 · <span class="criticalSuccess">Critical Success<\/span>/);
+  assert.equal(outcomeHtml({}), '');
+});

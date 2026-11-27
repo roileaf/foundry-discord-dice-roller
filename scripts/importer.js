@@ -1,23 +1,26 @@
 import { MODULE_ID, getSetting, setSetting, isPrimaryGM } from './settings.js';
 import { botRequest, notifyOnce } from './api.js';
-import { rollChatData, findExisting } from './lib/chat.js';
+import { rollChatData, findExisting, outcomeHtml } from './lib/chat.js';
 
 const INTERVAL_MS = 60_000;
 let running = false;
 
 async function upsertMessage(roll) {
   const actor = roll.actorId ? game.actors.get(roll.actorId) : null;
-  const { flavor, content } = rollChatData(roll, actor?.name ?? null);
+  // Secret rolls are GM-only whispers, so the outcome can sit in the content.
+  // Public cards leave DC/degree out; the render hook below shows them to GMs only.
+  const { flavor, content } = rollChatData(roll, actor?.name ?? null, { showOutcome: !!roll.secret });
+  const flags = { [MODULE_ID]: { rollId: roll.id, dc: roll.dc ?? null, degree: roll.degree ?? null } };
   const existing = findExisting(game.messages.contents, roll.id);
   if (existing) {
-    await existing.update({ flavor, content });
+    await existing.update({ flavor, content, flags });
     return;
   }
   const data = {
     flavor,
     content,
     speaker: actor ? ChatMessage.getSpeaker({ actor }) : { alias: roll.userName ?? 'Discord' },
-    flags: { [MODULE_ID]: { rollId: roll.id } },
+    flags,
   };
   if (roll.secret) {
     data.whisper = ChatMessage.getWhisperRecipients('GM').map((u) => u.id);
@@ -36,7 +39,7 @@ export async function importRolls() {
     if (!rolls?.length) return 0;
     for (const roll of rolls) await upsertMessage(roll);
     const upToId = Math.max(after, ...rolls.map((r) => r.id));
-    await botRequest('POST', '/api/rolls/ack', { upToId });
+    await botRequest('POST', '/api/rolls/ack', { upToId, rolls: rolls.map((r) => ({ id: r.id, version: r.version ?? 0 })) });
     await setSetting('lastImportedId', upToId);
     return rolls.length;
   } finally {
@@ -51,6 +54,23 @@ async function tick() {
   } catch (err) {
     notifyOnce(err.message);
   }
+}
+
+/** Show DC/degree on public Discord-roll cards to GMs only. */
+export function initOutcomeForGMs() {
+  Hooks.on('renderChatMessageHTML', (message, html) => {
+    const f = message.flags?.[MODULE_ID];
+    if (!f || message.blind || !game.user.isGM) return;
+    const outcome = outcomeHtml(f);
+    if (!outcome) return;
+    const card = html.querySelector('.discord-roller-chat');
+    if (!card || card.querySelector('.dr-gm-outcome')) return;
+    const div = document.createElement('div');
+    div.className = 'dr-meta dr-gm-outcome';
+    div.dataset.tooltip = 'GM only';
+    div.innerHTML = `<i class="fa-solid fa-eye-slash"></i> ${outcome}`;
+    card.append(div);
+  });
 }
 
 export function initImporter() {

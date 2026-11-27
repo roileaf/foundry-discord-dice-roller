@@ -27,12 +27,22 @@ function diceHtml(roll) {
     .join('');
 }
 
-/** Chat message flavor + content for an imported Discord roll. Pure; no Foundry globals. */
-export function rollChatData(roll, actorName, { formatDate = (iso) => new Date(iso).toLocaleString() } = {}) {
-  const hasDegree = roll.degree !== undefined && roll.degree !== null;
+/** "DC 20 · Success" line for a roll, or '' when neither is known. */
+export function outcomeHtml(roll) {
   const meta = [];
   if (roll.dc !== undefined && roll.dc !== null) meta.push(`DC ${escapeHtml(roll.dc)}`);
-  if (hasDegree) meta.push(`<span class="${DEGREE_CLASSES[roll.degree]}">${DEGREE_LABELS[roll.degree]}</span>`);
+  if (roll.degree !== undefined && roll.degree !== null) meta.push(`<span class="${DEGREE_CLASSES[roll.degree]}">${DEGREE_LABELS[roll.degree]}</span>`);
+  return meta.join(' · ');
+}
+
+/**
+ * Chat message flavor + content for an imported Discord roll. Pure; no Foundry globals.
+ * showOutcome:false leaves DC/degree out (players must not see them; GMs get them via a render hook).
+ */
+export function rollChatData(roll, actorName, { formatDate = (iso) => new Date(iso).toLocaleString(), showOutcome = true } = {}) {
+  const meta = [];
+  const outcome = showOutcome ? outcomeHtml(roll) : '';
+  if (outcome) meta.push(outcome);
   if (roll.secret) meta.push('Secret');
   const who = actorName ?? roll.userName;
   const content = [

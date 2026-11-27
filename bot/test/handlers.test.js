@@ -233,3 +233,24 @@ test('autocomplete pc lists all PCs for GM only', async () => {
   await h.onAutocomplete(p);
   assert.deepEqual(p.calls.responds[0], []);
 });
+
+test('reveal defers, posts once even when clicked twice', async () => {
+  await h.onCommand(cmd('check', A, { stat: 'athletics' }));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '20' } }));
+  const first = btn('dr:reveal:1', GM);
+  await h.onButton(first);
+  assert.equal(first.calls.defers.length, 1);
+  assert.equal(first.calls.edits[0].content, 'Posted: Outcome: Success');
+  const second = btn('dr:reveal:1', GM2);
+  await h.onButton(second);
+  assert.equal(client.channelMessages.length, 1);
+  assert.match(allText(second.calls.edits[0] ?? second.calls.replies[0]), /already revealed/i);
+});
+
+test('set DC modal defers before editing DMs', async () => {
+  await h.onCommand(cmd('check', A, { stat: 'athletics' }));
+  const submit = makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, fields: { dc: '20' } });
+  await h.onModal(submit);
+  assert.equal(submit.calls.defers.length, 1);
+  assert.match(submit.calls.edits[0].content, /Success/);
+});

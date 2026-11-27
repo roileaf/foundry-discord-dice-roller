@@ -65,6 +65,7 @@ export async function createStore(dataDir) {
       const roll = findRoll(id);
       if (!roll) throw new Error(`No roll ${id}`);
       Object.assign(roll, patch);
+      roll.version = (roll.version ?? 0) + 1;
       if (roll.imported) roll.updatedAfterImport = true;
       await persist();
       return roll;
@@ -73,10 +74,16 @@ export async function createStore(dataDir) {
       const after = Number(afterId) || 0;
       return data.rolls.filter((r) => r.id > after || r.updatedAfterImport).sort((a, b) => a.id - b.id);
     },
-    async ack(upToId) {
+    /**
+     * Mark rolls up to upToId imported. If `imported` ([{id, version}]) is given, a re-sent
+     * roll only loses its updatedAfterImport flag when the importer saw its latest version.
+     */
+    async ack(upToId, imported) {
       const upTo = Number(upToId);
+      const seen = Array.isArray(imported) ? new Map(imported.map((r) => [Number(r.id), Number(r.version ?? 0)])) : null;
       for (const r of data.rolls) {
         if (r.id <= upTo) {
+          if (r.updatedAfterImport && seen && seen.get(r.id) !== (r.version ?? 0)) continue;
           r.imported = true;
           r.updatedAfterImport = false;
         }

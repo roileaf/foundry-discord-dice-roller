@@ -87,3 +87,17 @@ test('updateRequest patches', async () => {
   await store.updateRequest(req.id, { rolledRollId: 7 });
   assert.equal(store.getRequest(req.id).rolledRollId, 7);
 });
+
+test('update landing between import GET and ack stays flagged', async () => {
+  const store = await createStore(await tmpDir());
+  const r = await store.addRoll({ kind: 'check' });
+  await store.ack(r.id);
+  await store.updateRoll(r.id, { dc: 20 });
+  const fetched = store.rollsForImport(r.id).map(({ id, version }) => ({ id, version }));
+  await store.updateRoll(r.id, { degree: 2 }); // lands after the GET
+  await store.ack(r.id, fetched);
+  assert.equal(store.getRoll(r.id).updatedAfterImport, true);
+  const again = store.rollsForImport(r.id).map(({ id, version }) => ({ id, version }));
+  await store.ack(r.id, again);
+  assert.equal(store.getRoll(r.id).updatedAfterImport, false);
+});

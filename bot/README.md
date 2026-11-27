@@ -10,8 +10,8 @@ The bot has to run on something that stays on, such as a small VPS, Fly.io, Rail
 2. On the **Bot** page, click **Reset Token** and copy the token. This is `DISCORD_TOKEN`.
 3. On the **General Information** page, copy the **Application ID**. This is `DISCORD_CLIENT_ID`.
 4. Invite the bot to your server. Open this URL with your application ID filled in:
-   `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=2048`
-   (`2048` lets the bot send messages.)
+   `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=274877975552`
+   That number grants View Channel, Send Messages, Send Messages in Threads and Read Message History. **Reveal outcome** needs all four, because it posts a reply in the thread.
 5. In Discord, turn on **User Settings → Advanced → Developer Mode**. Then right-click to copy IDs:
    - Right-click your server and choose **Copy Server ID**. This is `DISCORD_GUILD_ID`.
    - Right-click your own name and choose **Copy User ID**. This goes in `GM_DISCORD_IDS`.
