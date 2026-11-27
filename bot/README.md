@@ -36,7 +36,9 @@ npm start
 
 In Foundry, open **Configure Settings → PF2e Discord Roller**. Set **Bot URL** (e.g. `https://my-bot.example.com` or `http://localhost:8787`) and **Bot token**. Then open **Link Discord users** and enter each player's Discord user ID. Players can run `/link` to see their ID.
 
-If Foundry is served over **https**, the bot URL has to be **https** too, because browsers block mixed content.
+If Foundry is served over **https**, the bot URL has to be **https** too, because browsers block mixed content. The one exception is a bot on `http://localhost`, which browsers allow.
+
+If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) and the bot runs on `localhost`, Chrome may ask once to allow **local network access**. Allow it, or the first sync fails with "Can't reach the bot".
 
 ## Hosting notes
 

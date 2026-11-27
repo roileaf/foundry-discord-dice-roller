@@ -31,7 +31,7 @@
         {{#each rows}}
         <tr>
           <td>{{userName}}</td>
-          <td><input type="text" name="rows.{{userId}}.discordId" value="{{discordId}}" inputmode="numeric" placeholder="123456789012345678"></td>
+          <td><input type="text" name="rows.{{userId}}.discordId" value="{{discordId}}" inputmode="numeric" placeholder="{{localize "DISCORD_ROLLER.Setup.DiscordIdPlaceholder"}}"></td>
           <td>
             <select name="rows.{{userId}}.actorId">
               <option value="">{{localize "DISCORD_ROLLER.Setup.AssignedCharacter"}}{{#if assignedName}} ({{assignedName}}){{else}} — {{localize "DISCORD_ROLLER.Setup.None"}}{{/if}}</option>

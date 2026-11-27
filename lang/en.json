@@ -15,6 +15,7 @@
       "PlayersHint": "Paste each player's Discord user ID (they can run /link in Discord to see it).",
       "User": "Foundry user",
       "DiscordId": "Discord user ID",
+      "DiscordIdPlaceholder": "not linked",
       "Pc": "Character",
       "AssignedCharacter": "Assigned character",
       "None": "— none —",
