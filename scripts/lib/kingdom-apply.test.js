@@ -1,0 +1,102 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { applyKingdomOps } from './kingdom-apply.js';
+
+function makeK(extra = {}) {
+  return {
+    size: 30,
+    unrest: 1,
+    fame: { now: 1, next: 2 },
+    resourcePoints: { now: 3, next: 5 },
+    resourceDice: { now: 3, next: 5 },
+    consumption: { now: 3, next: 5 },
+    commodities: {
+      now: { food: 2, lumber: 10, luxuries: 0, ore: 0, stone: 0 },
+      next: { food: 1, lumber: 0, luxuries: 0, ore: 0, stone: 0 },
+    },
+    ruin: {
+      corruption: { value: 0, threshold: 10, penalty: 0 },
+      crime: { value: 9, threshold: 10, penalty: 1 },
+      decay: { value: 0, threshold: 10, penalty: 0 },
+      strife: { value: 0, threshold: 10, penalty: 0 },
+    },
+    modifiers: [],
+    ...extra,
+  };
+}
+
+test('delta and clamp at zero', () => {
+  assert.equal(applyKingdomOps(makeK(), [{ path: 'unrest', delta: 2 }]).kingdom.unrest, 3);
+  assert.equal(applyKingdomOps(makeK(), [{ path: 'unrest', delta: -5 }]).kingdom.unrest, 0);
+});
+
+test('set works and input is not mutated', () => {
+  const k = makeK();
+  const out = applyKingdomOps(k, [{ path: 'unrest', set: 7 }]);
+  assert.equal(out.kingdom.unrest, 7);
+  assert.equal(k.unrest, 1);
+});
+
+test('non-whitelisted path throws', () => {
+  assert.throws(() => applyKingdomOps(makeK(), [{ path: 'items', delta: 1 }]), /not allowed/);
+});
+
+test('storage clamp on commodity gains', () => {
+  const up = (lumber, delta) =>
+    applyKingdomOps(makeK({ commodities: { now: { food: 0, lumber, luxuries: 0, ore: 0, stone: 0 }, next: {} } }), [
+      { path: 'commodities.now.lumber', delta },
+    ]).kingdom.commodities.now.lumber;
+  assert.equal(up(10, 5), 12);
+  assert.equal(up(15, 2), 15);
+  assert.equal(up(15, -3), 12);
+});
+
+test('ruin overflow', () => {
+  const r = applyKingdomOps(makeK(), [{ path: 'ruin.crime.value', delta: 4 }]);
+  assert.equal(r.kingdom.ruin.crime.value, 0);
+  assert.equal(r.kingdom.ruin.crime.penalty, 2);
+  assert.equal(r.notes.length, 1);
+  assert.match(r.notes[0], /Crime/);
+});
+
+test('ruin penalty at 4 does not overflow', () => {
+  const k = makeK();
+  k.ruin.crime = { value: 9, threshold: 10, penalty: 4 };
+  const r = applyKingdomOps(k, [{ path: 'ruin.crime.value', delta: 4 }]);
+  assert.equal(r.kingdom.ruin.crime.penalty, 4);
+  assert.equal(r.kingdom.ruin.crime.value, 13);
+});
+
+test('endTurn rolls next into now', () => {
+  const k = makeK();
+  const m = [{ turns: 1 }, { turns: 2 }, { turns: 0 }, { turns: null }, {}];
+  k.modifiers = m;
+  const r = applyKingdomOps(k, [{ op: 'endTurn' }]).kingdom;
+  assert.deepEqual(r.resourcePoints, { now: 5, next: 0 });
+  assert.deepEqual(r.resourceDice, { now: 5, next: 0 });
+  assert.deepEqual(r.consumption, { now: 5, next: 0 });
+  assert.equal(r.fame.now, 2);
+  assert.equal(r.fame.next, 0);
+  assert.equal(r.commodities.now.food, 3);
+  assert.equal(r.commodities.now.lumber, 10);
+  assert.equal(r.commodities.next.food, 0);
+  assert.deepEqual(r.modifiers.map((x) => x.turns), [1, 0, null, undefined]);
+  assert.equal(m.length, 5);
+});
+
+test('endTurn clamps commodities to storage', () => {
+  const k = makeK();
+  k.commodities.now.lumber = 10;
+  k.commodities.next.lumber = 9;
+  assert.equal(applyKingdomOps(k, [{ op: 'endTurn' }]).kingdom.commodities.now.lumber, 12);
+});
+
+test('addModifier pushes a copy', () => {
+  const k = makeK();
+  const mod = { name: 'x', value: 1 };
+  const r = applyKingdomOps(k, [{ op: 'addModifier', modifier: mod }]).kingdom;
+  assert.equal(r.modifiers.length, 1);
+  assert.notEqual(r.modifiers[0], mod);
+  assert.deepEqual(r.modifiers[0], mod);
+  assert.equal(k.modifiers.length, 0);
+});

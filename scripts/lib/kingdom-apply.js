@@ -1,0 +1,104 @@
+// Pure application of kingdom ops to a (deep-cloned) kingdom-sheet flag.
+import { sizeBand } from './kingdom.js';
+
+const COMMODITIES = ['food', 'lumber', 'luxuries', 'ore', 'stone'];
+const RUINS = ['corruption', 'crime', 'decay', 'strife'];
+
+const ALLOWED = new Set([
+  'unrest',
+  'fame.now',
+  'fame.next',
+  'resourcePoints.now',
+  'resourcePoints.next',
+  'resourceDice.now',
+  'resourceDice.next',
+  'consumption.now',
+  'creativeSolutions',
+  'supernaturalSolutions',
+  'turnsWithoutEvent',
+  ...['now', 'next'].flatMap((w) => COMMODITIES.map((c) => `commodities.${w}.${c}`)),
+  ...RUINS.map((r) => `ruin.${r}.value`),
+]);
+
+const MAX_PENALTY = 4;
+
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+function getAt(obj, parts) {
+  return parts.reduce((o, p) => (o == null ? undefined : o[p]), obj);
+}
+
+function setAt(obj, parts, value) {
+  let o = obj;
+  for (const p of parts.slice(0, -1)) {
+    if (o[p] == null || typeof o[p] !== 'object') o[p] = {};
+    o = o[p];
+  }
+  o[parts[parts.length - 1]] = value;
+}
+
+function applyPath(k, op, notes, storage) {
+  const { path } = op;
+  if (!ALLOWED.has(path)) throw new Error(`path not allowed: ${path}`);
+  const parts = path.split('.');
+  const old = num(getAt(k, parts));
+  let next;
+  if (op.set !== undefined) {
+    next = Math.max(0, num(op.set));
+  } else {
+    const delta = num(op.delta);
+    next = old + delta;
+    if (parts[0] === 'commodities' && delta > 0) next = Math.min(Math.max(storage, old), next);
+    next = Math.max(0, next);
+  }
+  if (parts[0] === 'ruin' && op.delta !== undefined && num(op.delta) > 0) {
+    const ruin = k.ruin?.[parts[1]];
+    const threshold = num(ruin?.threshold);
+    if (ruin && threshold > 0 && next >= threshold && num(ruin.penalty) < MAX_PENALTY) {
+      const name = parts[1][0].toUpperCase() + parts[1].slice(1);
+      ruin.penalty = num(ruin.penalty) + 1;
+      next = 0;
+      notes.push(`${name} ruin overflowed: penalty now ${ruin.penalty}, value reset to 0.`);
+    }
+  }
+  setAt(k, parts, next);
+}
+
+function endTurn(k, storage) {
+  for (const key of ['resourcePoints', 'resourceDice', 'consumption']) {
+    const e = k[key] ?? (k[key] = {});
+    e.now = num(e.next);
+    e.next = 0;
+  }
+  const fame = k.fame ?? (k.fame = {});
+  fame.now = num(fame.next);
+  fame.next = 0;
+  const com = k.commodities ?? (k.commodities = {});
+  const now = com.now ?? (com.now = {});
+  const nxt = com.next ?? (com.next = {});
+  for (const c of COMMODITIES) {
+    const old = num(now[c]);
+    now[c] = Math.min(Math.max(storage, old), old + num(nxt[c]));
+    nxt[c] = 0;
+  }
+  k.modifiers = (k.modifiers ?? [])
+    .filter((m) => m.turns !== 1)
+    .map((m) => (typeof m.turns === 'number' && m.turns > 1 ? { ...m, turns: m.turns - 1 } : m));
+}
+
+export function applyKingdomOps(kingdom, ops) {
+  const k = clone(kingdom);
+  const notes = [];
+  const storage = sizeBand(k.size ?? 0).storage;
+  for (const op of ops ?? []) {
+    if (op.op === 'addModifier') {
+      (k.modifiers ??= []).push(clone(op.modifier));
+    } else if (op.op === 'endTurn') {
+      endTurn(k, storage);
+    } else {
+      applyPath(k, op, notes, storage);
+    }
+  }
+  return { kingdom: k, notes };
+}
