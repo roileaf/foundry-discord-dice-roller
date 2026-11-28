@@ -1,0 +1,182 @@
+name: Discord Roller Release Pipeline
+
+env:
+  project_url: 'https://github.com/${{github.repository}}'
+  latest_manifest_url: 'https://github.com/${{github.repository}}/releases/latest/download/module.json'
+  release_module_url: 'https://github.com/${{github.repository}}/releases/download/${{github.event.release.tag_name}}/module.zip'
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, dev]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish to Foundry (for example v1.2.2)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Ask Foundry to validate only, without publishing'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  test:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        node-version: [22.x]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+          cache-dependency-path: bot/package-lock.json
+
+      - name: Install bot dependencies
+        run: npm ci --prefix bot
+        env:
+          NPM_CONFIG_AUDIT: false
+
+      - name: Run tests
+        run: npm run test
+
+  build:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    needs: [test]
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Validate Module Manifest
+        if: github.event_name == 'pull_request'
+        run: |
+          echo "Validating module.json syntax..."
+          cat module.json | jq empty
+          echo "Module manifest is valid JSON"
+
+      - name: Extract Version From Tag
+        id: get_version
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          version="${TAG_NAME#v}"
+          if [[ -z "${version}" ]]; then
+            echo "Release tag is empty" >&2
+            exit 1
+          fi
+          echo "version-without-v=${version}" >> "${GITHUB_OUTPUT}"
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+
+      - name: Modify Module Manifest With Release-Specific Values
+        id: sub_manifest_link_version
+        if: github.event_name == 'release'
+        uses: cschleiden/replace-tokens@v1
+        with:
+          files: 'module.json'
+        env:
+          VERSION: ${{steps.get_version.outputs.version-without-v}}
+          URL: ${{ env.project_url }}
+          MANIFEST: ${{ env.latest_manifest_url }}
+          DOWNLOAD: ${{ env.release_module_url }}
+
+      - name: Set Module Manifest Version From Release Tag
+        if: github.event_name == 'release'
+        run: |
+          tmp_module="$(mktemp)"
+          jq --arg version "${VERSION}" '.version = $version' module.json > "${tmp_module}"
+          mv "${tmp_module}" module.json
+          jq empty module.json
+        env:
+          VERSION: ${{steps.get_version.outputs.version-without-v}}
+
+      # The bot ships inside the module download (users copy it OUTSIDE Foundry's Data folder before running it).
+      - name: Create Module Archive
+        if: github.event_name == 'release'
+        run: |
+          zip                                    \
+            --recurse-paths                      \
+             ./module.zip                        \
+            module.json                          \
+            README.md                            \
+            CHANGELOG.md                         \
+            LICENSE                              \
+            templates/                           \
+            scripts/                             \
+            styles/                              \
+            lang/                                \
+            assets/                              \
+            bot/                                 \
+            --exclude '*.test.js' 'bot/test/*' 'bot/node_modules/*' 'bot/data/*' 'bot/.env'
+
+      - name: Update Release With Files
+        id: create_version_release
+        if: github.event_name == 'release'
+        uses: ncipollo/release-action@v1
+        with:
+          allowUpdates: true
+          name: ${{ github.event.release.name }}
+          draft: ${{ github.event.release.unpublished }}
+          prerelease: ${{ github.event.release.prerelease }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          artifacts: './module.json, ./module.zip'
+          tag: ${{ github.event.release.tag_name }}
+          body: ${{ github.event.release.body }}
+
+  publish-to-foundry:
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: ${{ always() && (((github.event_name == 'release' && !github.event.release.prerelease) && needs.build.result == 'success') || github.event_name == 'workflow_dispatch') }}
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - name: Check The Release Exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+        run: |
+          gh release view "$TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -qx module.json \
+            || { echo "::error::Release $TAG has no module.json asset; publish it on GitHub first."; exit 1; }
+
+      # Foundry revokes the API key when a package publishes too often: at most one release per 24 hours.
+      - name: Allow One Foundry Release Per 24 Hours
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+        run: |
+          since=$(date -u -d '24 hours ago' +%s)
+          gh api "repos/${{ github.repository }}/actions/workflows/main.yml/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.id != ${{ github.run_id }}) | "\(.id) \(.created_at)"' |
+          while read -r id created; do
+            [ "$(date -u -d "$created" +%s)" -lt "$since" ] && continue
+            published=$(gh api "repos/${{ github.repository }}/actions/runs/$id/jobs" \
+              --jq '[.jobs[] | select(.name == "publish-to-foundry" and .conclusion == "success")] | length')
+            if [ "$published" -gt 0 ]; then
+              echo "::error::Foundry already received a release from run $id at $created (within 24 hours). $TAG stays on GitHub only; its update link works. Publish it later with Run workflow (Publish to Foundry)."
+              exit 1
+            fi
+          done
+
+      - name: Publish to Foundry VTT
+        uses: JamesIves/fetch-api-data-action@v2
+        with:
+          endpoint: https://foundryvtt.com/_api/packages/release_version/
+          configuration: '{ "method": "POST", "headers": { "Content-Type": "application/json", "Authorization": "${{ secrets.FVTT_API_TOKEN }}" }, "body": { "id": "discord-roller", "dry-run": ${{ github.event_name == ''workflow_dispatch'' && inputs.dry_run || false }}, "release": { "version": "${{ github.event_name == ''workflow_dispatch'' && inputs.tag || github.event.release.tag_name }}", "manifest": "https://github.com/${{github.repository}}/releases/download/${{ github.event_name == ''workflow_dispatch'' && inputs.tag || github.event.release.tag_name }}/module.json", "notes": "https://github.com/${{github.repository}}/blob/main/README.md", "compatibility": { "minimum": "14", "verified": "14", "maximum": "" } } } }'

@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.3.2
+
+- Release pipeline matching the other modules: GitHub Actions runs the tests, builds `module.zip`, attaches it to the release, and publishes full releases to Foundry.
+- One update link: the manifest is always `releases/latest/download/module.json`.
+- Wiki screenshots, including the setup window.
+
+## 0.3.1
+
+- Wiki: installation, bot setup, Foundry setup, player and GM guides, command reference, per-system pages, how it works, security, troubleshooting.
+- Hosting guide for The Forge and other cloud-hosted Foundry (Cloudflare Tunnel, VPS + Caddy, Railway, Fly.io).
+- `bot/Dockerfile`.
+
+## 0.3.0
+
+- D&D 5e: targets and attacks vs AC, Apply damage/healing, spell saves (half/none/full on a success), death saves marked on the sheet, Heroic Inspiration rerolls, creature rolls vs PCs.
+- PF2e/SF2e: conditions from spell saves, skill actions (Trip, Grapple, Demoralize, Feint…), spell saves for every creature in an area, `/hero`, critical specialization, healing, recovery checks, initiative, group requests, rolling as creatures.
+
+## 0.2.0
+
+- System-agnostic roller (PF2e, SF2e, D&D 5e, Draw Steel, Daggerheart) for several campaigns at once.
