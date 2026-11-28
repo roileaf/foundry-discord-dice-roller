@@ -29,6 +29,8 @@ https://github.com/roileaf/foundry-discord-dice-roller/releases/download/v0.3.0/
 
 Then set up the bot, which you host yourself: **[Installation](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Installation) → [Bot Setup](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Bot-Setup) → [Foundry Setup](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Foundry-Setup)**.
 
+**On The Forge or other cloud hosting?** The bot runs elsewhere (home PC + Cloudflare Tunnel, a VPS, Railway or Fly.io; a `Dockerfile` is included). See **[Hosting](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Hosting)**.
+
 > ⚠️ Run the bot **outside** Foundry's Data folder. Foundry serves module files publicly, so the bot's `.env` token would leak. See [Security](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Security).
 
 ## Status
