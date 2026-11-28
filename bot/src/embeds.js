@@ -175,10 +175,10 @@ const tagged = (effect, label) => {
   return `${tag ? `${tag}: ` : ''}${label}`;
 };
 
-/** "⏳ lose 1 Unrest" per effect; the rolled label once queued. */
-function effectLine(effect, state) {
+/** "⏳ lose 1 Unrest" per effect; the rolled label once queued. `overflow`: a maybe-choice with no button left. */
+function effectLine(effect, state, overflow = false) {
   if (state?.state === 'notChosen') return `✖️ ~~${tagged(effect, effect.label ?? 'effect')}~~ (not chosen)`;
-  if (manualEffect(effect)) return `✋ ${tagged(effect, effect.label ?? 'effect')} — apply in Foundry`;
+  if (manualEffect(effect) || overflow) return `✋ ${tagged(effect, effect.label ?? 'effect')} — apply in Foundry`;
   const label = state?.label ?? effect.label ?? 'effect';
   const error = state?.state === 'failed' ? `: ${state.error ?? 'failed'}` : '';
   return `${EFFECT_ICONS[state?.state] ?? '▫️'} ${tagged(effect, label)}${error}`;
@@ -228,7 +228,8 @@ function kingdomFields(roll) {
   }
   const effects = effectsOf(roll);
   if (effects.length) {
-    const lines = effects.map((e, idx) => effectLine(e, roll.effectStates?.[idx]));
+    const { overflow } = kingdomLayout(roll);
+    const lines = effects.map((e, idx) => effectLine(e, roll.effectStates?.[idx], overflow.has(idx)));
     // the note goes first so the 1024 cap never cuts it
     if (possibleChoiceOf(roll)) lines.unshift(POSSIBLE_CHOICE);
     fields.push({ name: 'Effects', value: lines.join('\n').slice(0, 1024), inline: false });
@@ -241,12 +242,18 @@ function kingdomFields(roll) {
   return fields;
 }
 
+// kingdom rows per message: with the first row and the event row a message stays within Discord's 5
+const KINGDOM_ROWS = 3;
+const applyButton = (roll, effects, idx) => button(`dr:kapply:${roll.id}:${idx}`, `Apply: ${tagged(effects[idx], effects[idx].label ?? 'effect')}`.slice(0, 80), 3, '👑');
+
 /**
  * Kingdom button rows: one per undecided choice group (a button per option, at most 5; costs are group 0,
- * an outcome's "choose one" group 1), then Apply for the other pending effects (at most 4) plus Apply all.
+ * an outcome's "choose one" group 1), then Apply for the other pending effects (at most 4) plus Apply all,
+ * then Apply for each maybeChoice alternative, 5 a row, in the rows left; `overflow` holds the alternatives
+ * with no room left (listed as "apply in Foundry").
  */
-function kingdomButtons(roll) {
-  if (!isKingdom(roll)) return [];
+function kingdomLayout(roll) {
+  if (!isKingdom(roll)) return { rows: [], overflow: new Set() };
   const effects = effectsOf(roll);
   const states = roll.effectStates ?? [];
   const rows = [];
@@ -258,16 +265,23 @@ function kingdomButtons(roll) {
     }));
   }
   const pending = applicableEffects(effects, states);
-  if (pending.length) {
-    // Apply all skips costs: shown only when it has something else to queue
-    const all = applicableEffects(effects, states, { skipCosts: true }).length;
+  const plain = pending.filter((idx) => !effects[idx].maybeChoice);
+  const maybe = pending.filter((idx) => effects[idx].maybeChoice);
+  if (plain.length) {
+    // Apply all skips costs and maybe-choices: shown only when it has something else to queue
+    const all = applicableEffects(effects, states, { skipCosts: true, skipMaybeChoice: true }).length;
     rows.push([
-      ...pending.slice(0, 4).map((idx) => button(`dr:kapply:${roll.id}:${idx}`, `Apply: ${tagged(effects[idx], effects[idx].label ?? 'effect')}`.slice(0, 80), 3, '👑')),
+      ...plain.slice(0, 4).map((idx) => applyButton(roll, effects, idx)),
       ...(all ? [button(`dr:kapplyall:${roll.id}`, 'Apply all', 4, '👑')] : []),
     ]);
   }
-  return rows;
+  const room = Math.max(0, KINGDOM_ROWS - rows.length) * 5;
+  const shown = maybe.slice(0, room);
+  for (let n = 0; n < shown.length; n += 5) rows.push(shown.slice(n, n + 5).map((idx) => applyButton(roll, effects, idx)));
+  return { rows, overflow: new Set(maybe.slice(room)) };
 }
+
+const kingdomButtons = (roll) => kingdomLayout(roll).rows;
 
 const stepSent = (state) => ['queued', 'applied'].includes(state?.state);
 

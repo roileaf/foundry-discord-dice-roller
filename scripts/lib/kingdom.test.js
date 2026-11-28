@@ -755,6 +755,32 @@ test('parseEffects: a "choose one" that does not split cleanly is a possible cho
   assert.equal(parseEffects('@gain2Unrest, and choose one Ruin to increase by 1').possibleChoice, undefined);
 });
 
+// real Kingmaker Tools en.json strings (events)
+const DIPLOMATIC_OVERTURE_SUCCESS = '<p>The diplomatic meeting is successful, and you can choose one of the following benefits: gain 5 Commodities of your choice</p>\n<ul>\n <li>@gain5Food</li>\n <li>@gain5Ore</li>\n <li>@gain5Lumber</li>\n <li>@gain5Stone</li>\n <li>@gain5Luxuries</li>\n</ul>\n<p>@gain2ResourceDiceNextTurn, or automatically establish a trade agreement with the group.</p>';
+const THE_TRIAL_CRIT_SUCCESS = '<p>The trial concludes and finds the criminal to be guilty. @lose1d6Unrest, and the party must choose between the following options on how to sentence the criminal, with each option granting a different reward to the kingdom.</p>\n<p><b>Execution</b> The criminal is executed publicly. @gain1Decay but @lose2Crime; if the criminal becomes a recurring foil, he does so as an undead creature.</p>\n<p><b>Exile</b> The criminal is released and escorted out of the kingdom. @lose1Strife; the criminal can become a recurring foil.</p>\n<p><b>Imprisonment</b> The criminal is sentenced to a longer prison term. At the start of every Kingdom turn that follows, the PCs can choose one of the other three sentences (Execution, Exile, or Pardon) to end his imprisonment, or instead to keep him imprisoned. Remember that as long as the criminal is imprisoned, Public Scandals and Justice Prevails random Kingdom events have additional effects, but his imprisonment no longer automatically increases Unrest and Corruption.</p>\n<p><b>Pardon</b> The criminal is pardoned for his crimes and allowed to go free. @gain1Strife but @lose2Corruption unless the criminal has been imprisoned for at least 1 year, in which case the Strife increase is ignored. Whether or not he returns as a recurring foil once released is left to the GM to determine, based on how the PCs treated him up to that point.</p>';
+const maybe = (r) => r.effects.map((e) => [e.label, !!e.maybeChoice]);
+
+test('parseEffects: in a possible choice, the effects after "choose one" are maybeChoice; those before stay normal', () => {
+  assert.deepEqual(maybe(parseEffects(COLLECT_TAXES_CRIT_FAIL)), [
+    ['gain 2 Unrest', false], ['gain 1 Corruption', true], ['gain 1 Crime', true], ['gain 1 Decay', true], ['gain 1 Strife', true],
+  ]);
+  assert.deepEqual(maybe(parseEffects(QUELL_UNREST_CRIT_FAIL)).map(([, m]) => m), [true, true, true, true, true]);
+  assert.deepEqual(maybe(parseEffects(DIPLOMATIC_OVERTURE_SUCCESS)), [
+    ['gain 5 Food', true], ['gain 5 Ore', true], ['gain 5 Lumber', true], ['gain 5 Stone', true], ['gain 5 Luxuries', true], ['gain 2 RD next turn', true],
+  ]);
+  // a clean either/or split is a real choice, not a maybe
+  assert.ok(parseEffects(CAPITAL_INVESTMENT_CRIT_FAIL).effects.every((e) => !e.maybeChoice));
+  assert.ok(parseEffects('@gain1Unrest').effects.every((e) => !e.maybeChoice));
+});
+
+test('parseEffects: The Trial "choose between" sentences: only the 1d6 Unrest before it is unconditional', () => {
+  const r = parseEffects(THE_TRIAL_CRIT_SUCCESS);
+  assert.equal(r.possibleChoice, true);
+  assert.deepEqual(maybe(r), [
+    ['lose 1d6 Unrest', false], ['gain 1 Decay', true], ['lose 2 Crime', true], ['lose 1 Strife', true], ['gain 1 Strife', true], ['lose 2 Corruption', true],
+  ]);
+});
+
 test('buildKingdom: Establish Work Site costs are one choice group, one option per terrain', () => {
   const loc = (k) => (k === 'activities.establish-work-site-mine.description' ? WORK_SITE_DESCRIPTION : `L:${k}`);
   const act = activity('establish-work-site-mine', { description: 'activities.establish-work-site-mine.description' });

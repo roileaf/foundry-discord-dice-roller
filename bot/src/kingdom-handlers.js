@@ -286,11 +286,15 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
   /**
    * Queue the effects at `indices` for Foundry and mark them queued with their rolled labels;
    * `marks` sets other effects' states (an option's "notChosen" / "chosen").
+   * The states are claimed before anything is queued, so a double click finds them sent; if queueing
+   * fails, the effects not queued get their old states back (all of them, marks too, when none was).
    */
   async function queueEffects(i, roll, indices, marks = {}) {
     const kingdom = kingdomOf(roll.worldId);
     const effects = effectsOf(roll);
-    const states = effects.map((_, idx) => marks[idx] ?? roll.effectStates?.[idx] ?? null);
+    const before = effects.map((_, idx) => roll.effectStates?.[idx] ?? null);
+    const states = effects.map((_, idx) => marks[idx] ?? before[idx]);
+    const ops = {};
     for (const idx of indices) {
       let done;
       try {
@@ -299,10 +303,22 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
         if (err.message === 'manual-effect') throw new UserError('That effect has to be applied in Foundry.');
         throw err;
       }
-      await store.addAction({ worldId: roll.worldId, type: 'kingdom', rollId: roll.id, effectIndex: idx, ops: done.ops });
+      ops[idx] = done.ops;
       states[idx] = { state: 'queued', label: done.label };
     }
-    const updated = await store.updateRoll(roll.id, { effectStates: states });
+    await store.updateRoll(roll.id, { effectStates: states }); // claim first: blocks double clicks
+    const sent = [];
+    try {
+      for (const idx of indices) {
+        await store.addAction({ worldId: roll.worldId, type: 'kingdom', rollId: roll.id, effectIndex: idx, ops: ops[idx] });
+        sent.push(idx);
+      }
+    } catch (err) {
+      const rollback = sent.length ? states.map((st, idx) => (indices.includes(idx) && !sent.includes(idx) ? before[idx] : st)) : before;
+      await store.updateRoll(roll.id, { effectStates: rollback });
+      throw err;
+    }
+    const updated = store.getRoll(roll.id);
     const content = !indices.length ? 'Option chosen — apply it in Foundry.' : indices.length > 1 ? `${indices.length} effects queued — Foundry applies them within a minute while the world is open in your GM browser.` : QUEUED;
     await i.reply({ content, flags: ephemeral });
     await refreshGmDms(updated);
@@ -354,8 +370,8 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     async kapplyall(i, id) {
       if (!isGm(i.user.id)) fail('not-gm');
       const roll = kingdomRollOf(id);
-      // choice groups are left to their option buttons, costs to their own Apply buttons
-      const todo = applicableEffects(effectsOf(roll), roll.effectStates, { skipCosts: true });
+      // choice groups are left to their option buttons, costs and maybe-choices to their own Apply buttons
+      const todo = applicableEffects(effectsOf(roll), roll.effectStates, { skipCosts: true, skipMaybeChoice: true });
       if (!todo.length) throw new UserError('Nothing left to apply.');
       await queueEffects(i, roll, todo);
     },

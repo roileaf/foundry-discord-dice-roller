@@ -746,6 +746,141 @@ test('a roll whose only pending item is a cost shows no Apply all button', async
   assert.equal(store.pendingActions('kingmaker').length, 0);
 });
 
+// --- "choose one" outcomes that don't split into options (maybeChoice) ---
+
+// Collect Taxes critical failure, as scripts/lib/kingdom.js parses the real Kingmaker Tools text:
+// "@gain2Unrest, and choose one Ruin to increase by 1 <ul><li>@gain1Corruption</li>…<li>@gain1Strife</li></ul>"
+const RUINS = ['Corruption', 'Crime', 'Decay', 'Strife'];
+const withTaxesCritFail = (k) => {
+  k.activities.push(act('taxes-cf', 'Collect Taxes', {
+    outcomes: critFail({
+      text: 'Your tax collectors encounter resistance… gain 2 Unrest, and choose one Ruin to increase by 1',
+      effects: [fx('Unrest', 2, 1), ...RUINS.map((r) => fx(r, 1, 1, { maybeChoice: true }))],
+      possibleChoice: true,
+    }),
+  }));
+};
+const assertDiscordLimits = (components) => {
+  assert.ok(components.length <= 5);
+  for (const r of components) assert.ok(r.components.length >= 1 && r.components.length <= 5);
+  for (const b of components.flatMap((r) => r.components)) {
+    assert.ok(b.label.length <= 80);
+    assert.ok(b.custom_id.length <= 100);
+  }
+  const ids = components.flatMap((r) => r.components.map((c) => c.custom_id));
+  assert.equal(new Set(ids).size, ids.length);
+};
+
+test('Collect Taxes critical failure: Apply all queues the 2 Unrest only; each Ruin has its own Apply button', async () => {
+  await setup({ tweak: withTaxesCritFail });
+  await rollCritFail('taxes-cf');
+  const dm = lastDm();
+  assert.match(effectsField(dm), /check the outcome text: it may be a choice/);
+  const ids = customIds(dm);
+  for (const n of [0, 1, 2, 3, 4]) assert.ok(ids.includes(`dr:kapply:1:${n}`), `Apply for effect ${n}`);
+  assert.ok(ids.includes('dr:kapplyall:1'));
+  assertDiscordLimits(dm.components);
+  // the Ruins share a row of their own, apart from the Unrest's Apply / Apply all row
+  const ruinRow = dm.components.find((r) => r.components.some((c) => c.custom_id === 'dr:kapply:1:1'));
+  assert.deepEqual(ruinRow.components.map((c) => c.custom_id), [1, 2, 3, 4].map((n) => `dr:kapply:1:${n}`));
+  assert.ok(ruinRow.components.some((c) => c.label === 'Apply: gain 1 Strife'));
+
+  await h.onButton(btn('dr:kapplyall:1', GM));
+  assert.deepEqual(store.pendingActions('kingmaker').map((a) => [a.effectIndex, a.ops]), [[0, [{ path: 'unrest', delta: 2 }]]]);
+  const after = customIds(latest());
+  assert.ok(!after.includes('dr:kapplyall:1'));
+  for (const n of [1, 2, 3, 4]) assert.ok(after.includes(`dr:kapply:1:${n}`));
+
+  await h.onButton(btn('dr:kapply:1:2', GM));
+  assert.deepEqual(store.pendingActions('kingmaker').map((a) => [a.effectIndex, a.ops]), [[0, [{ path: 'unrest', delta: 2 }]], [2, [{ path: 'ruin.crime.value', delta: 1 }]]]);
+});
+
+test('a roll whose pending effects are all maybe-choices shows no Apply all; Apply all refuses', async () => {
+  await setup({ tweak: withTaxesCritFail });
+  await rollCritFail('taxes-cf');
+  await h.onButton(btn('dr:kapply:1:0', GM));
+  assert.ok(!customIds(latest()).includes('dr:kapplyall:1'));
+  const all = btn('dr:kapplyall:1', GM);
+  await h.onButton(all);
+  assert.match(all.calls.replies[0].content, /Nothing left/);
+  assert.equal(store.pendingActions('kingmaker').length, 1);
+});
+
+// Diplomatic Overture stage 1 success, as parsed from the real text: "choose one of the following benefits:
+// gain 5 Commodities of your choice <ul>@gain5Food … @gain5Luxuries</ul> @gain2ResourceDiceNextTurn, or …"
+const OVERTURE = [
+  ...['Food', 'Ore', 'Lumber', 'Stone', 'Luxuries'].map((r) => fx(r, 5, 1, { maybeChoice: true })),
+  { resource: 'ResourceDice', amount: 2, sign: 1, nextTurn: true, label: 'gain 2 RD next turn', maybeChoice: true },
+];
+const overtureCheck = (extra = {}) => ({
+  id: 9, kind: 'kingdom-eventcheck', rule: 'pf2e-degrees', label: 'Diplomatic Overture', degree: 2, dc: 20, stage: 0, stageCount: 1, resolvedOn: ['success'],
+  outcomes: { success: { text: 'The diplomatic meeting is successful…', effects: OVERTURE, modifiers: [], possibleChoice: true } },
+  ...extra,
+});
+
+test('Diplomatic Overture success: all 6 alternatives have an Apply button, no Apply all, within Discord limits', () => {
+  for (const roll of [overtureCheck(), overtureCheck({ revealed: false, secret: false })]) {
+    const rows = gmButtons(roll);
+    const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
+    for (const n of [0, 1, 2, 3, 4, 5]) assert.ok(ids.includes(`dr:kapply:9:${n}`), `Apply for alternative ${n}`);
+    assert.ok(!ids.includes('dr:kapplyall:9'));
+    assertDiscordLimits(rows);
+  }
+  const field = gmDmEmbed(overtureCheck(), null, null).fields.find((f) => f.name === 'Effects').value;
+  assert.match(field, /check the outcome text: it may be a choice/);
+  assert.doesNotMatch(field, /apply in Foundry/);
+});
+
+test('maybe-choices beyond the row budget keep the note and are listed as "apply in Foundry"', () => {
+  const effects = [
+    fx('Crime', 1, 1, { choice: { group: 1, option: 1 } }),
+    fx('Unrest', 1, 1, { choice: { group: 1, option: 2 } }),
+    fx('Fame', 1, 1),
+    ...OVERTURE,
+  ];
+  const roll = overtureCheck({ outcomes: { success: { text: '', effects, modifiers: [], possibleChoice: true } } });
+  const rows = gmButtons(roll);
+  assertDiscordLimits(rows);
+  const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
+  assert.ok(ids.includes('dr:kopt:9:1.1') && ids.includes('dr:kapply:9:2') && ids.includes('dr:kapplyall:9'));
+  // one row left for the 6 alternatives: the first 5 get buttons, the 6th is for Foundry
+  for (const n of [3, 4, 5, 6, 7]) assert.ok(ids.includes(`dr:kapply:9:${n}`));
+  assert.ok(!ids.includes('dr:kapply:9:8'));
+  const lines = gmDmEmbed(roll, null, null).fields.find((f) => f.name === 'Effects').value.split('\n');
+  assert.match(lines[0], /may be a choice/);
+  assert.match(lines.find((l) => l.includes('gain 2 RD next turn')), /apply in Foundry/);
+  assert.doesNotMatch(lines.find((l) => l.includes('gain 5 Luxuries')), /apply in Foundry/);
+});
+
+// --- double clicks queue once ---
+
+test('two concurrent presses of Apply, Apply all or an option queue the effects once', async () => {
+  for (const [activity, id, count] of [['taxes-cf', 'dr:kapply:1:0', 1], ['taxes-cf', 'dr:kapplyall:1', 1], ['capital-investment', 'dr:kopt:1:1.2', 1]]) {
+    await setup({ tweak: (k) => { withChoices(k); withTaxesCritFail(k); } });
+    await rollCritFail(activity);
+    const a = btn(id, GM);
+    const b = btn(id, GM);
+    await Promise.all([h.onButton(a), h.onButton(b)]);
+    assert.equal(store.pendingActions('kingmaker').length, count, id);
+    assert.ok([a, b].some((x) => /Already sent|Nothing left|Another option/.test(x.calls.replies[0]?.content ?? '')), id);
+  }
+});
+
+test('a press whose queueing fails releases its claim, so it can be pressed again', async () => {
+  for (const [activity, id, idx] of [['taxes-cf', 'dr:kapply:1:0', 0], ['taxes-cf', 'dr:kapplyall:1', 0], ['capital-investment', 'dr:kopt:1:1.2', 1]]) {
+    await setup({ tweak: (k) => { withChoices(k); withTaxesCritFail(k); } });
+    await rollCritFail(activity);
+    const addAction = store.addAction;
+    store.addAction = async () => { throw new Error('disk full'); };
+    await h.onButton(btn(id, GM)).catch(() => {});
+    store.addAction = addAction;
+    assert.ok(!['queued', 'notChosen', 'chosen'].includes(store.getRoll(1).effectStates?.[idx]?.state), id);
+    assert.ok(!(store.getRoll(1).effectStates ?? []).some((s) => s?.state === 'queued' || s?.state === 'notChosen'), id);
+    await h.onButton(btn(id, GM));
+    assert.equal(store.pendingActions('kingmaker').length, 1, id);
+  }
+});
+
 // ---- turn tracker ----
 
 const trackerPosts = () => client.channelMessages.filter((m) => m.channelId === 'kchan');

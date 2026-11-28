@@ -424,7 +424,9 @@ const COST_GROUP = 0;
 
 /**
  * An outcome text's effects. "Choose one … either A or B" tags the effects of A and B with
- * choice {group, option}; a "choose one" with effects after it that doesn't split that way sets possibleChoice.
+ * choice {group, option}; a "choose one" (or "choose between") with effects after it that doesn't split that way
+ * sets possibleChoice and tags the effects after it maybeChoice (those before it, e.g. "@gain2Unrest, and choose
+ * one Ruin", are unconditional).
  */
 export function parseEffects(text) {
   const raw = String(text ?? '');
@@ -432,13 +434,16 @@ export function parseEffects(text) {
   let at = 0;
   const replaced = raw.replace(TOKEN, () => tokens[at++].label);
   const result = { text: stripMarkup(replaced), effects: tokens.map((t) => t.effect) };
-  const choose = /choose one/i.exec(raw);
+  const choose = /choose (?:one|between)/i.exec(raw);
   const after = choose ? tokens.filter((t) => t.index > choose.index) : [];
   if (!after.length) return result;
   const split = eitherOr(raw, choose.index);
   const first = split ? after.filter((t) => t.index > split.a && t.end <= split.b) : [];
   const second = split ? after.filter((t) => t.index > split.b && t.end <= split.end) : [];
-  if (!first.length || !second.length) return { ...result, possibleChoice: true };
+  if (!first.length || !second.length) {
+    after.forEach((t) => { t.effect.maybeChoice = true; });
+    return { ...result, possibleChoice: true };
+  }
   first.forEach((t) => { t.effect.choice = { group: OUTCOME_GROUP, option: 1 }; });
   second.forEach((t) => { t.effect.choice = { group: OUTCOME_GROUP, option: 2 }; });
   return result;
