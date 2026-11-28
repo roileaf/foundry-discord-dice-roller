@@ -1,0 +1,396 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SKILLS,
+  SKILL_ABILITY,
+  controlDC,
+  sizeBand,
+  evalApplyIf,
+  stack,
+  skillModifiers,
+  skippedModifiers,
+  resolveDc,
+  parseEffects,
+  outcomeModifiers,
+  unrestIncrease,
+  buildKingdom,
+} from './kingdom.js';
+
+const leader = (extra = {}) => ({ uuid: 'Actor.x', vacant: false, invested: false, type: 'pc', ...extra });
+
+function makeK() {
+  return {
+    name: 'Testland',
+    level: 5,
+    size: 30,
+    atWar: false,
+    unrest: 6,
+    fame: { now: 1, next: 0, type: 'famous' },
+    resourcePoints: { now: 10, next: 2 },
+    resourceDice: { now: 4, next: 1 },
+    consumption: { armies: 1, now: 3, next: 0 },
+    commodities: { now: { food: 1, lumber: 2, luxuries: 3, ore: 4, stone: 5 }, next: {} },
+    workSites: {
+      farmlands: { quantity: 2, resources: 1 },
+      lumberCamps: { quantity: 1, resources: 0 },
+      mines: { quantity: 0, resources: 0 },
+      quarries: { quantity: 3, resources: 0 },
+      luxurySources: { quantity: 1, resources: 0 },
+    },
+    abilityScores: { culture: 14, economy: 12, loyalty: 10, stability: 16 },
+    skillRanks: { trade: 1, politics: 0 },
+    ruin: {
+      corruption: { value: 0, threshold: 10, penalty: 0 },
+      crime: { value: 3, threshold: 10, penalty: 1 },
+      decay: { value: 0, threshold: 10, penalty: 0 },
+      strife: { value: 0, threshold: 10, penalty: 0 },
+    },
+    leaders: {
+      ruler: leader(),
+      counselor: leader({ invested: true }),
+      emissary: leader(),
+      general: leader(),
+      magister: leader(),
+      treasurer: leader({ uuid: null, vacant: true }),
+      viceroy: leader(),
+      warden: leader(),
+    },
+    settings: { proficiencyMode: 'none' },
+    modifiers: [
+      {
+        name: 'Collect Taxes',
+        type: 'circumstance',
+        value: 1,
+        applyIf: [{ eq: ['@ability', 'economy'] }],
+        enabled: true,
+        turns: 1,
+      },
+    ],
+    groups: [{ name: 'Elves', negotiationDC: 12 }],
+    activityBlacklist: [],
+    homebrewActivities: [],
+    turnsWithoutEvent: 1,
+  };
+}
+
+const activity = (id, extra = {}) => ({
+  id,
+  title: `activities.${id}.title`,
+  phase: 'commerce',
+  dc: 'control',
+  fortune: false,
+  oncePerRound: false,
+  skills: { trade: 1 },
+  success: { msg: `activities.${id}.success.msg` },
+  ...extra,
+});
+
+const localize = (key) => `L:${key}`;
+
+test('SKILLS and SKILL_ABILITY', () => {
+  assert.equal(SKILLS.length, 16);
+  assert.equal(SKILL_ABILITY.trade, 'economy');
+  assert.equal(SKILL_ABILITY.politics, 'loyalty');
+  assert.equal(SKILL_ABILITY.agriculture, 'stability');
+  assert.equal(SKILL_ABILITY.arts, 'culture');
+  for (const s of SKILLS) assert.ok(SKILL_ABILITY[s], s);
+});
+
+test('controlDC uses level, size band and ruler vacancy', () => {
+  const K = makeK();
+  assert.equal(controlDC(K), 22);
+  K.leaders.ruler.vacant = true;
+  assert.equal(controlDC(K), 24);
+});
+
+test('controlDC uses level - 1 below level 5', () => {
+  const K = makeK();
+  K.level = 3;
+  K.size = 5;
+  assert.equal(controlDC(K), 14 + 2 + 0 + 0);
+});
+
+test('sizeBand', () => {
+  assert.deepEqual(sizeBand(30), { die: 'd8', storage: 12, sizeMod: 2 });
+  assert.equal(sizeBand(9).die, 'd4');
+  assert.equal(sizeBand(100).die, 'd12');
+  assert.deepEqual(sizeBand(10), { die: 'd6', storage: 8, sizeMod: 1 });
+  assert.deepEqual(sizeBand(50), { die: 'd10', storage: 16, sizeMod: 3 });
+});
+
+test('evalApplyIf', () => {
+  assert.equal(evalApplyIf([{ eq: ['@ability', 'economy'] }], { ability: 'economy' }), true);
+  assert.equal(evalApplyIf([{ eq: ['@ability', 'economy'] }], { ability: 'culture' }), false);
+  assert.equal(evalApplyIf([{ eq: ['@leader', 'ruler'] }], {}), null);
+  assert.equal(evalApplyIf([{ hasRollOption: 'x' }], {}), null);
+  assert.equal(evalApplyIf([], {}), true);
+  assert.equal(evalApplyIf(undefined, {}), true);
+  assert.equal(evalApplyIf([{ in: ['@skill', ['trade', 'arts']] }], { skill: 'arts' }), true);
+  assert.equal(evalApplyIf([{ not: { eq: ['@skill', 'trade'] } }], { skill: 'arts' }), true);
+  assert.equal(evalApplyIf([{ some: [{ eq: ['@skill', 'trade'] }, { eq: ['@skill', 'arts'] }] }], { skill: 'arts' }), true);
+  assert.equal(evalApplyIf([{ all: [{ eq: ['@skill', 'trade'] }, { eq: ['@skill', 'arts'] }] }], { skill: 'arts' }), false);
+  assert.equal(evalApplyIf([{ gte: ['@x', 1] }], {}), null);
+});
+
+test('stack: best bonus and worst penalty per type, untyped all', () => {
+  assert.equal(
+    stack([
+      { type: 'status', value: 2 },
+      { type: 'status', value: 1 },
+      { type: 'status', value: -1 },
+      { type: 'status', value: -3 },
+      { type: 'untyped', value: 1 },
+      { type: 'untyped', value: 1 },
+    ]),
+    1,
+  );
+  assert.equal(stack([]), 0);
+});
+
+test('skillModifiers: trade totals every piece', () => {
+  const K = makeK();
+  const sm = skillModifiers(K);
+  assert.equal(sm.trade.mod, 5);
+  assert.equal(sm.trade.rank, 1);
+  assert.equal(sm.trade.ability, 'economy');
+  const byType = Object.fromEntries(sm.trade.breakdown.map((b) => [b.type, b.value]));
+  assert.deepEqual(byType, { ability: 1, proficiency: 7, vacancy: -1, status: -2, item: -1, circumstance: 1 });
+  assert.equal(sm.trade.breakdown.reduce((a, b) => a + b.value, 0), 5);
+  assert.ok(sm.trade.breakdown.every((b) => typeof b.label === 'string' && b.label));
+});
+
+test('skillModifiers: untrained politics in mode none', () => {
+  assert.equal(skillModifiers(makeK()).politics.mod, -2);
+  assert.equal(Object.keys(skillModifiers(makeK())).length, 16);
+});
+
+test('skillModifiers: untrained proficiency modes, invested status, vacant ruler', () => {
+  const K = makeK();
+  K.unrest = 0;
+  K.settings.proficiencyMode = 'half';
+  assert.equal(skillModifiers(K).politics.mod, 0 + 2);
+  K.settings.proficiencyMode = 'full';
+  assert.equal(skillModifiers(K).politics.mod, 5);
+  // counselor invested at level 5: +1 status to culture skills
+  assert.equal(skillModifiers(K).arts.mod, 2 + 1 + 5);
+  K.level = 8;
+  assert.equal(skillModifiers(K).arts.mod, 2 + 2 + 8);
+  K.level = 16;
+  assert.equal(skillModifiers(K).arts.mod, 2 + 3 + 16);
+  // ruler vacant: treasurer vacancy becomes -2 on economy
+  K.level = 5;
+  K.leaders.ruler.vacant = true;
+  K.settings.proficiencyMode = 'none';
+  assert.equal(skillModifiers(K).trade.mod, 1 + 7 - 2 - 1 + 1);
+});
+
+test('skillModifiers: unrest bands', () => {
+  const K = makeK();
+  K.modifiers = [];
+  K.ruin.crime.penalty = 0;
+  K.leaders.treasurer = leader();
+  for (const [unrest, pen] of [[0, 0], [1, 1], [4, 1], [5, 2], [10, 3], [15, 4]]) {
+    K.unrest = unrest;
+    assert.equal(skillModifiers(K).trade.mod, 1 + 7 - pen, `unrest ${unrest}`);
+  }
+});
+
+test('skippedModifiers lists unsupported conditions and automateStats', () => {
+  const K = makeK();
+  assert.deepEqual(skippedModifiers(K), []);
+  K.modifiers.push({ name: 'Leader thing', type: 'status', value: 1, applyIf: [{ eq: ['@leader', 'ruler'] }], enabled: true });
+  K.modifiers.push({ name: 'Disabled', type: 'status', value: 1, applyIf: [{ eq: ['@leader', 'ruler'] }], enabled: false });
+  const skipped = skippedModifiers(K);
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0], /Leader thing/);
+  assert.equal(skillModifiers(K).trade.mod, 5);
+
+  K.settings.automateStats = true;
+  const b = buildKingdom(K, [], { localize, events: [] });
+  assert.ok(b.skipped.some((s) => /ability scores taken as stored/i.test(s)));
+  assert.ok(b.skipped.some((s) => /Leader thing/.test(s)));
+});
+
+test('resolveDc', () => {
+  const K = makeK();
+  assert.equal(resolveDc({ dc: 'control', dcAdjustment: 2 }, K, 22), 24);
+  assert.equal(resolveDc({ dc: 'control' }, K, 22), 22);
+  assert.equal(resolveDc({ dc: '15' }, K, 22), 15);
+  assert.equal(resolveDc({ dc: 20 }, K, 22), 20);
+  assert.equal(resolveDc({ dc: 'custom' }, K, 22), 'custom');
+  assert.equal(resolveDc({ dc: 'none' }, K, 22), null);
+  assert.equal(resolveDc({ dc: 'negotiation' }, K, 22), 'negotiation');
+  assert.equal(resolveDc({ dc: 'negotiationOrControl' }, K, 22), 'negotiationOrControl');
+  assert.equal(resolveDc({ dc: 'scouting' }, K, 22), 'custom');
+  assert.equal(resolveDc({ dc: 'event' }, K, 22), 22);
+});
+
+test('parseEffects', () => {
+  const r = parseEffects(
+    '<p>You gain @gain1d4Unrest and @lose2ResourcePointsNextTurn. @gain1SquattersEvent See @UUID[Compendium.pf2e.x.Item.abc]{Treasure} &amp; @Check[type:flat|dc:11].</p>',
+  );
+  assert.deepEqual(r.effects, [
+    { resource: 'Unrest', amount: '1d4', sign: 1, nextTurn: false, label: 'gain 1d4 Unrest' },
+    { resource: 'ResourcePoints', amount: 2, sign: -1, nextTurn: true, label: 'lose 2 RP next turn' },
+    { manual: true, label: 'gain 1 Squatters Event' },
+  ]);
+  assert.equal(
+    r.text,
+    'You gain gain 1d4 Unrest and lose 2 RP next turn. gain 1 Squatters Event See Treasure & DC 11 flat check.',
+  );
+});
+
+test('parseEffects: paragraphs, lists, multiple and rolled dice', () => {
+  const r = parseEffects('<p>One</p><ul><li>a @gainMultiple2ResourcePoints</li><li>b @gain2RolledResourceDice</li></ul>');
+  assert.equal(r.text, 'One\n- a gain 2 RP (multiple)\n- b gain 2 rolled RD');
+  assert.deepEqual(r.effects[0], { manual: true, label: 'gain 2 RP (multiple)' });
+  assert.equal(r.effects[1].resource, 'RolledResourceDice');
+  assert.deepEqual(parseEffects(''), { text: '', effects: [] });
+  assert.deepEqual(parseEffects(undefined), { text: '', effects: [] });
+  assert.equal(parseEffects('@gain1FameNextTurn').effects[0].label, 'gain 1 Fame next turn');
+});
+
+test('outcomeModifiers keeps enabled modifiers with a label', () => {
+  const m = { name: 'n', buttonLabel: '+1 Circumstance to Economy', enabled: true, value: 1, type: 'circumstance' };
+  const off = { name: 'off', enabled: false };
+  assert.deepEqual(outcomeModifiers([m, off]), [{ modifier: m, label: '+1 Circumstance to Economy' }]);
+  assert.equal(outcomeModifiers([{ name: 'Only name' }])[0].label, 'Only name');
+  assert.deepEqual(outcomeModifiers(undefined), []);
+  assert.equal(outcomeModifiers([m], localize)[0].label, 'L:+1 Circumstance to Economy');
+});
+
+test('unrestIncrease', () => {
+  const K = makeK();
+  let u = unrestIncrease(K);
+  assert.equal(u.total, 0);
+  assert.deepEqual(u.parts, []);
+  assert.ok(u.unknown.length >= 2);
+  K.atWar = true;
+  K.leaders.ruler.vacant = true;
+  u = unrestIncrease(K);
+  assert.equal(u.total, 2);
+  assert.equal(u.parts.length, 2);
+});
+
+test('buildKingdom: snapshot shape', () => {
+  const K = makeK();
+  const b = buildKingdom(K, [activity('collect-taxes')], { localize, events: [{ id: 'e', title: 'T', text: 'x' }] });
+  assert.equal(b.name, 'Testland');
+  assert.equal(b.level, 5);
+  assert.equal(b.controlDC, 22);
+  assert.equal(b.size, 30);
+  assert.equal(b.unrest, 6);
+  assert.deepEqual(b.fame, { now: 1, next: 0, type: 'famous' });
+  assert.deepEqual(b.resourcePoints, { now: 10, next: 2 });
+  assert.deepEqual(b.resourceDice, { now: 4, next: 1 });
+  assert.equal(b.resourceDie, 'd8');
+  assert.equal(b.resourceDiceCount, 4);
+  assert.deepEqual(b.consumption, { armies: 1, now: 3, next: 0 });
+  assert.deepEqual(b.commodities, { food: 1, lumber: 2, luxuries: 3, ore: 4, stone: 5 });
+  assert.equal(b.storage, 12);
+  assert.deepEqual(b.worksites, { food: 2, lumber: 1, luxuries: 1, ore: 0, stone: 3 });
+  assert.deepEqual(b.ruin.crime, { value: 3, threshold: 10, penalty: 1 });
+  assert.deepEqual(Object.keys(b.ruin).sort(), ['corruption', 'crime', 'decay', 'strife']);
+  assert.deepEqual(b.leaders.treasurer, { vacant: true, invested: false, uuid: null });
+  assert.deepEqual(b.leaders.counselor, { vacant: false, invested: true, uuid: 'Actor.x' });
+  assert.equal(Object.keys(b.leaders).length, 8);
+  assert.equal(b.skills.trade.mod, 5);
+  assert.deepEqual(b.groups, [{ name: 'Elves', negotiationDC: 12 }]);
+  assert.equal(b.eventDC, 11);
+  assert.deepEqual(b.unrestIncrease.unknown.length >= 2, true);
+  assert.equal(b.creativeSolutions, 0);
+  assert.equal(b.supernaturalSolutions, 0);
+  assert.deepEqual(b.events, [{ id: 'e', title: 'T', text: 'x' }]);
+  const a = b.activities[0];
+  assert.equal(a.id, 'collect-taxes');
+  assert.equal(a.title, 'L:activities.collect-taxes.title');
+  assert.equal(a.phase, 'commerce');
+  assert.equal(a.dc, 22);
+  assert.deepEqual(a.skills, { trade: 1 });
+  assert.equal(a.outcomes.success.text, 'L:activities.collect-taxes.success.msg');
+  assert.deepEqual(a.outcomes.criticalFailure, { text: '', effects: [], modifiers: [] });
+});
+
+test('buildKingdom: eventDC defaults and floor', () => {
+  const K = makeK();
+  K.turnsWithoutEvent = 0;
+  assert.equal(buildKingdom(K, [], { localize, events: [] }).eventDC, 16);
+  K.turnsWithoutEvent = 10;
+  assert.equal(buildKingdom(K, [], { localize, events: [] }).eventDC, 1);
+  K.settings.eventDc = 20;
+  K.settings.eventDcStep = 2;
+  K.turnsWithoutEvent = 3;
+  assert.equal(buildKingdom(K, [], { localize, events: [] }).eventDC, 14);
+});
+
+test('buildKingdom: activity-scoped modifier adds only the stacking difference', () => {
+  const K = makeK();
+  K.modifiers.push({
+    name: 'Extra',
+    type: 'circumstance',
+    value: 2,
+    applyIf: [{ eq: ['@activity', 'collect-taxes'] }],
+    enabled: true,
+  });
+  const b = buildKingdom(K, [activity('collect-taxes'), activity('other', { skills: { trade: 1, arts: 0 } })], {
+    localize,
+    events: [],
+  });
+  assert.equal(b.activities.find((x) => x.id === 'collect-taxes').mods.trade, 1);
+  assert.deepEqual(b.activities.find((x) => x.id === 'other').mods, {});
+  assert.equal(b.skills.trade.mod, 5);
+  assert.deepEqual(b.skipped, []);
+});
+
+test('buildKingdom: phase vacancy penalties apply to that phase only', () => {
+  const K = makeK();
+  K.leaders.general.vacant = true;
+  K.leaders.magister.vacant = true;
+  K.leaders.warden.vacant = true;
+  const b = buildKingdom(
+    K,
+    [
+      activity('war', { phase: 'army', skills: { warfare: 1 } }),
+      activity('reg', { phase: 'region', skills: { wilderness: 1 } }),
+      activity('com', { phase: 'commerce', skills: { trade: 1 } }),
+    ],
+    { localize, events: [] },
+  );
+  const get = (id) => b.activities.find((x) => x.id === id);
+  assert.equal(get('war').mods.warfare, -4);
+  assert.equal(get('reg').mods.wilderness, -4);
+  assert.deepEqual(get('com').mods, {});
+});
+
+test('buildKingdom: filters none, blacklist; homebrew replaces built-in', () => {
+  const K = makeK();
+  K.activityBlacklist = ['blacklisted'];
+  K.homebrewActivities = [
+    activity('control', { title: 'My Control', success: { msg: 'my text' }, dc: '18' }),
+  ];
+  const b = buildKingdom(
+    K,
+    [activity('control'), activity('none-dc', { dc: 'none' }), activity('blacklisted'), activity('plain')],
+    { localize, events: [] },
+  );
+  assert.deepEqual(b.activities.map((x) => x.id).sort(), ['control', 'plain']);
+  const c = b.activities.find((x) => x.id === 'control');
+  assert.equal(c.title, 'My Control');
+  assert.equal(c.dc, 18);
+  assert.equal(c.outcomes.success.text, 'my text');
+});
+
+test('buildKingdom: effects and modifiers in outcomes', () => {
+  const K = makeK();
+  const act = activity('x', {
+    success: {
+      msg: 'activities.x.success.msg',
+      modifiers: [{ buttonLabel: 'activities.x.btn', name: 'n', enabled: true, value: 1, type: 'circumstance' }],
+    },
+  });
+  const loc = (k) => (k === 'activities.x.success.msg' ? '<p>Get @gain1Fame.</p>' : `L:${k}`);
+  const o = buildKingdom(K, [act], { localize: loc, events: [] }).activities[0].outcomes.success;
+  assert.equal(o.text, 'Get gain 1 Fame.');
+  assert.equal(o.effects[0].resource, 'Fame');
+  assert.equal(o.modifiers[0].label, 'L:activities.x.btn');
+});
