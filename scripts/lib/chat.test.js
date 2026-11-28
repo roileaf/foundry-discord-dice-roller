@@ -189,3 +189,9 @@ test('save-only spell (no damage) has no total line', () => {
   assert.ok(!content.includes('dr-total'));
   assert.ok(!content.includes('null'));
 });
+
+test('kingdom kinds are labelled Kingdom', () => {
+  const { content } = rollChatData({ ...base, kind: 'kingdom', group: undefined, label: 'Collect Taxes (Trade)' }, null);
+  assert.match(content, /<span class="dr-kind">Kingdom<\/span>/);
+  assert.match(rollChatData({ ...base, kind: 'kingdom-activity', group: undefined }, null).content, /<span class="dr-kind">Kingdom<\/span>/);
+});

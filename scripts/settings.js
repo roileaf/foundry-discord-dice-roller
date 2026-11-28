@@ -38,6 +38,15 @@ export function registerSettings(MappingApp) {
     default: true,
   });
 
+  game.settings.register(MODULE_ID, 'kingdomSync', {
+    name: 'DISCORD_ROLLER.Settings.KingdomSync.Name',
+    hint: 'DISCORD_ROLLER.Settings.KingdomSync.Hint',
+    scope: 'world',
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+
   game.settings.registerMenu(MODULE_ID, 'setup', {
     name: 'DISCORD_ROLLER.Settings.Setup.Name',
     label: 'DISCORD_ROLLER.Settings.Setup.Label',

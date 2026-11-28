@@ -3,6 +3,7 @@
     "Settings": {
       "AutoSync": { "Name": "Sync character stats to Discord", "Hint": "When a GM is online, send linked PCs' modifiers to the Discord bot automatically." },
       "ImportRolls": { "Name": "Import Discord rolls into chat", "Hint": "When a GM is online, post rolls made in Discord into the Foundry chat log." },
+      "KingdomSync": { "Name": "Sync the Kingmaker kingdom to Discord", "Hint": "With PF2e Kingmaker Tools active, send the party's kingdom sheet to the Discord bot so players can run kingdom turns there." },
       "Setup": { "Name": "Discord Roller setup", "Label": "Set up Discord", "Hint": "Bot address, token and which Discord user plays which PC." }
     },
     "Setup": {

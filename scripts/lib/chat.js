@@ -82,6 +82,7 @@ function kindLabel(roll) {
   if (roll.kind === 'damage') return 'Damage';
   if (roll.kind === 'critical') return 'Critical Damage';
   if (roll.kind === 'free') return 'Roll';
+  if (String(roll.kind ?? '').startsWith('kingdom')) return 'Kingdom';
   return escapeHtml(roll.group ?? 'Roll');
 }
 

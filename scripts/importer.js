@@ -1,6 +1,8 @@
 import { MODULE_ID, getSetting, setSetting, isPrimaryGM } from './settings.js';
 import { botRequest, notifyOnce } from './api.js';
 import { rollChatData, findExisting, outcomeHtml, rollFlags } from './lib/chat.js';
+import { kingdomActor, kingdomFlag, KINGDOM_MODULE, KINGDOM_FLAG } from './adapters/pf2e-kingdom.js';
+import { applyKingdomOps } from './lib/kingdom-apply.js';
 import { scaleParts, damageRollFormula, dnd5eDamages, deathSaveUpdates } from './lib/actions.js';
 
 const INTERVAL_MS = 20_000;
@@ -155,7 +157,17 @@ async function recoveryAction(a) {
   }
 }
 
-const ACTIONS = { applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction, deathSave: deathSaveAction };
+/** Apply a kingdom turn's changes to the Kingmaker Tools sheet and tell the GMs what changed. */
+async function kingdomAction(a) {
+  const actor = kingdomActor();
+  if (!actor) throw new Error('no kingdom found in Foundry');
+  const { kingdom, notes } = applyKingdomOps(foundry.utils.deepClone(kingdomFlag(actor)), a.ops ?? []);
+  await actor.setFlag(KINGDOM_MODULE, KINGDOM_FLAG, kingdom);
+  const whisper = ChatMessage.getWhisperRecipients('GM').map((u) => u.id);
+  for (const note of notes) await ChatMessage.create({ content: note, whisper, speaker: { alias: 'Kingdom' } });
+}
+
+const ACTIONS = { kingdom: kingdomAction, applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction, deathSave: deathSaveAction };
 
 /** Carry out what Discord queued (apply damage, spend Hero Points) and report back. */
 export async function processActions() {

@@ -1,5 +1,6 @@
 import { getSetting } from './settings.js';
 import { getAdapter } from './adapters/index.js';
+import { kingdomSnapshot } from './adapters/pf2e-kingdom.js';
 
 function absoluteUrl(path) {
   if (!path) return null;
@@ -43,6 +44,14 @@ export async function buildSnapshot() {
     }
     actors.push({ actorId: actor.id, name: actor.name, img: absoluteUrl(actor.img), ownerDiscordId: String(row.discordId).trim(), rollables, ...(adapter.actorExtras?.(actor) ?? {}) });
   }
+  let kingdom = null;
+  if (game.system.id === 'pf2e') {
+    try {
+      kingdom = await kingdomSnapshot();
+    } catch (err) {
+      console.error('discord-roller | could not read the kingdom', err);
+    }
+  }
   return {
     version: 2,
     system: game.system.id,
@@ -54,6 +63,7 @@ export async function buildSnapshot() {
     targets: adapter.targets ? await adapter.targets() : [],
     mappings: rows.map(({ discordId, foundryUserId, actorId }) => ({ discordId: String(discordId).trim(), foundryUserId, actorId: actorId || null })),
     actors,
+    kingdom,
   };
 }
 

@@ -46,7 +46,10 @@ async function syncIfMapped(actor) {
 const onActiveSceneDoc = (doc) => doc?.parent?.id && doc.parent.id === game.scenes.active?.id;
 
 export function initAutoSync() {
-  Hooks.on('updateActor', (actor) => syncIfMapped(actor));
+  Hooks.on('updateActor', (actor, changes) => {
+    if (actor.type === 'party' && changes?.flags?.['pf2e-kingmaker-tools']) scheduleSync();
+    else syncIfMapped(actor);
+  });
   for (const hook of ['createItem', 'updateItem', 'deleteItem']) {
     Hooks.on(hook, (item) => syncIfMapped(item.parent));
   }
