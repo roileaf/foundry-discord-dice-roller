@@ -61,7 +61,7 @@ export function breakdown(roll) {
 }
 
 function tags(roll) {
-  return [roll.variantLabel, MODE_LABELS[roll.mode], roll.targetName ? `vs ${roll.targetName}` : null, roll.rerollOf ? '🦸 Hero Point reroll' : null].filter(Boolean);
+  return [roll.variantLabel, MODE_LABELS[roll.mode], roll.targetName ? `vs ${roll.targetName}` : null, roll.rerollOf ? `🦸 ${roll.rerollLabel ?? 'Hero Point'} reroll` : null].filter(Boolean);
 }
 
 /** "Goblin (off-guard) · Weak: cold-iron 5" for the GM DM. */
@@ -186,6 +186,10 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
     const status = { queued: '⏳ Dying change queued for Foundry', applied: '✅ Dying updated in Foundry', failed: `⚠️ Couldn't update dying: ${roll.recoveryError ?? 'unknown error'}` }[roll.recoveryState];
     if (status) embed.fields.push({ name: 'Recovery', value: status, inline: false });
   }
+  if (roll.deathState) {
+    const status = { queued: '⏳ Queued for the character sheet', applied: '✅ Marked on the character sheet', failed: `⚠️ Couldn't mark: ${roll.deathError ?? 'unknown error'}` }[roll.deathState];
+    if (status) embed.fields.push({ name: 'Death save', value: status, inline: false });
+  }
   if (roll.initiativeState) {
     const status = {
       queued: '⏳ Queued for the combat tracker — set when the world is open in your GM browser',
@@ -207,7 +211,7 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
   if (campaign) footer.push(campaign);
   if (roll.secret) footer.push("🤫 Secret roll — the player didn't see this");
   if (roll.revealed) footer.push('📢 Outcome revealed in the thread');
-  if (roll.rerolled) footer.push('🦸 Rerolled with a Hero Point — see the new roll');
+  if (roll.rerolled) footer.push('🦸 Rerolled — see the new roll');
   if (roll.userName) footer.push(`rolled by ${roll.userName}`);
   if (footer.length) embed.footer = { text: footer.join(' · ') };
   if (messageUrl) embed.url = messageUrl;

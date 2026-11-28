@@ -1,6 +1,6 @@
 import { DiceError, rollFormula } from './dice.js';
 import { resolveActor, findRollable, listRollables, rollablesOf, snapshotAgeDays } from './actors.js';
-import { rollRollable, damagePartial, judge, penalty, basicSaveMultiplier } from './rules.js';
+import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './rules.js';
 import { skillAction, actionEffect } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 
@@ -233,10 +233,13 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return Math.min(max, Math.max(0, value + change));
   }
 
+  /** "Hero Point" (PF2e) or "Inspiration" (5e). */
+  const heroLabel = (actor) => actor?.heroPoints?.label ?? 'Hero Point';
+
   /** "Reroll (Hero Point)" under a d20 check/attack card, when the PC has a Hero Point to spend. */
   function heroButton(worldId, actor, partial, secret) {
     if (secret || partial.natural === undefined || !(heroPointsLeft(worldId, actor) > 0)) return () => [];
-    return (id) => [row(button(`dr:hero:${id}`, 'Reroll (Hero Point)', 2, '🦸'))];
+    return (id) => [row(button(`dr:hero:${id}`, `Reroll (${heroLabel(actor)})`, 2, '🦸'))];
   }
 
   /** GM summary for a group request: one line per member, filled in as they roll. */
@@ -374,7 +377,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
     if (roll.saves) throw new UserError('Saves were already rolled for this spell.');
     const snap = snapshotOf(roll.worldId);
-    const { stat, basic, dc } = roll.save;
+    const { stat, dc } = roll.save;
     const statLabel = stat[0].toUpperCase() + stat.slice(1);
     const names = new Map();
     for (const opt of i.message?.components?.[0]?.components?.[0]?.options ?? []) names.set(opt.value, opt.label);
@@ -394,7 +397,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (!saveRoll) return { ...entry, error: `no ${statLabel} save synced` };
       const p = attempt(() => rollRollable(saveRoll, { rng }));
       const { degree, outcome } = judge(p, dc);
-      const multiplier = basic && roll.total > 0 ? basicSaveMultiplier(degree) : null;
+      const multiplier = roll.total > 0 ? saveMultiplier(roll.save, degree) : null;
       const conditions = roll.outcomes ? roll.outcomes[degree]?.conditions ?? [] : undefined;
       return {
         ...entry,
@@ -498,6 +501,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         roll = await store.updateRoll(roll.id, { initiativeState: 'queued' });
         await refreshGmDms(roll);
       }
+      // 5e death save: Foundry marks the success/failure on the sheet.
+      if (rollable.rule === 'dnd5e-death-save' && !actor.npc) {
+        await store.addAction({ worldId, type: 'deathSave', rollId: roll.id, actorId: actor.actorId, total: roll.total, natural: roll.natural });
+        roll = await store.updateRoll(roll.id, { deathState: 'queued' });
+        await refreshGmDms(roll);
+      }
       if (recoveryDelta !== null) {
         await store.addAction({ worldId, type: 'recovery', rollId: roll.id, actorId: actor.actorId, delta: recoveryDelta });
         roll = await store.updateRoll(roll.id, { recoveryState: 'queued' });
@@ -541,10 +550,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (!amount) throw new UserError('Amount must not be 0.');
       const next = Math.min(max, Math.max(0, now + amount));
       const cap = Number.isFinite(max) ? `/${max}` : '';
-      if (next === now) throw new UserError(`${actor.name} already has ${now}${cap} Hero Points.`);
+      const label = heroLabel(actor);
+      const single = label !== 'Hero Point'; // 5e Inspiration: have it or not
+      if (next === now) throw new UserError(single ? `${actor.name} ${now ? 'already has' : "doesn't have"} ${label}.` : `${actor.name} already has ${now}${cap} Hero Points.`);
       await store.addAction({ worldId, type: 'heroPoint', actorId: actor.actorId, delta: next - now });
       const n = Math.abs(next - now);
-      const what = `${n === 1 ? 'a' : n} Hero Point${n === 1 ? '' : 's'}`;
+      const what = single ? label : `${n === 1 ? 'a' : n} Hero Point${n === 1 ? '' : 's'}`;
       await i.reply({
         content: `🦸 **${actor.name}** ${next > now ? 'gets' : 'loses'} ${what} (${next}${cap})`,
         allowedMentions: { parse: [] },
@@ -763,17 +774,17 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (old.discordId !== i.user.id && actor?.ownerDiscordId !== i.user.id && !isGm(i.user.id)) {
         throw new UserError('Only the person who rolled this (or a GM) can reroll it.');
       }
-      if (old.rerollOf) throw new UserError("A Hero Point reroll can't be rerolled.");
+      if (old.rerollOf) throw new UserError("A reroll can't be rerolled.");
       if (old.rerolled) throw new UserError('This roll was already rerolled.');
       if (old.damageAsked) throw new UserError('Damage was already requested for this attack, so it can no longer be rerolled.');
       const rollable = findRollable(actor, old.key);
       if (!actor || !rollable) fail('unknown-pc');
-      if (!(heroPointsLeft(old.worldId, actor) > 0)) throw new UserError(`${actor.name} has no Hero Points left.`);
+      if (!(heroPointsLeft(old.worldId, actor) > 0)) throw new UserError(`${actor.name} has no ${heroLabel(actor)} left.`);
 
       await store.updateRoll(id, { rerolled: true }); // claim first: blocks double clicks
       await store.addAction({ worldId: old.worldId, type: 'heroPoint', actorId: actor.actorId, rollId: id });
       let partial = attempt(() => rollRollable(rollable, { mode: old.mode, variant: old.variant ?? 0, modifier: old.modifier ?? 0, rng }));
-      partial = { ...withDamageFlags(partial, rollable), rerollOf: id };
+      partial = { ...withDamageFlags(partial, rollable), rerollOf: id, rerollLabel: heroLabel(actor) };
       // Same DC/AC/target as before, judged again.
       if (old.outcome && old.needs === 'dc' && old.dc !== undefined && old.dc !== null) {
         partial = { ...partial, dc: old.dc, ...judge(partial, old.dc) };
@@ -1047,6 +1058,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         if (a.type === 'applyDamage') patch = { applyState: a.state, applyError: a.error ?? null };
         if (a.type === 'initiative') patch = { initiativeState: a.state, initiativeError: a.error ?? null };
         if (a.type === 'heal') patch = { applyState: a.state, applyError: a.error ?? null };
+        if (a.type === 'deathSave') patch = { deathState: a.state, deathError: a.error ?? null };
         if (a.type === 'condition') patch = { conditionState: a.state, conditionError: a.error ?? null };
         if (a.type === 'recovery') patch = { recoveryState: a.state, recoveryError: a.error ?? null };
         if (!patch) continue;

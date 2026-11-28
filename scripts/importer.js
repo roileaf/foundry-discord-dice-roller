@@ -1,7 +1,7 @@
 import { MODULE_ID, getSetting, setSetting, isPrimaryGM } from './settings.js';
 import { botRequest, notifyOnce } from './api.js';
 import { rollChatData, findExisting, outcomeHtml, rollFlags } from './lib/chat.js';
-import { scaleParts, damageRollFormula } from './lib/actions.js';
+import { scaleParts, damageRollFormula, dnd5eDamages, deathSaveUpdates } from './lib/actions.js';
 
 const INTERVAL_MS = 20_000;
 let running = false;
@@ -75,10 +75,29 @@ async function applyDamageAction(a) {
     actor = token?.actor;
     if (!actor) throw new Error('target token is no longer on its scene');
   }
+  if (typeof actor.applyDamage !== 'function') throw new Error('this system cannot apply damage automatically');
+  const parts = scaleParts(a.parts ?? [], a.multiplier ?? 1);
+  if (game.system.id === 'dnd5e') {
+    // 5e: typed damage descriptions; the system applies resistance, immunity, vulnerability, healing.
+    const labels = Object.fromEntries(
+      Object.entries({ ...CONFIG.DND5E.damageTypes, ...CONFIG.DND5E.healingTypes }).map(([key, v]) => [key, v?.label ?? key]),
+    );
+    await actor.applyDamage(dnd5eDamages(parts, labels));
+    return;
+  }
   const DamageRoll = CONFIG.Dice.rolls.find((r) => r.name === 'DamageRoll');
-  if (!DamageRoll || typeof actor.applyDamage !== 'function') throw new Error('this system cannot apply damage automatically');
-  const roll = await new DamageRoll(damageRollFormula(scaleParts(a.parts ?? [], a.multiplier ?? 1))).evaluate();
+  if (!DamageRoll) throw new Error('this system cannot apply damage automatically');
+  const roll = await new DamageRoll(damageRollFormula(parts)).evaluate();
   await actor.applyDamage({ damage: roll, token });
+}
+
+/** 5e death save from Discord: mark the success/failure (nat 20 revives at 1 HP). */
+async function deathSaveAction(a) {
+  const actor = game.actors.get(a.actorId);
+  const death = actor?.system?.attributes?.death;
+  if (!death) throw new Error('character has no death saves');
+  if ((actor.system.attributes.hp?.value ?? 0) > 0) throw new Error('character is not at 0 HP');
+  await actor.update(deathSaveUpdates(death, { total: a.total, natural: a.natural }));
 }
 
 /**
@@ -101,6 +120,14 @@ async function conditionAction(a) {
 /** Change the PC's Hero Points: a reroll spends one (no delta), the GM's /hero gives or takes. */
 async function heroPointAction(a) {
   const actor = game.actors.get(a.actorId);
+  if (game.system.id === 'dnd5e') {
+    // 5e Heroic Inspiration: you have it or you don't.
+    if (!actor) throw new Error('character not found');
+    const has = !!actor.system?.attributes?.inspiration;
+    const next = has ? (a.delta ?? -1) >= 0 : (a.delta ?? -1) > 0;
+    if (next !== has) await actor.update({ 'system.attributes.inspiration': next });
+    return;
+  }
   const hp = actor?.system?.resources?.heroPoints;
   if (!actor || !Number.isFinite(hp?.value)) throw new Error('character has no Hero Points');
   const max = Number.isFinite(hp.max) ? hp.max : Infinity;
@@ -128,7 +155,7 @@ async function recoveryAction(a) {
   }
 }
 
-const ACTIONS = { applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction };
+const ACTIONS = { applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction, deathSave: deathSaveAction };
 
 /** Carry out what Discord queued (apply damage, spend Hero Points) and report back. */
 export async function processActions() {

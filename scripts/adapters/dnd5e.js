@@ -1,6 +1,45 @@
-import { dnd5eRollables } from './dnd5e-build.js';
+import { dnd5eRollables, dnd5eTarget } from './dnd5e-build.js';
 
 export const pcTypes = ['character'];
+
+/** Creatures on the active scene that attacks and spells can target: NPC tokens with their AC and rolls. */
+export async function targets(scene = game.scenes.active) {
+  const out = [];
+  for (const token of scene?.tokens ?? []) {
+    const actor = token.actor;
+    if (!actor || actor.type !== 'npc') continue;
+    let creatureRolls = [];
+    try {
+      creatureRolls = await rollables(actor);
+    } catch (err) {
+      console.warn(`discord-roller | could not read rolls for ${token.name}`, err);
+    }
+    const t = dnd5eTarget({
+      tokenId: token.id,
+      sceneId: scene.id,
+      name: token.name,
+      img: token.texture?.src ? new URL(token.texture.src, window.location.origin).href : null,
+      ac: num(actor.system?.attributes?.ac?.value),
+    });
+    if (t) out.push({ ...t, rollables: creatureRolls });
+  }
+  return out;
+}
+
+/**
+ * Extra per-character data: Heroic Inspiration (reroll button), AC and spell DC (creatures rolling
+ * against this PC), and death save marks.
+ */
+export function actorExtras(actor) {
+  const attrs = actor.system?.attributes ?? {};
+  const out = { heroPoints: { value: attrs.inspiration ? 1 : 0, max: 1, label: 'Inspiration' } };
+  const ac = num(attrs.ac?.value);
+  if (ac !== null) out.ac = ac;
+  const dc = num(attrs.spell?.dc);
+  if (dc !== null && actor.items.some((i) => i.type === 'spell')) out.defenseDC = dc;
+  if (attrs.death) out.death = { success: num(attrs.death.success) ?? 0, failure: num(attrs.death.failure) ?? 0 };
+  return out;
+}
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
 const toHitNumber = (label) => num(String(label ?? '').replace(/\s+/g, '').replace(/^\+/, ''));
@@ -41,9 +80,21 @@ export async function rollables(actor) {
         const toHit = num(parseInt(act.labels?.modifier, 10)) ?? toHitNumber(act.labels?.toHit);
         if (toHit === null) continue;
         attacks.push({ id: `${item.id}:${act.id}`, name: multiple && act.name ? `${item.name} (${act.name})` : item.name, toHit, damage: damageParts(act) });
-      } else if (act.type === 'save' && item.type === 'spell') {
+      } else if (act.type === 'save') {
+        // Spells and features with a save (Fireball, Breath Weapon): the bot rolls the targets' saves.
         const damage = damageParts(act);
-        if (damage.length) saveDamage.push({ id: item.id, name: item.name, damage });
+        const stat = [...(act.save?.ability ?? [])][0];
+        const dc = num(act.save?.dc?.value);
+        const save = stat && dc !== null ? { stat, dc, onSave: act.damage?.onSave ?? 'half' } : null;
+        if (!save && !damage.length) continue;
+        if (!save && item.type !== 'spell') continue;
+        const saves = activities.filter((a) => a.type === 'save').length;
+        saveDamage.push({
+          id: saves > 1 ? `${item.id}:${act.id}` : item.id,
+          name: saves > 1 && act.name ? `${item.name} (${act.name})` : item.name,
+          damage,
+          ...(save ? { save } : {}),
+        });
       }
     }
   }

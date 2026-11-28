@@ -55,3 +55,34 @@ test('doubleDice doubles every die count, not modifiers', () => {
 test('empty data still gives death save', () => {
   assert.deepEqual(dnd5eRollables({}).map((r) => r.key), ['death']);
 });
+
+test('save spells become spell-save rollables (Dex save, DC, half on a success)', () => {
+  const r = byKey(
+    dnd5eRollables({
+      saveDamage: [
+        { id: 'fb', name: 'Fireball', damage: [{ formula: '8d6', type: 'Fire' }], save: { stat: 'dex', dc: 15, onSave: 'half' } },
+        { id: 'hp', name: 'Hold Person', damage: [], save: { stat: 'wis', dc: 15, onSave: 'none' } },
+      ],
+    }),
+  );
+  assert.deepEqual(r['spellsave:fb'], {
+    key: 'spellsave:fb',
+    label: 'Fireball (Dex save, DC 15)',
+    group: 'Spell',
+    dice: '',
+    mod: 0,
+    rule: 'spell-save',
+    modes: [],
+    save: { stat: 'dex', dc: 15, onSave: 'half' },
+    damage: { normal: '8d6 Fire' },
+  });
+  assert.equal(r['spelldmg:fb'], undefined);
+  assert.equal(r['spellsave:hp'].label, 'Hold Person (Wis save, DC 15)');
+  assert.equal(r['spellsave:hp'].damage, undefined);
+});
+
+test('5e target: AC and its rolls', async () => {
+  const { dnd5eTarget } = await import('./dnd5e-build.js');
+  assert.deepEqual(dnd5eTarget({ tokenId: 't', sceneId: 's', name: 'Goblin', ac: 15 }), { tokenId: 't', sceneId: 's', name: 'Goblin', img: null, ac: 15, offGuard: false, weaknesses: [] });
+  assert.equal(dnd5eTarget({ tokenId: 't', name: 'x', ac: undefined }), null);
+});

@@ -34,6 +34,16 @@ export const RULES = new Set(['pf2e-degrees', 'flat', 'pass-fail', 'dnd5e-death-
 
 /** PF2e basic save: share of the damage by degree (critical failure → double … critical success → none). */
 export const basicSaveMultiplier = (degree) => [2, 1, 0.5, 0][degree];
+
+/**
+ * Share of a save spell's damage a creature takes: 5e (save.onSave) full on a failure and
+ * half/none/full on a success; PF2e basic saves by degree; null when the spell doesn't say.
+ */
+export function saveMultiplier(save, degree) {
+  if (save?.onSave) return degree >= 2 ? ({ half: 0.5, none: 0, full: 1 }[save.onSave] ?? 0.5) : 1;
+  if (save?.basic) return basicSaveMultiplier(degree);
+  return null;
+}
 export const MODES = new Set(['advantage', 'disadvantage', 'edge', 'bane', 'double-edge', 'double-bane']);
 
 const D20_RULES = new Set(['pf2e-degrees', 'flat', 'pass-fail', 'dnd5e-death-save']);

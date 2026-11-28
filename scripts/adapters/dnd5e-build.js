@@ -1,6 +1,12 @@
 const ADV = ['advantage', 'disadvantage'];
 const d20 = (key, label, group, mod, extra = {}) => ({ key, label, group, dice: 'd20', mod, rule: 'pass-fail', modes: ADV, ...extra });
 
+/** A creature on the active scene that attacks can target (null if it has no AC). */
+export function dnd5eTarget({ tokenId, sceneId = null, name, img = null, ac }) {
+  if (!Number.isFinite(ac)) return null;
+  return { tokenId, sceneId, name, img, ac, offGuard: false, weaknesses: [] };
+}
+
 /** Double every die count in a formula ("1d8 + 3" → "2d8 + 3"): 5e critical damage. */
 export function doubleDice(formula) {
   return String(formula).replace(/(\d*)d(\d+)/g, (_, n, faces) => `${(Number(n) || 1) * 2}d${faces}`);
@@ -27,6 +33,22 @@ export function dnd5eRollables(data) {
     out.push(r);
   }
   for (const sp of data.saveDamage ?? []) {
+    // Spells with a save: the caster picks the creatures, the bot rolls their saves.
+    if (sp.save?.stat && Number.isFinite(sp.save.dc)) {
+      const stat = sp.save.stat[0].toUpperCase() + sp.save.stat.slice(1);
+      out.push({
+        key: `spellsave:${sp.id}`,
+        label: `${sp.name} (${stat} save, DC ${sp.save.dc})`,
+        group: 'Spell',
+        dice: '',
+        mod: 0,
+        rule: 'spell-save',
+        modes: [],
+        save: { stat: sp.save.stat, dc: sp.save.dc, onSave: sp.save.onSave ?? 'half' },
+        ...(sp.damage?.length ? { damage: { normal: damageText(sp.damage) } } : {}),
+      });
+      continue;
+    }
     if (!sp.damage?.length) continue;
     const types = [...new Set(sp.damage.map((p) => p.type).filter(Boolean))];
     out.push({

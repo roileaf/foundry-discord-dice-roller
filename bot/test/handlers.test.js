@@ -1157,3 +1157,77 @@ test('Grapple vs a target without a synced Fortitude: GM sets the DC, then the e
   assert.match(allText(dm.embeds[0]), /Grabbed/);
   assert.match(allText(dm.components), /Apply Grabbed to Goblin Warrior/);
 });
+
+// ---- D&D 5e ----
+
+const roll5e = (userId, values = {}) => makeInteraction({ commandName: 'roll', userId, values, channelId: 'echan' });
+
+test('5e attack vs a target: Hit vs AC asks for damage; GM applies it to the creature', async () => {
+  await h.onCommand(roll5e(A, { what: 'attack:sword', target: 'g1' }));
+  const atk = store.getRoll(1);
+  assert.equal(atk.dc, 15);
+  assert.equal(atk.outcome, 'Hit'); // 11 + 5 = 16 vs AC 15
+  const ask = client.channelMessages.at(-1).payload;
+  assert.match(ask.content, /roll damage/);
+  assert.ok(allText(ask.components).includes('dr:dmg:1'));
+
+  const press = btn('dr:dmg:1', A);
+  press.channelId = 'echan';
+  await h.onButton(press);
+  const dmg = store.getRoll(2);
+  assert.equal(dmg.targetTokenId, 'g1');
+  assert.match(allText(client.sent.at(-1).payload.components), /dr:apply:2:1/);
+  await h.onButton(btn('dr:apply:2:1', GM));
+  const [action] = store.pendingActions('dandd');
+  assert.equal(action.type, 'applyDamage');
+  assert.equal(action.tokenId, 'g1');
+  assert.deepEqual(action.parts.map((p) => p.type), ['Slashing']);
+});
+
+test('5e spell save: failed Dex save takes full damage, success half (or none)', async () => {
+  await h.onCommand(roll5e(A, { what: 'spellsave:fb' }));
+  await h.onSelect(sel('dr:area:1', A, ['g1'], 'echan'));
+  const [s] = store.getRoll(1).saves;
+  assert.equal(s.total, 13); // 11 + 2 vs DC 15
+  assert.equal(s.outcome, 'Failure');
+  assert.equal(s.multiplier, 1);
+  assert.equal(s.damage, 32); // 8d6 at 4 each
+  const { saveMultiplier } = await import('../src/rules.js');
+  assert.equal(saveMultiplier({ onSave: 'half' }, 2), 0.5);
+  assert.equal(saveMultiplier({ onSave: 'none' }, 2), 0);
+  assert.equal(saveMultiplier({ onSave: 'full' }, 2), 1);
+  assert.equal(saveMultiplier({ onSave: 'half' }, 1), 1);
+  assert.equal(saveMultiplier({ basic: true }, 0), 2);
+  assert.equal(saveMultiplier({ basic: false }, 1), null);
+});
+
+test('5e death save is marked in Foundry', async () => {
+  await h.onCommand(roll5e(A, { what: 'death' }));
+  const [action] = store.pendingActions('dandd');
+  assert.equal(action.type, 'deathSave');
+  assert.equal(action.actorId, 'brin');
+  assert.equal(action.natural, 11);
+  assert.equal(action.total, 11);
+  assert.match(allText(client.edits.at(-1).payload.embeds[0]), /Death save/);
+  await h.onActionsDone([{ ...action, state: 'applied' }]);
+  assert.match(allText(client.edits.at(-1).payload.embeds[0]), /✅/);
+});
+
+test('5e Heroic Inspiration: reroll button and /hero say Inspiration', async () => {
+  const r = roll5e(A, { what: 'skill:ath' });
+  await h.onCommand(r);
+  assert.match(allText(r.calls.replies[0].components), /Reroll \(Inspiration\)/);
+  const press = makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: A, channelId: 'echan' });
+  await h.onButton(press);
+  assert.match(press.calls.replies[0].embeds[0].description, /Inspiration reroll/);
+  const g = makeInteraction({ commandName: 'hero', userId: GM, values: { player: A }, channelId: 'echan' });
+  await h.onCommand(g);
+  assert.match(g.calls.replies[0].content, /Brin.*gets Inspiration/);
+});
+
+test('5e creature attack vs a PC is judged against the PC AC', async () => {
+  await h.onCommand(roll5e(GM, { npc: 'g1', what: 'attack:scimitar', target: 'pc:brin' }));
+  const r = store.getRoll(1);
+  assert.equal(r.dc, 16);
+  assert.equal(r.outcome, 'Miss'); // 11 + 4 = 15
+});

@@ -356,5 +356,149 @@
         ]
       }
     ]
+  },
+  {
+    "version": 2,
+    "system": "dnd5e",
+    "worldId": "dandd",
+    "worldTitle": "D&D",
+    "channels": [
+      "echan"
+    ],
+    "mappings": [],
+    "actors": [
+      {
+        "actorId": "brin",
+        "name": "Brin",
+        "img": null,
+        "ownerDiscordId": "111111111111111111",
+        "rollables": [
+          {
+            "key": "save:dex",
+            "label": "Dexterity Save",
+            "group": "Save",
+            "dice": "d20",
+            "mod": 2,
+            "rule": "pass-fail",
+            "modes": [
+              "advantage",
+              "disadvantage"
+            ]
+          },
+          {
+            "key": "skill:ath",
+            "label": "Athletics",
+            "group": "Skill",
+            "dice": "d20",
+            "mod": 5,
+            "rule": "pass-fail",
+            "modes": [
+              "advantage",
+              "disadvantage"
+            ]
+          },
+          {
+            "key": "death",
+            "label": "Death Saving Throw",
+            "group": "Save",
+            "dice": "d20",
+            "mod": 0,
+            "rule": "dnd5e-death-save",
+            "modes": [
+              "advantage",
+              "disadvantage"
+            ],
+            "dc": 10
+          },
+          {
+            "key": "attack:sword",
+            "label": "Longsword",
+            "group": "Attack",
+            "dice": "d20",
+            "mod": 5,
+            "rule": "pass-fail",
+            "modes": [
+              "advantage",
+              "disadvantage"
+            ],
+            "critOnNat": true,
+            "damage": {
+              "normal": "1d8 + 3 Slashing",
+              "critical": "2d8 + 3 Slashing"
+            }
+          },
+          {
+            "key": "spellsave:fb",
+            "label": "Fireball (Dex save, DC 15)",
+            "group": "Spell",
+            "dice": "",
+            "mod": 0,
+            "rule": "spell-save",
+            "modes": [],
+            "save": {
+              "stat": "dex",
+              "dc": 15,
+              "onSave": "half"
+            },
+            "damage": {
+              "normal": "8d6 Fire"
+            }
+          }
+        ],
+        "heroPoints": {
+          "value": 1,
+          "max": 1,
+          "label": "Inspiration"
+        },
+        "ac": 16,
+        "defenseDC": 15,
+        "death": {
+          "success": 0,
+          "failure": 0
+        }
+      }
+    ],
+    "targets": [
+      {
+        "tokenId": "g1",
+        "sceneId": "s9",
+        "name": "Goblin",
+        "img": null,
+        "ac": 15,
+        "offGuard": false,
+        "weaknesses": [],
+        "rollables": [
+          {
+            "key": "save:dex",
+            "label": "Dexterity Save",
+            "group": "Save",
+            "dice": "d20",
+            "mod": 2,
+            "rule": "pass-fail",
+            "modes": [
+              "advantage",
+              "disadvantage"
+            ]
+          },
+          {
+            "key": "attack:scimitar",
+            "label": "Scimitar",
+            "group": "Attack",
+            "dice": "d20",
+            "mod": 4,
+            "rule": "pass-fail",
+            "modes": [
+              "advantage",
+              "disadvantage"
+            ],
+            "critOnNat": true,
+            "damage": {
+              "normal": "1d6 + 2 Slashing",
+              "critical": "2d6 + 2 Slashing"
+            }
+          }
+        ]
+      }
+    ]
   }
 ]
