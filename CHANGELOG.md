@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Kingdom rolls name the leader who rolled ("Ruler: Valeros"). `/kingdom roll` has a `leader` option; by default it's the role your character holds. The GM DM flags a leader's second kingdom roll in a turn.
+
 ## 0.4.0
 
 - **Kingdom turns in Discord** (PF2e Kingmaker). `/kingdom status`, `/kingdom roll`, and the GM steps `collect`, `upkeep`, `event` and `endturn`. Needs PF2e Kingmaker Tools and the new setting **Sync the Kingmaker kingdom to Discord**.

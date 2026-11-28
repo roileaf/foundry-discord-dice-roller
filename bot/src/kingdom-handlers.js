@@ -12,6 +12,12 @@ const row = (...components) => ({ type: 1, components });
 /** Activities with a check (the module already drops dc:'none', this is a safety net). */
 const hasCheck = (a) => a.dc !== null && a.dc !== undefined && a.dc !== 'none';
 const sentToFoundry = (s) => s?.state === 'queued' || s?.state === 'applied';
+const LEADER_ORDER = ['ruler', 'counselor', 'emissary', 'general', 'magister', 'treasurer', 'viceroy', 'warden'];
+const roleLabel = (role) => role.charAt(0).toUpperCase() + role.slice(1);
+const leaderText = (kingdom, role) => {
+  const name = kingdom.leaders?.[role]?.name;
+  return name ? `${roleLabel(role)}: ${name}` : roleLabel(role);
+};
 
 export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, fail, UserError, ephemeral, log = console }) {
   function kingdomOf(worldId) {
@@ -45,11 +51,32 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     return (id) => [row(button(`dr:kfame:${id}`, 'Reroll (Fame)', 2, '👑'))];
   }
 
-  /** Was this activity already rolled since the world's last End Turn? */
-  function doneThisTurn(worldId, activityId) {
+  /** Kingdom activity rolls since the world's last End Turn. */
+  function rollsThisTurn(worldId) {
     const rolls = store.rollsFor(worldId);
     const lastEnd = Math.max(0, ...rolls.filter((r) => r.kind === 'kingdom-endturn').map((r) => r.id));
-    return rolls.some((r) => r.id > lastEnd && r.kind === 'kingdom' && r.activityId === activityId);
+    return rolls.filter((r) => r.id > lastEnd && r.kind === 'kingdom');
+  }
+
+  /** Was this activity already rolled since the world's last End Turn? */
+  const doneThisTurn = (worldId, activityId) => rollsThisTurn(worldId).some((r) => r.activityId === activityId);
+
+  /** The leader role this roll is made as: the leader option, else the role the roller's character holds. */
+  function leaderOf(i, kingdom, actor) {
+    const opt = i.options.getString('leader');
+    if (opt) {
+      if (!kingdom.leaders?.[opt] || kingdom.leaders[opt].vacant) throw new UserError("That leader role is vacant or isn't synced. Pick a leader from the list.");
+      return opt;
+    }
+    if (!actor) return null;
+    return LEADER_ORDER.find((r) => kingdom.leaders?.[r] && !kingdom.leaders[r].vacant && kingdom.leaders[r].actorId === actor.actorId) ?? null;
+  }
+
+  /** Name the leader on the roll, and count this leader's kingdom rolls this turn (a Fame reroll keeps the count). */
+  function withLeader(partial, worldId, kingdom, role, leaderRoll = null) {
+    if (!role) return partial;
+    const count = leaderRoll ?? rollsThisTurn(worldId).filter((r) => r.leader === role && !r.rerollOf).length + 1;
+    return { ...partial, label: `${partial.label} · ${leaderText(kingdom, role)}`, leader: role, leaderName: kingdom.leaders?.[role]?.name ?? null, leaderRoll: count };
   }
 
   function groupIndexOf(i, kingdom) {
@@ -78,7 +105,8 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     }
     const groupIndex = groupIndexOf(i, kingdom);
     const secret = !!i.options.getBoolean('secret');
-    const partial = activityPartial(kingdom, activityId, skill, { modifier: i.options.getInteger('modifier') ?? 0, groupIndex });
+    const role = leaderOf(i, kingdom, actor);
+    const partial = withLeader(activityPartial(kingdom, activityId, skill, { modifier: i.options.getInteger('modifier') ?? 0, groupIndex }), worldId, kingdom, role);
     if (partial.oncePerRound && doneThisTurn(worldId, activityId)) partial.repeat = true;
     await postRoll(i, partial, { worldId, actorId: actor?.actorId ?? null, secret, components: fameButton(worldId, kingdom, partial, secret) });
   }
@@ -170,7 +198,7 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
 
       await store.updateRoll(id, { rerolled: true }); // claim first: blocks double clicks
       await store.addAction({ worldId: old.worldId, type: 'kingdom', rollId: id, ops: [{ path: 'fame.now', delta: -1 }] });
-      const fresh = activityPartial(kingdom, old.activityId, old.skill, { modifier: old.modifier ?? 0, groupIndex: old.groupIndex ?? null });
+      const fresh = withLeader(activityPartial(kingdom, old.activityId, old.skill, { modifier: old.modifier ?? 0, groupIndex: old.groupIndex ?? null }), old.worldId, kingdom, old.leader ?? null, old.leaderRoll ?? null);
       // Same DC as before (preset, from the group, or set by the GM), judged again.
       const { dc: _dc, presetDc: _preset, degree: _degree, outcome: _outcome, success: _success, ...base } = fresh;
       const partial =
@@ -193,11 +221,12 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
 
     /** Choices for a /kingdom option, or null when the option isn't a kingdom one. */
     autocomplete(i, focused) {
-      if (!['activity', 'skill', 'group'].includes(focused.name)) return null;
+      if (!['activity', 'skill', 'group', 'leader'].includes(focused.name)) return null;
       const kingdom = snapshotOf(worldFor(i, { optional: true }))?.kingdom;
       if (!kingdom) return [];
       if (focused.name === 'activity') return activityChoices({ ...kingdom, activities: (kingdom.activities ?? []).filter(hasCheck) }, focused.value);
       if (focused.name === 'skill') return skillChoices(kingdom, i.options.getString('activity'));
+      if (focused.name === 'leader') return LEADER_ORDER.filter((r) => kingdom.leaders?.[r] && !kingdom.leaders[r].vacant).map((r) => ({ name: leaderText(kingdom, r).slice(0, 100), value: r }));
       return (kingdom.groups ?? []).map((g, idx) => ({ name: String(g.name).slice(0, 100), value: String(idx) }));
     },
 

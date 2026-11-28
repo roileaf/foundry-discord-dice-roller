@@ -299,3 +299,61 @@ test('GM DM marks manual effects "apply in Foundry" without an Apply button', ()
   const ids = gmButtons(roll).flatMap((r) => r.components.map((c) => c.custom_id));
   assert.deepEqual(ids, ['dr:kapply:7:1', 'dr:kapplyall:7']);
 });
+
+// --- leaders ---
+
+const withLeaders = (k) => {
+  k.leaders = {
+    ruler: { vacant: false, invested: true, uuid: 'Actor.valeros', actorId: 'valeros', name: 'Valeros' },
+    counselor: { vacant: false, invested: false, uuid: 'Actor.j', actorId: 'jamandi', name: 'Jamandi' },
+    treasurer: { vacant: true, invested: false, uuid: null, actorId: null, name: null },
+  };
+};
+
+test('a player rolls as the leader role their character holds; the card names it', async () => {
+  await setup({ tweak: withLeaders });
+  const r = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 });
+  await h.onCommand(r);
+  const roll = store.getRoll(1);
+  assert.equal(roll.leader, 'ruler');
+  assert.match(roll.label, /Ruler: Valeros/);
+  assert.match(allText(r.calls.replies[0].embeds), /Ruler: Valeros/);
+});
+
+test('leader option picks another role; a vacant or unknown role is refused', async () => {
+  await setup({ tweak: withLeaders });
+  await h.onCommand(kingdom(GM, 'roll', { activity: 'collect-taxes', skill: 'trade', leader: 'counselor' }));
+  assert.equal(store.getRoll(1).leader, 'counselor');
+  assert.match(store.getRoll(1).label, /Counselor: Jamandi/);
+  const bad = kingdom(GM, 'roll', { activity: 'collect-taxes', skill: 'trade', leader: 'treasurer' });
+  await h.onCommand(bad);
+  assert.ok(isEphemeral(bad.calls.replies[0]));
+  assert.match(bad.calls.replies[0].content, /vacant|leader/i);
+});
+
+test('a GM without a character and no leader option rolls with no leader', async () => {
+  await setup({ tweak: withLeaders });
+  await h.onCommand(kingdom(GM, 'roll', { activity: 'collect-taxes', skill: 'trade' }));
+  assert.equal(store.getRoll(1).leader ?? null, null);
+  assert.doesNotMatch(store.getRoll(1).label, /Ruler|Counselor/);
+});
+
+test('autocomplete: leader lists filled roles with their holder', async () => {
+  await setup({ tweak: withLeaders });
+  const l = ac(A, { activity: 'collect-taxes', __focused: { name: 'leader', value: '' } });
+  await h.onAutocomplete(l);
+  assert.deepEqual(l.calls.responds[0], [
+    { name: 'Ruler: Valeros', value: 'ruler' },
+    { name: 'Counselor: Jamandi', value: 'counselor' },
+  ]);
+});
+
+test("a leader's second kingdom roll this turn is flagged in the GM DM", async () => {
+  await setup({ tweak: withLeaders });
+  await h.onCommand(kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 }));
+  const sentBefore = client.sent.length;
+  await h.onCommand(kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade' })); // a Failure with no effects
+  assert.equal(store.getRoll(2).leaderRoll, 2);
+  assert.ok(client.sent.length > sentBefore, 'GM still gets a DM');
+  assert.match(allText(client.sent.at(-1).payload.embeds), /Ruler.*2nd kingdom roll this turn/);
+});

@@ -70,6 +70,16 @@ export async function kingdomApplyContext(flag) {
   return { ruinThresholds: stats.ruinThresholds, storage: sizeBand(realm?.size ?? flag.size ?? 0).storage };
 }
 
+/** A leader role's holder (Kingmaker Tools stores the actor's uuid), or null if it's gone. */
+function leaderActor(uuid) {
+  try {
+    const actor = fromUuidSync(uuid);
+    return actor ? { actorId: actor.id, name: actor.name } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The kingdom as the bot expects it, or null when it isn't available/enabled. */
 export async function kingdomSnapshot() {
   if (game.system.id !== 'pf2e' || !game.modules.get(KT)?.active || !getSetting('kingdomSync')) return null;
@@ -79,5 +89,5 @@ export async function kingdomSnapshot() {
   const [activities, eventData, kmt] = await Promise.all([loadJson('kingdom-activities'), loadOptional('events'), statsData()]);
   const builtinEvents = Array.isArray(eventData) ? eventData : eventData?.events ?? [];
   const { realm, unread } = realmOf(flag);
-  return buildKingdom(flag, activities, { localize, events: kingdomEvents(flag, builtinEvents, localize), kmt, realm, realmUnread: unread });
+  return buildKingdom(flag, activities, { localize, events: kingdomEvents(flag, builtinEvents, localize), kmt, realm, realmUnread: unread, leaderActor });
 }

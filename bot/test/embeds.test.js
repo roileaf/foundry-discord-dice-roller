@@ -145,3 +145,8 @@ test('after a hit, GM DM offers "ask for damage" buttons with the matching one h
   const asked = stored({ ...partial, hasDamage: true, hasCritical: true }, { dc: 20, ...judge(partial, 20), damageAsked: true });
   assert.ok(!JSON.stringify(gmButtons(asked)).includes('askdmg'));
 });
+
+test('ordinal: 1st 2nd 3rd 4th 11th 12th 13th 21st 22nd', async () => {
+  const { ordinal } = await import('../src/embeds.js');
+  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd']);
+});

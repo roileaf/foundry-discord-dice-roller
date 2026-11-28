@@ -187,6 +187,10 @@ function kingdomFields(roll) {
   const effects = effectsOf(roll);
   if (effects.length) fields.push({ name: 'Effects', value: effects.map((e, idx) => effectLine(e, roll.effectStates?.[idx])).join('\n').slice(0, 1024), inline: false });
   if (roll.repeat) fields.push({ name: '⚠️ Repeat', value: 'This activity was already done this turn.', inline: false });
+  if (roll.leaderRoll > 1) {
+    const who = `${roll.leader.charAt(0).toUpperCase()}${roll.leader.slice(1)}${roll.leaderName ? ` (${roll.leaderName})` : ''}`;
+    fields.push({ name: '👑 Leader', value: `${who}: ${ordinal(roll.leaderRoll)} kingdom roll this turn.`, inline: false });
+  }
   return fields;
 }
 
@@ -287,6 +291,12 @@ export function targetLabel(roll) {
 }
 
 /** Buttons under a GM DM. */
+/** 1st, 2nd, 3rd, 4th … 11th, 12th, 13th, 21st. */
+export function ordinal(n) {
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  return `${n}${teen ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+}
+
 export function gmButtons(roll) {
   if (roll.rerolled) return []; // superseded by the Hero Point reroll
   const buttons = [];

@@ -442,8 +442,8 @@ test('buildKingdom: snapshot shape', () => {
   assert.deepEqual(b.collectUnknown, []);
   assert.deepEqual(b.ruin.crime, { value: 3, threshold: 10, penalty: 1 });
   assert.deepEqual(Object.keys(b.ruin).sort(), ['corruption', 'crime', 'decay', 'strife']);
-  assert.deepEqual(b.leaders.treasurer, { vacant: true, invested: false, uuid: null });
-  assert.deepEqual(b.leaders.counselor, { vacant: false, invested: true, uuid: 'Actor.x' });
+  assert.deepEqual(b.leaders.treasurer, { vacant: true, invested: false, uuid: null, actorId: null, name: null });
+  assert.deepEqual(b.leaders.counselor, { vacant: false, invested: true, uuid: 'Actor.x', actorId: null, name: null });
   assert.equal(Object.keys(b.leaders).length, 8);
   assert.equal(b.skills.trade.mod, 5);
   assert.deepEqual(b.groups, [{ name: 'Elves', negotiationDC: 12 }]);
@@ -544,4 +544,10 @@ test('buildKingdom: effects and modifiers in outcomes', () => {
   assert.equal(o.text, 'Get gain 1 Fame.');
   assert.equal(o.effects[0].resource, 'Fame');
   assert.equal(o.modifiers[0].label, 'L:activities.x.btn');
+});
+
+test('buildKingdom: leaders carry the holder actor id and name from leaderActor', () => {
+  const b = buildKingdom(makeK(), [], { leaderActor: (uuid) => (uuid === 'Actor.x' ? { actorId: 'x', name: 'Valeros' } : null) });
+  assert.deepEqual(b.leaders.counselor, { vacant: false, invested: true, uuid: 'Actor.x', actorId: 'x', name: 'Valeros' });
+  assert.deepEqual(b.leaders.treasurer, { vacant: true, invested: false, uuid: null, actorId: null, name: null });
 });

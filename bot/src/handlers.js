@@ -150,7 +150,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
     // Nothing left for the GM to decide (no buttons) on a pre-judged public roll: no DM,
     // unless it repeats a once-per-turn kingdom activity (the GM DM says "already done this turn").
-    const skipDm = preJudged && !roll.repeat && !gmButtons(store.getRoll(roll.id)).length;
+    const skipDm = preJudged && !roll.repeat && !(roll.leaderRoll > 1) && !gmButtons(store.getRoll(roll.id)).length;
     if ((dmGms || secret) && !skipDm) await sendGmDms(store.getRoll(roll.id));
     return store.getRoll(roll.id);
   }

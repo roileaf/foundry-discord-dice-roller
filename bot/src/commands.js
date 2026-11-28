@@ -69,6 +69,7 @@ export const commands = [
           { type: STRING, name: 'activity', description: 'The kingdom activity', required: true, autocomplete: true },
           { type: STRING, name: 'skill', description: 'The kingdom skill to use', required: true, autocomplete: true },
           { type: STRING, name: 'group', description: 'The group you negotiate with (diplomacy activities)', autocomplete: true },
+          { type: STRING, name: 'leader', description: 'The leader performing it (default: the role your character holds)', autocomplete: true },
           { type: INTEGER, name: 'modifier', description: 'Extra situational bonus/penalty, e.g. 2 or -1', min_value: -20, max_value: 20 },
           secretOption,
         ],

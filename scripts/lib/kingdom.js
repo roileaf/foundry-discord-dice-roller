@@ -474,7 +474,12 @@ function consumptionOf(kingdom, realm) {
   };
 }
 
-export function buildKingdom(kingdom, activities, { localize = (k) => k, events = [], kmt = null, realm = null, realmUnread = false } = {}) {
+function holderOf(uuid, leaderActor) {
+  const holder = uuid ? leaderActor(uuid) : null;
+  return { actorId: holder?.actorId ?? null, name: holder?.name ?? null };
+}
+
+export function buildKingdom(kingdom, activities, { localize = (k) => k, events = [], kmt = null, realm = null, realmUnread = false, leaderActor = () => null } = {}) {
   const settings = kingdom.settings ?? {};
   const stats = kingdomStats(kingdom, kmt);
   const realmData = realm ?? sheetRealm(kingdom);
@@ -555,6 +560,8 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
         vacant: isLeaderVacant(kingdom, l),
         invested: kingdom.leaders?.[l]?.invested === true,
         uuid: kingdom.leaders?.[l]?.uuid ?? null,
+        // Who holds the role (resolved in Foundry), so Discord can name the leader who rolls.
+        ...holderOf(kingdom.leaders?.[l]?.uuid, leaderActor),
       }]),
     ),
     skills: skillModifiers(view),
