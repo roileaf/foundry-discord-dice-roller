@@ -551,3 +551,15 @@ test('buildKingdom: leaders carry the holder actor id and name from leaderActor'
   assert.deepEqual(b.leaders.counselor, { vacant: false, invested: true, uuid: 'Actor.x', actorId: 'x', name: 'Valeros' });
   assert.deepEqual(b.leaders.treasurer, { vacant: true, invested: false, uuid: null, actorId: null, name: null });
 });
+
+test('a leader supported by a feat or the government is not vacant (Control DC, penalties)', () => {
+  const k = makeK();
+  k.leaders.ruler = { uuid: null, vacant: true, invested: false, type: 'pc' };
+  assert.equal(controlDC(k), 24);
+  assert.equal(controlDC({ ...k, government: { ...(k.government ?? {}), featSupportedLeader: 'ruler' } }), 22);
+  assert.equal(controlDC({ ...k, bonusFeats: [{ id: 'civil-service', supportedLeader: 'ruler' }] }), 22);
+  assert.equal(controlDC({ ...k, features: [{ id: 'some-feature', supportedLeader: 'ruler' }] }), 22);
+  const t = makeK();
+  t.bonusFeats = [{ id: 'civil-service', supportedLeader: 'treasurer' }];
+  assert.equal(skillModifiers(t).trade.mod, skillModifiers(makeK()).trade.mod + 1); // no treasurer vacancy −1
+});

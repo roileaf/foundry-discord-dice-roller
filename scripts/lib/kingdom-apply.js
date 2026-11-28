@@ -50,6 +50,8 @@ function applyPath(k, op, notes, storage, ruinThresholds) {
     const delta = num(op.delta);
     next = old + delta;
     if (parts[0] === 'commodities' && delta > 0) next = Math.min(Math.max(storage, old), next);
+    // Kingmaker Tools caps Fame gains at its maximum (a setting, default 3); never lowers what's there.
+    if (parts[0] === 'fame' && delta > 0) next = Math.min(Math.max(num(k.settings?.maximumFamePoints ?? 3), old), next);
     next = Math.max(0, next);
   }
   if (parts[0] === 'ruin' && op.delta !== undefined && num(op.delta) > 0) {

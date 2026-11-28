@@ -131,3 +131,12 @@ test('endTurn resets creative and supernatural solutions like Kingmaker Tools', 
   assert.equal(r.creativeSolutions, 0);
   assert.equal(r.supernaturalSolutions, 0);
 });
+
+test('Fame gains are capped at settings.maximumFamePoints (default 3); never lowered by the cap', () => {
+  const k = { fame: { now: 2, next: 0 } };
+  assert.equal(applyKingdomOps(k, [{ path: 'fame.now', delta: 5 }]).kingdom.fame.now, 3);
+  assert.equal(applyKingdomOps({ ...k, settings: { maximumFamePoints: 6 } }, [{ path: 'fame.now', delta: 5 }]).kingdom.fame.now, 6);
+  assert.equal(applyKingdomOps(k, [{ path: 'fame.next', delta: 4 }]).kingdom.fame.next, 3);
+  assert.equal(applyKingdomOps({ fame: { now: 5 } }, [{ path: 'fame.now', delta: 1 }]).kingdom.fame.now, 5);
+  assert.equal(applyKingdomOps({ fame: { now: 5 } }, [{ path: 'fame.now', delta: -1 }]).kingdom.fame.now, 4);
+});

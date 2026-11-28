@@ -60,7 +60,15 @@ const SIZE_BANDS = [
 ];
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Roles a feat, feature or the government fills (Kingmaker Tools' KingdomData.vacancies). */
+const supportedLeaders = (kingdom) =>
+  new Set([
+    ...(kingdom.features ?? []).map((f) => f?.supportedLeader),
+    ...(kingdom.bonusFeats ?? []).map((f) => f?.supportedLeader),
+    kingdom.government?.featSupportedLeader,
+  ].filter(Boolean));
 const isLeaderVacant = (kingdom, leader) => {
+  if (supportedLeaders(kingdom).has(leader)) return false;
   const l = kingdom.leaders?.[leader];
   return !l || l.vacant === true || !l.uuid;
 };
