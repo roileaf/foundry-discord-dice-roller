@@ -100,3 +100,10 @@ test('addModifier pushes a copy', () => {
   assert.deepEqual(r.modifiers[0], mod);
   assert.equal(k.modifiers.length, 0);
 });
+
+test('ruin exactly at threshold does not overflow', () => {
+  const r = applyKingdomOps(makeK(), [{ path: 'ruin.crime.value', delta: 1 }]);
+  assert.equal(r.kingdom.ruin.crime.value, 10);
+  assert.equal(r.kingdom.ruin.crime.penalty, 1);
+  assert.equal(r.notes.length, 0);
+});

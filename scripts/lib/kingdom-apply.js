@@ -55,7 +55,7 @@ function applyPath(k, op, notes, storage) {
   if (parts[0] === 'ruin' && op.delta !== undefined && num(op.delta) > 0) {
     const ruin = k.ruin?.[parts[1]];
     const threshold = num(ruin?.threshold);
-    if (ruin && threshold > 0 && next >= threshold && num(ruin.penalty) < MAX_PENALTY) {
+    if (ruin && threshold > 0 && next > threshold && num(ruin.penalty) < MAX_PENALTY) {
       const name = parts[1][0].toUpperCase() + parts[1].slice(1);
       ruin.penalty = num(ruin.penalty) + 1;
       next = 0;
