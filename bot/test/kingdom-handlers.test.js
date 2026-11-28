@@ -720,3 +720,28 @@ test('an event check with a choose-one outcome gets option buttons too', () => {
   const ids = gmButtons(roll).flatMap((r) => r.components.map((c) => c.custom_id));
   assert.ok(ids.includes('dr:kopt:9:1.1') && ids.includes('dr:kopt:9:1.2'));
 });
+
+test('Apply all never queues a cost: on Claim Hex it queues only the outcome effects', async () => {
+  await setup({ tweak: (k) => { withChoices(k); k.activities.find((a) => a.id === 'claim-hex').outcomes.success.effects = [fx('Fame', 1, 1)]; } });
+  await h.onCommand(kingdom(A, 'roll', { activity: 'claim-hex', skill: 'trade', modifier: 11 }));
+  assert.ok(customIds(lastDm()).includes('dr:kapply:1:0'));
+  assert.ok(customIds(lastDm()).includes('dr:kapplyall:1'));
+  await h.onButton(btn('dr:kapplyall:1', GM));
+  assert.deepEqual(store.pendingActions('kingmaker').map((a) => a.effectIndex), [1]);
+  // the cost keeps its own button, with no Apply all beside it
+  const ids = customIds(latest());
+  assert.ok(ids.includes('dr:kapply:1:0'));
+  assert.ok(!ids.includes('dr:kapplyall:1'));
+});
+
+test('a roll whose only pending item is a cost shows no Apply all button', async () => {
+  await setup({ tweak: withChoices });
+  await h.onCommand(kingdom(A, 'roll', { activity: 'claim-hex', skill: 'trade', modifier: 11 }));
+  const ids = customIds(lastDm());
+  assert.ok(ids.includes('dr:kapply:1:0'));
+  assert.ok(!ids.includes('dr:kapplyall:1'));
+  const all = btn('dr:kapplyall:1', GM);
+  await h.onButton(all);
+  assert.match(all.calls.replies[0].content, /Nothing left/);
+  assert.equal(store.pendingActions('kingmaker').length, 0);
+});

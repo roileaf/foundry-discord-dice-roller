@@ -259,9 +259,11 @@ function kingdomButtons(roll) {
   }
   const pending = applicableEffects(effects, states);
   if (pending.length) {
+    // Apply all skips costs: shown only when it has something else to queue
+    const all = applicableEffects(effects, states, { skipCosts: true }).length;
     rows.push([
       ...pending.slice(0, 4).map((idx) => button(`dr:kapply:${roll.id}:${idx}`, `Apply: ${tagged(effects[idx], effects[idx].label ?? 'effect')}`.slice(0, 80), 3, '👑')),
-      button(`dr:kapplyall:${roll.id}`, 'Apply all', 4, '👑'),
+      ...(all ? [button(`dr:kapplyall:${roll.id}`, 'Apply all', 4, '👑')] : []),
     ]);
   }
   return rows;

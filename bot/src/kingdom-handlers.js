@@ -302,8 +302,8 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     async kapplyall(i, id) {
       if (!isGm(i.user.id)) fail('not-gm');
       const roll = kingdomRollOf(id);
-      // choice groups are left to their option buttons
-      const todo = applicableEffects(effectsOf(roll), roll.effectStates);
+      // choice groups are left to their option buttons, costs to their own Apply buttons
+      const todo = applicableEffects(effectsOf(roll), roll.effectStates, { skipCosts: true });
       if (!todo.length) throw new UserError('Nothing left to apply.');
       await queueEffects(i, roll, todo);
     },

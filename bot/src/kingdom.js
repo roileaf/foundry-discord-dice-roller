@@ -154,13 +154,15 @@ export function chosenOption(effects, states, group) {
 }
 
 /**
- * Indices of the effects Apply / Apply all may queue: not manual, not sent yet, and outside choice groups
- * (an effect of the picked option only to retry a failed one).
+ * Indices of the effects Apply may queue: not manual, not sent yet, and outside choice groups
+ * (an effect of the picked option only to retry a failed one). `skipCosts` is Apply all: costs are
+ * press-only, since Kingmaker Tools never deducts them and the table may have paid in Foundry.
  */
-export function applicableEffects(effects, states) {
+export function applicableEffects(effects, states, { skipCosts = false } = {}) {
   return effects
     .map((effect, idx) => ({ effect, idx, state: states?.[idx]?.state }))
     .filter(({ effect, state }) => !manualEffect(effect) && !SENT.includes(state) && state !== 'notChosen')
+    .filter(({ effect }) => !(skipCosts && effect.cost))
     .filter(({ effect, state }) => !effect.choice || (state === 'failed' && chosenOption(effects, states, effect.choice.group) === effect.choice.option))
     .map(({ idx }) => idx);
 }
