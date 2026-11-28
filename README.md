@@ -6,6 +6,14 @@ Works with **Pathfinder 2e, Starfinder 2e, D&D 5e, Draw Steel and Daggerheart**,
 
 📖 **[Read the wiki](https://github.com/roileaf/foundry-discord-dice-roller/wiki)** for setup, player and GM guides, and per-system details.
 
+<p>
+  <img src="docs/images/strike-hit.png" width="32%" alt="An attack against a target, with the automatic damage request">
+  <img src="docs/images/spell-save-gm.png" width="32%" alt="GM DM for a Fireball: each creature's save and damage share">
+  <img src="docs/images/trip-gm.png" width="32%" alt="Trip judged against the creature's Reflex DC, with Apply Prone">
+</p>
+
+<sub>Rendered from the bot's real output, using sample characters. More on the <a href="https://github.com/roileaf/foundry-discord-dice-roller/wiki">wiki</a>.</sub>
+
 ## Features
 
 - **`/roll` anything your character can roll.** Autocomplete covers checks, saves, skills, attacks, spells and abilities, with MAP, advantage, edges and banes, and Hope and Fear. `/r` rolls free dice.
