@@ -656,6 +656,25 @@ test('roll card offers a Hero Point reroll when the PC has Hero Points', async (
   assert.equal(s.calls.replies[0].components, undefined);
 });
 
+test('a /request roll offers the Hero Point reroll too', async () => {
+  await h.onCommand(cmd('request', GM, { player: A, what: 'skill:athletics' }));
+  const press = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
+  await h.onButton(press);
+  assert.ok(allText(press.calls.replies[0].components).includes('dr:hero:1'));
+});
+
+test('group check: reroll offered, and the summary follows the reroll', async () => {
+  await h.onCommand(cmd('request', GM, { everyone: true, what: 'perception', dc: 20 }));
+  const a = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
+  await h.onButton(a);
+  assert.ok(allText(a.calls.replies[0].components).includes('dr:hero:1'));
+  const sentBefore = client.sent.length;
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: A, channelId: 'kchan' }));
+  assert.equal(store.getRoll(2).rerollOf, 1);
+  assert.equal(store.getRequest(1).members.find((m) => m.discordId === A).rollId, 2);
+  assert.equal(client.sent.length, sentBefore); // still no per-roll GM DM in a group check
+});
+
 test('Hero Point reroll: new roll replaces the old, spends the point, only once', async () => {
   await h.onCommand(roll(A, { what: 'strike:longsword', variant: '1', modifier: 1 }));
   const other = makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: B, channelId: 'kchan' });

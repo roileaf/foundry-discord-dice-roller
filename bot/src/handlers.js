@@ -333,7 +333,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, presetDc: true, ...judge(partial, request.dc) };
     let roll;
     try {
-      roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, dmGms: false });
+      roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, dmGms: false, components: heroButton(request.worldId, actor, partial, request.secret) });
     } catch (err) {
       member.rollId = null;
       await store.updateRequest(request.id, { members: request.members });
@@ -789,13 +789,23 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       await store.updateRoll(id, { rerolled: true }); // claim first: blocks double clicks
       await store.addAction({ worldId: old.worldId, type: 'heroPoint', actorId: actor.actorId, rollId: id });
       let partial = attempt(() => rollRollable(rollable, { mode: old.mode, variant: old.variant ?? 0, modifier: old.modifier ?? 0, rng }));
-      partial = { ...withDamageFlags(partial, rollable), rerollOf: id, rerollLabel: heroLabel(actor) };
+      partial = { ...withDamageFlags(partial, rollable), rerollOf: id, rerollLabel: heroLabel(actor), ...(old.requestId !== undefined ? { requestId: old.requestId } : {}) };
       // Same DC/AC/target as before, judged again.
       if (old.outcome && old.needs === 'dc' && old.dc !== undefined && old.dc !== null) {
         partial = { ...partial, dc: old.dc, ...judge(partial, old.dc) };
         for (const k of ['presetDc', 'targetName', 'targetTokenId', 'targetSceneId', 'targetActorId', 'targetOffGuard', 'targetWeaknesses', 'damageChoice']) if (old[k] !== undefined) partial[k] = old[k];
       }
-      const roll = await postRoll(i, partial, { worldId: old.worldId, actorId: actor.actorId });
+      const group = old.requestId !== undefined ? store.getRequest(old.requestId) : null;
+      const inGroup = !!group?.group;
+      const roll = await postRoll(i, partial, { worldId: old.worldId, actorId: actor.actorId, dmGms: !inGroup });
+      // A group check's summary follows the reroll.
+      if (inGroup) {
+        const member = group.members.find((m) => m.rollId === id);
+        if (member) {
+          member.rollId = roll.id;
+          await refreshGroupSummary(await store.updateRequest(group.id, { members: group.members }));
+        }
+      }
       try {
         await i.message?.edit({ components: [] });
       } catch (err) {
@@ -938,7 +948,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       try {
         let partial = attempt(() => rollRollable(rollable, { rng }));
         if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, presetDc: true, ...judge(partial, request.dc) };
-        roll = await postRoll(i, { ...withDamageFlags(partial, rollable), requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret });
+        roll = await postRoll(i, { ...withDamageFlags(partial, rollable), requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, components: heroButton(request.worldId, actor, partial, request.secret) });
       } catch (err) {
         await store.updateRequest(id, { rolledRollId: null });
         throw err;
