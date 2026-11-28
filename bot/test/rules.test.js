@@ -24,7 +24,7 @@ const duality = { key: 'trait:agility', label: 'Agility', group: 'Trait', dice: 
 const reaction = { ...duality, key: 'reaction:agility', label: 'Agility Reaction', rule: 'duality-reaction' };
 
 test('rule and mode names', () => {
-  assert.deepEqual([...RULES].sort(), ['damage', 'dnd5e-death-save', 'ds-tiers', 'duality', 'duality-reaction', 'flat', 'info', 'pass-fail', 'pf2e-degrees', 'total'].sort());
+  assert.deepEqual([...RULES].sort(), ['damage', 'dnd5e-death-save', 'ds-tiers', 'duality', 'duality-reaction', 'flat', 'info', 'pass-fail', 'pf2e-degrees', 'spell-save', 'total'].sort());
   assert.deepEqual([...MODES].sort(), ['advantage', 'bane', 'disadvantage', 'double-bane', 'double-edge', 'edge'].sort());
 });
 

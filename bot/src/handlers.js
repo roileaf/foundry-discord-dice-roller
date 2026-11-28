@@ -1,6 +1,6 @@
 import { DiceError, rollFormula } from './dice.js';
 import { resolveActor, findRollable, listRollables, rollablesOf, snapshotAgeDays } from './actors.js';
-import { rollRollable, damagePartial, judge, penalty } from './rules.js';
+import { rollRollable, damagePartial, judge, penalty, basicSaveMultiplier } from './rules.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
@@ -133,7 +133,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       channelId: i.channelId,
     });
     if (secret) {
-      await i.reply({ content: SECRET_TEXT, flags: EPHEMERAL });
+      const comps = components(roll.id);
+      await i.reply({ content: SECRET_TEXT, flags: EPHEMERAL, ...(comps.length ? { components: comps } : {}) });
     } else {
       const actor = actorById(worldId, actorId);
       const embed = publicRollEmbed(roll, actor, actor ? snapshotAgeDays(snapshotOf(worldId)) : null, { userName: roll.userName });
@@ -330,6 +331,68 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
   }
 
+  /**
+   * "Who's in the area?" menu under a spell-save card: the scene's creatures (or the PCs, when a
+   * creature casts), with the thread/roll target pre-selected.
+   */
+  function areaMenu(worldId, actor, target) {
+    const snap = snapshotOf(worldId);
+    const raw = actor.npc
+      ? (snap?.actors ?? []).map((a) => ({ name: a.name, value: `pc:${a.actorId}` }))
+      : (snap?.targets ?? []).map((t) => ({ name: t.name, value: t.tokenId }));
+    if (!raw.length) return () => [];
+    // Tell apart creatures with the same name ("Goblin", "Goblin (2)").
+    const count = new Map();
+    const options = raw.slice(0, 25).map((c) => {
+      const n = (count.get(c.name) ?? 0) + 1;
+      count.set(c.name, n);
+      const picked = !target?.isPc && target?.token?.tokenId === c.value;
+      return { label: `${c.name}${n > 1 ? ` (${n})` : ''}`.slice(0, 100), value: c.value, ...(picked ? { default: true } : {}) };
+    });
+    return (id) => [row({ type: 3, custom_id: `dr:area:${id}`, placeholder: "Who's in the area?", min_values: 1, max_values: options.length, options })];
+  }
+
+  /** The caster picked the creatures: roll each one's save against the spell DC (results go to the GM). */
+  async function rollSaves(i, id) {
+    const roll = store.getRoll(id);
+    if (!roll?.save) throw new UserError('That spell roll no longer exists.');
+    const caster = actorById(roll.worldId, roll.actorId);
+    if (roll.discordId !== i.user.id && caster?.ownerDiscordId !== i.user.id && !isGm(i.user.id)) {
+      throw new UserError('Only the caster (or a GM) can pick the creatures.');
+    }
+    if (roll.saves) throw new UserError('Saves were already rolled for this spell.');
+    const snap = snapshotOf(roll.worldId);
+    const { stat, basic, dc } = roll.save;
+    const statLabel = stat[0].toUpperCase() + stat.slice(1);
+    const names = new Map();
+    for (const opt of i.message?.components?.[0]?.components?.[0]?.options ?? []) names.set(opt.value, opt.label);
+    const saves = (i.values ?? []).map((value) => {
+      let who;
+      let entry;
+      if (value.startsWith('pc:')) {
+        who = snap?.actors?.find((a) => a.actorId === value.slice(3));
+        entry = { actorId: who?.actorId };
+      } else {
+        who = snap?.targets?.find((t) => t.tokenId === value);
+        entry = { tokenId: value, sceneId: who?.sceneId ?? null };
+      }
+      entry.name = names.get(value) ?? who?.name ?? value;
+      if (!who) return { ...entry, error: 'no longer on the synced scene' };
+      const saveRoll = findRollable(who, `save:${stat}`);
+      if (!saveRoll) return { ...entry, error: `no ${statLabel} save synced` };
+      const p = attempt(() => rollRollable(saveRoll, { rng }));
+      const { degree, outcome } = judge(p, dc);
+      const multiplier = basic && roll.total > 0 ? basicSaveMultiplier(degree) : null;
+      return { ...entry, total: p.total, natural: p.natural, degree, outcome, multiplier, damage: multiplier === null ? null : Math.floor(roll.total * multiplier) };
+    });
+    const n = saves.length;
+    const publicResult = `Saves rolled for ${n} creature${n === 1 ? '' : 's'} — the GM has the results`;
+    const updated = await store.updateRoll(id, { saves, publicResult });
+    if (roll.secret) await i.update({ content: `${SECRET_TEXT} ${publicResult}.`, components: [] });
+    else await i.update({ embeds: [publicRollEmbed(updated, caster, snapshotAgeDays(snap), { userName: updated.userName })], components: [] });
+    await refreshGmDms(updated);
+  }
+
   /** Marks a roll as able to roll damage, so the GM DM can offer Damage/Critical after a hit. */
   const withDamageFlags = (partial, rollable) => ({ ...partial, hasDamage: !!rollable.damage?.normal, hasCritical: !!rollable.damage?.critical });
 
@@ -394,7 +457,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       // Creature rolls stay hidden unless the GM says secret:false.
       const secretOpt = i.options.getBoolean('secret');
       const secret = actor.npc ? secretOpt !== false : !!secretOpt;
-      let roll = await postRoll(i, partial, { worldId, actorId: actor.actorId, secret, components: heroButton(worldId, actor, partial, secret) });
+      const components = rollable.rule === 'spell-save' ? areaMenu(worldId, actor, target) : heroButton(worldId, actor, partial, secret);
+      let roll = await postRoll(i, partial, { worldId, actorId: actor.actorId, secret, components });
       if (isInitiative) {
         await store.addAction({
           worldId,
@@ -726,6 +790,33 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       await refreshGmDms(updated);
     },
 
+    /** GM applies a basic-save spell's damage to every creature that failed or succeeded (its share each). */
+    async applyall(i, id) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = store.getRoll(id);
+      if (!roll?.saves) throw new UserError('No saves were rolled for that spell yet.');
+      const saves = roll.saves.map((s) => ({ ...s }));
+      const todo = saves.map((s, idx) => [s, idx]).filter(([s]) => s.damage > 0 && (!s.applyState || s.applyState === 'failed'));
+      if (!todo.length) throw new UserError('Nothing left to apply.');
+      for (const [s, idx] of todo) {
+        await store.addAction({
+          worldId: roll.worldId,
+          type: 'applyDamage',
+          rollId: roll.id,
+          saveIndex: idx,
+          tokenId: s.tokenId ?? null,
+          actorId: s.actorId ?? null,
+          sceneId: s.sceneId ?? null,
+          multiplier: s.multiplier,
+          parts: roll.parts?.length ? roll.parts.map(({ total, type }) => ({ total, type })) : [{ total: roll.total, type: '' }],
+        });
+        Object.assign(s, { applyState: 'queued', applyError: null });
+      }
+      const updated = await store.updateRoll(id, { saves });
+      await i.reply({ content: `Queued for ${todo.length} — Foundry applies it within a minute while the world is open in your GM browser.`, flags: EPHEMERAL });
+      await refreshGmDms(updated);
+    },
+
     /** GM asks the player (in the roll's channel) to roll damage for a hit (manual: secret rolls, or a retry). */
     async askdmg(i, id, kind) {
       if (!isGm(i.user.id)) fail('not-gm');
@@ -795,7 +886,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const roll = store.getRoll(id);
       if (!roll) throw new UserError('That roll no longer exists.');
       if (roll.secret) throw new UserError("Secret rolls can't be revealed in the thread.");
-      if (!roll.outcome) throw new UserError(roll.needs === 'difficulty' ? 'Set a difficulty first.' : 'Set a DC first.');
+      if (roll.kind === 'spell-save' && !roll.saves?.some((s) => s.outcome)) throw new UserError('No saves have been rolled yet.');
+      if (!roll.outcome && roll.kind !== 'spell-save') throw new UserError(roll.needs === 'difficulty' ? 'Set a difficulty first.' : 'Set a DC first.');
       if (roll.revealed) throw new UserError('Already revealed.');
       await i.deferReply({ flags: EPHEMERAL });
       const updated = await store.updateRoll(id, { revealed: true }); // claim before posting
@@ -866,6 +958,13 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       for (const a of actions ?? []) {
         if (!store.getRoll(a.rollId)) continue;
         let patch = null;
+        if (a.type === 'applyDamage' && a.saveIndex !== undefined && a.saveIndex !== null) {
+          // One creature of a spell's saves.
+          const saves = (store.getRoll(a.rollId).saves ?? []).map((s) => ({ ...s }));
+          if (saves[a.saveIndex]) Object.assign(saves[a.saveIndex], { applyState: a.state, applyError: a.error ?? null });
+          await refreshGmDms(await store.updateRoll(a.rollId, { saves }));
+          continue;
+        }
         if (a.type === 'applyDamage') patch = { applyState: a.state, applyError: a.error ?? null };
         if (a.type === 'initiative') patch = { initiativeState: a.state, initiativeError: a.error ?? null };
         if (a.type === 'heal') patch = { applyState: a.state, applyError: a.error ?? null };
@@ -893,6 +992,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     onSelect: (i) =>
       guard(i, async () => {
         const [prefix, action, id, kind] = String(i.customId).split(':');
+        if (prefix === 'dr' && action === 'area') return rollSaves(i, Number(id));
         if (prefix !== 'dr' || action !== 'dmgsel') return;
         const value = i.values?.[0];
         await rollDamage(i, Number(id), kind === 'critical', value === 'base' || value === undefined ? null : Number(value));

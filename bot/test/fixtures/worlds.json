@@ -154,6 +154,37 @@
             "mod": 12,
             "rule": "pf2e-degrees",
             "modes": []
+          },
+          {
+            "key": "spellsave:fb",
+            "label": "Fireball (basic Reflex, DC 20)",
+            "group": "Spell",
+            "dice": "",
+            "mod": 0,
+            "rule": "spell-save",
+            "modes": [],
+            "save": {
+              "stat": "reflex",
+              "basic": true,
+              "dc": 20
+            },
+            "damage": {
+              "normal": "6d6 fire"
+            }
+          },
+          {
+            "key": "spellsave:fear",
+            "label": "Fear (Will, DC 20)",
+            "group": "Spell",
+            "dice": "",
+            "mod": 0,
+            "rule": "spell-save",
+            "modes": [],
+            "save": {
+              "stat": "will",
+              "basic": false,
+              "dc": 20
+            }
           }
         ],
         "ac": 16,

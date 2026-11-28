@@ -283,7 +283,7 @@ test('autocomplete: what, mode, variant, pc', async () => {
 test('request autocomplete lists the target player rollables', async () => {
   const i = ac('request', GM, { player: B, __focused: { name: 'what', value: '' } });
   await h.onAutocomplete(i);
-  assert.deepEqual(i.calls.responds[0], [{ name: 'Perception: Perception', value: 'perception' }, { name: 'Save: Will', value: 'save:will' }]);
+  assert.deepEqual(i.calls.responds[0].slice(0, 2), [{ name: 'Perception: Perception', value: 'perception' }, { name: 'Save: Will', value: 'save:will' }]);
 });
 
 test('allowed channels restrict commands, threads inherit parent', async () => {
@@ -309,7 +309,7 @@ test('reveal blocked by permissions explains why and stays unrevealed', async ()
 test('GM without a PC sees every PC\'s rolls and can roll one directly', async () => {
   const a = ac('roll', GM, { __focused: { name: 'what', value: 'ezren' } });
   await h.onAutocomplete(a);
-  assert.deepEqual(a.calls.responds[0], [{ name: 'Ezren · Perception: Perception', value: 'ezren::perception' }, { name: 'Ezren · Save: Will', value: 'ezren::save:will' }]);
+  assert.deepEqual(a.calls.responds[0].slice(0, 2), [{ name: 'Ezren · Perception: Perception', value: 'ezren::perception' }, { name: 'Ezren · Save: Will', value: 'ezren::save:will' }]);
   const all = ac('roll', GM, { __focused: { name: 'what', value: 'athletics' } });
   await h.onAutocomplete(all);
   assert.deepEqual(all.calls.responds[0].map((c) => c.value), ['valeros::skill:athletics']);
@@ -959,4 +959,97 @@ test('normal damage does not show critical specialization', async () => {
   await h.onCommand(roll(A, { what: 'strike:longsword' }));
   await h.onSelect(sel('dr:dmgsel:1:normal', A, ['base']));
   assert.ok(!/Critical specialization/.test(client.channelMessages.at(-1).payload.embeds[0].description));
+});
+
+// ---- Spell saves ----
+
+const castFireball = async (extra = {}) => {
+  const c = roll(B, { what: 'spellsave:fb', ...extra });
+  await h.onCommand(c);
+  return c;
+};
+
+test('spell save: card rolls the damage and offers a creature menu; the GM DM waits for it', async () => {
+  await h.onCommand(cmd('target', GM, { target: 't1' }));
+  const c = await castFireball();
+  const reply = c.calls.replies[0];
+  assert.match(reply.embeds[0].description, /## 24/);
+  const menu = reply.components[0].components[0];
+  assert.equal(menu.type, 3);
+  assert.equal(menu.custom_id, 'dr:area:1');
+  assert.equal(menu.max_values, 2);
+  assert.deepEqual(menu.options.map((o) => [o.value, !!o.default]), [['t1', true], ['t2', false]]);
+  const dm = client.sent.at(-1).payload.embeds[0];
+  assert.match(allText(dm), /Waiting for the caster/);
+});
+
+test('spell save: caster picks creatures, bot rolls their saves privately, then GM applies to all', async () => {
+  await castFireball();
+  const other = sel('dr:area:1', A, ['t1']);
+  await h.onSelect(other);
+  assert.ok(isEphemeral(other.calls.replies[0]));
+
+  const pick = sel('dr:area:1', B, ['t1', 't2']);
+  await h.onSelect(pick);
+  const saves = store.getRoll(1).saves;
+  assert.equal(saves[0].name, 'Goblin Warrior');
+  assert.equal(saves[0].total, 18); // d20 11 + 7 vs DC 20
+  assert.equal(saves[0].outcome, 'Failure');
+  assert.equal(saves[0].multiplier, 1);
+  assert.equal(saves[0].damage, 24);
+  assert.match(saves[1].error, /no Reflex save/);
+  // Public: no outcomes, no DC beyond the caster's own label.
+  const pub = pick.calls.updates[0];
+  assert.deepEqual(pub.components, []);
+  assert.match(pub.embeds[0].description, /Saves rolled for 2 creatures/);
+  assert.ok(!/Failure/.test(allText(pub)));
+  // GM DM refreshed with one line per creature and the Apply to all button.
+  const dm = client.edits.at(-1).payload;
+  assert.match(allText(dm.embeds[0]), /Goblin Warrior.*18.*Failure.*24/);
+  assert.ok(allText(dm.components).includes('dr:applyall:1'));
+
+  const again = sel('dr:area:1', B, ['t1']);
+  await h.onSelect(again);
+  assert.ok(isEphemeral(again.calls.replies[0]));
+
+  const notGm = btn('dr:applyall:1', B);
+  await h.onButton(notGm);
+  assert.ok(isEphemeral(notGm.calls.replies[0]));
+  assert.equal(store.pendingActions('kingmaker').length, 0);
+
+  await h.onButton(btn('dr:applyall:1', GM));
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.type, 'applyDamage');
+  assert.equal(action.tokenId, 't1');
+  assert.equal(action.multiplier, 1);
+  assert.equal(action.saveIndex, 0);
+  assert.deepEqual(action.parts, [{ total: 24, type: 'fire' }]);
+  assert.ok(!allText(client.edits.at(-1).payload.components).includes('dr:applyall'));
+
+  await h.onActionsDone([{ ...action, state: 'applied' }]);
+  assert.equal(store.getRoll(1).saves[0].applyState, 'applied');
+  assert.match(allText(client.edits.at(-1).payload.embeds[0]), /✅/);
+});
+
+test('spell save: reveal posts each creature outcome, never the DC', async () => {
+  await castFireball();
+  await h.onSelect(sel('dr:area:1', B, ['t1']));
+  await h.onButton(btn('dr:reveal:1', GM));
+  const posted = client.channelMessages.at(-1).payload.content;
+  assert.match(posted, /Goblin Warrior: Failure/);
+  assert.ok(!/DC/.test(posted));
+});
+
+test('spell save: non-basic save shows degrees only, no Apply to all', async () => {
+  const c = roll(B, { what: 'spellsave:fear' });
+  await h.onCommand(c);
+  await h.onSelect(sel('dr:area:1', B, ['t1']));
+  const saves = store.getRoll(1).saves;
+  assert.match(saves[0].error, /no Will save/);
+  assert.ok(!allText(client.edits.at(-1).payload.components).includes('dr:applyall'));
+});
+
+test('spell save: basic save damage share by degree', async () => {
+  const { basicSaveMultiplier } = await import('../src/rules.js');
+  assert.deepEqual([0, 1, 2, 3].map(basicSaveMultiplier), [2, 1, 0.5, 0]);
 });

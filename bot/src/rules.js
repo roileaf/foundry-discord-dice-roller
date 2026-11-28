@@ -30,7 +30,10 @@ export function parseDamage(text) {
   return groups.map((g) => ({ formula: g.formula.replace(/[+\-*]+$/, ''), type: g.type })).filter((g) => /\d/.test(g.formula));
 }
 
-export const RULES = new Set(['pf2e-degrees', 'flat', 'pass-fail', 'dnd5e-death-save', 'ds-tiers', 'duality', 'duality-reaction', 'damage', 'total', 'info']);
+export const RULES = new Set(['pf2e-degrees', 'flat', 'pass-fail', 'dnd5e-death-save', 'ds-tiers', 'duality', 'duality-reaction', 'damage', 'total', 'info', 'spell-save']);
+
+/** PF2e basic save: share of the damage by degree (critical failure → double … critical success → none). */
+export const basicSaveMultiplier = (degree) => [2, 1, 0.5, 0][degree];
 export const MODES = new Set(['advantage', 'disadvantage', 'edge', 'bane', 'double-edge', 'double-bane']);
 
 const D20_RULES = new Set(['pf2e-degrees', 'flat', 'pass-fail', 'dnd5e-death-save']);
@@ -150,6 +153,14 @@ export function rollRollable(rollable, { mode, variant = 0, modifier = 0, rng = 
     if (rule === 'duality') out.publicResult = critical ? 'Critical Success' : hope > fear ? 'with Hope' : 'with Fear';
     else if (critical) out.publicResult = 'Critical';
     return out;
+  }
+
+  // Spell with a save: roll its damage (if any); the creatures' saves are rolled later.
+  if (rule === 'spell-save') {
+    const base = { key: rollable.key, label: rollable.label, group: rollable.group, rule, kind: 'spell-save', save: rollable.save, needs: null };
+    if (!rollable.damage?.normal) return { ...base, total: null };
+    const { formula, terms, parts, total } = damagePartial(rollable, { rng });
+    return { ...base, formula, terms, parts, total };
   }
 
   // damage / total: roll a formula

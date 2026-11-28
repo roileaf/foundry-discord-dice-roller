@@ -81,10 +81,28 @@ function resultIcon(text) {
 }
 
 function body(roll) {
-  const line = [expression(roll), ...tags(roll)].join(' · ');
+  const line = [expression(roll), ...tags(roll)].filter(Boolean).join(' · ');
   const result = roll.publicResult ? `\n${resultIcon(roll.publicResult)} **${roll.publicResult}**` : '';
   const critSpec = roll.critSpecText ? roll.critSpecText.split('\n').map((t) => `\n⚔️ **Critical specialization:** ${t}`).join('') : '';
-  return `## ${roll.total}\n-# ${line}${result}${critSpec}`;
+  const head = roll.total === null || roll.total === undefined ? '' : `## ${roll.total}\n`;
+  return `${head}${line ? `-# ${line}` : ''}${result}${critSpec}`.trim();
+}
+
+const SHARE = { 2: 'double', 1: 'full', 0.5: '½', 0: 'none' };
+const APPLY_ICONS = { queued: ' ⏳', applied: ' ✅' };
+
+/** GM-only lines for a spell's saves: "❌ Goblin: 18 · Failure → full (24) ✅". */
+function savesText(roll) {
+  if (!roll.saves) return '⏳ Waiting for the caster to pick creatures';
+  return roll.saves
+    .map((s) => {
+      if (s.error) return `⚠️ ${s.name}: ${s.error}`;
+      const nat = s.natural === 20 || s.natural === 1 ? ` (nat ${s.natural})` : '';
+      const share = s.multiplier !== null && s.multiplier !== undefined ? ` → ${SHARE[s.multiplier]}${s.damage ? ` (${s.damage})` : ''}` : '';
+      const applied = s.applyState === 'failed' ? ` ⚠️ ${s.applyError ?? 'failed'}` : APPLY_ICONS[s.applyState] ?? '';
+      return `${DEGREE_ICONS[s.degree] ?? '🎲'} ${s.name}: ${s.total}${nat} · ${s.outcome}${share}${applied}`;
+    })
+    .join('\n');
 }
 
 function titleIcon(roll) {
@@ -138,6 +156,8 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
       inline: true,
     });
   }
+  // Up to 25 creatures: too long for a field, so the lines go in the description.
+  if (roll.kind === 'spell-save') embed.description = `${embed.description}\n\n**Saves (DC ${roll.save?.dc})**\n${savesText(roll)}`.trim();
   if (roll.targetName) embed.fields.push({ name: 'Target', value: targetText(roll), inline: false });
   if (roll.recoveryState) {
     const status = { queued: '⏳ Dying change queued for Foundry', applied: '✅ Dying updated in Foundry', failed: `⚠️ Couldn't update dying: ${roll.recoveryError ?? 'unknown error'}` }[roll.recoveryState];
@@ -202,6 +222,10 @@ export function gmButtons(roll) {
     buttons.push(button(`dr:diff:${roll.id}:easy`, 'Easy', 3), button(`dr:diff:${roll.id}:medium`, 'Medium', 1), button(`dr:diff:${roll.id}:hard`, 'Hard', 4));
   }
   if (judged(roll) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcome', 2, '📢'));
+  if (roll.saves) {
+    if (roll.saves.some((s) => s.damage > 0 && (!s.applyState || s.applyState === 'failed'))) buttons.push(button(`dr:applyall:${roll.id}`, 'Apply to all', 4, '🩸'));
+    if (roll.saves.some((s) => s.outcome) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcomes', 2, '📢'));
+  }
   const isDamage = roll.kind === 'damage' || roll.kind === 'critical' || roll.rule === 'damage';
   if (isDamage && (roll.targetTokenId || roll.targetActorId) && (!roll.applyState || roll.applyState === 'failed')) {
     if (roll.healing) {
@@ -218,5 +242,6 @@ export function gmButtons(roll) {
 }
 
 export function revealText(roll) {
+  if (roll.saves) return `Saves: ${roll.saves.filter((s) => s.outcome).map((s) => `${s.name}: ${s.outcome}`).join(' · ')}`;
   return `Outcome: ${roll.outcome}`;
 }

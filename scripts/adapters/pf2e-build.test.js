@@ -44,6 +44,31 @@ test('spell attack, spell DC, class DC, spell damage', () => {
   assert.deepEqual(r['spelldmg:s1'], { key: 'spelldmg:s1', label: 'Tempest Surge Damage (electricity)', group: 'Spell', dice: '1d12', mod: 0, rule: 'damage', modes: [] });
 });
 
+test('save spells: basic-save damage spell and a save-only spell become spell-save rollables', () => {
+  const r = byKey(
+    pf2eRollables({
+      damageSpells: [
+        { id: 'fb', name: 'Fireball', damage: '6d6 fire', save: { stat: 'reflex', basic: true, dc: 23 } },
+        { id: 'fear', name: 'Fear', damage: '', save: { stat: 'will', basic: false, dc: 23 } },
+      ],
+    }),
+  );
+  assert.deepEqual(r['spellsave:fb'], {
+    key: 'spellsave:fb',
+    label: 'Fireball (basic Reflex, DC 23)',
+    group: 'Spell',
+    dice: '',
+    mod: 0,
+    rule: 'spell-save',
+    modes: [],
+    save: { stat: 'reflex', basic: true, dc: 23 },
+    damage: { normal: '6d6 fire' },
+  });
+  assert.equal(r['spelldmg:fb'], undefined);
+  assert.equal(r['spellsave:fear'].label, 'Fear (Will, DC 23)');
+  assert.equal(r['spellsave:fear'].damage, undefined);
+});
+
 test('initiative and flat checks', () => {
   const r = byKey(pf2eRollables(flint));
   assert.equal(r.initiative.mod, 12);

@@ -158,18 +158,34 @@ function spellcastingOf(actor) {
     .filter((e) => e && Number.isFinite(e.attack) && Number.isFinite(e.dc));
 }
 
-/** Spells that deal damage, with their base damage formula (no heightening). */
+const SAVE_STATS = new Set(SAVES);
+
+/** The spell's save (reflex/fortitude/will, basic?) and its caster's DC, or null. */
+function spellSaveOf(spell) {
+  const save = spell.system?.defense?.save;
+  if (!save || !SAVE_STATS.has(save.statistic)) return null;
+  const dc = spell.spellcasting?.statistic?.dc?.value;
+  return Number.isFinite(dc) ? { stat: save.statistic, basic: !!save.basic, dc } : null;
+}
+
+/** Spells that deal damage or need a save, with their base damage formula (no heightening). */
 async function damageSpellsOf(actor) {
   const out = [];
   for (const spell of actor.itemTypes?.spell ?? []) {
-    if (spell.isRitual || !Object.keys(spell.system?.damage ?? {}).length) continue;
-    try {
-      const dmg = await spell.getDamage?.();
-      const text = dmg?.template?.damage?.roll?.formula ?? dmg?.roll?.formula ?? (dmg?.roll ? String(dmg.roll) : '');
-      if (text) out.push({ id: spell.id, name: spell.name, damage: text });
-    } catch (err) {
-      console.warn(`discord-roller | could not read damage for spell ${spell.name}`, err);
+    if (spell.isRitual) continue;
+    const save = spellSaveOf(spell);
+    const hasDamage = Object.keys(spell.system?.damage ?? {}).length > 0;
+    if (!hasDamage && !save) continue;
+    let text = '';
+    if (hasDamage) {
+      try {
+        const dmg = await spell.getDamage?.();
+        text = dmg?.template?.damage?.roll?.formula ?? dmg?.roll?.formula ?? (dmg?.roll ? String(dmg.roll) : '');
+      } catch (err) {
+        console.warn(`discord-roller | could not read damage for spell ${spell.name}`, err);
+      }
     }
+    if (text || save) out.push({ id: spell.id, name: spell.name, damage: text, ...(save ? { save } : {}) });
   }
   return out;
 }

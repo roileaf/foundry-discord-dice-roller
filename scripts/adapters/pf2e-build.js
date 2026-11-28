@@ -101,6 +101,22 @@ export function pf2eRollables(data) {
     out.push(info(`spelldc:${e.id}`, `${e.name} Spell DC`, 'Spell', e.dc));
   }
   for (const sp of data.damageSpells ?? []) {
+    // Spells with a save: the caster picks the creatures, the bot rolls their saves.
+    if (sp.save?.stat && Number.isFinite(sp.save.dc)) {
+      const stat = sp.save.stat[0].toUpperCase() + sp.save.stat.slice(1);
+      out.push({
+        key: `spellsave:${sp.id}`,
+        label: `${sp.name} (${sp.save.basic ? `basic ${stat}` : stat}, DC ${sp.save.dc})`,
+        group: 'Spell',
+        dice: '',
+        mod: 0,
+        rule: 'spell-save',
+        modes: [],
+        save: { stat: sp.save.stat, basic: !!sp.save.basic, dc: sp.save.dc },
+        ...(sp.damage ? { damage: { normal: sp.damage } } : {}),
+      });
+      continue;
+    }
     const { formula, types } = splitDamageText(sp.damage);
     if (!formula) continue;
     out.push({ key: `spelldmg:${sp.id}`, label: `${sp.name} Damage${types.length ? ` (${types.join(', ')})` : ''}`, group: 'Spell', dice: formula, mod: 0, rule: 'damage', modes: [] });

@@ -128,8 +128,7 @@ export function rollChatData(roll, actorName, { formatDate = (iso) => new Date(i
   const content = [
     `<div class="discord-roller-chat">`,
     `<header class="dr-header"><i class="fa-brands fa-discord"></i><h3>${escapeHtml(roll.label)}</h3><span class="dr-kind">${kindLabel(roll)}</span></header>`,
-    `<div class="dr-dice">${diceHtml(roll)}</div>`,
-    `<div class="dr-total">${escapeHtml(roll.total)}</div>`,
+    roll.total === null || roll.total === undefined ? '' : `<div class="dr-dice">${diceHtml(roll)}</div><div class="dr-total">${escapeHtml(roll.total)}</div>`,
     resultHtml(roll),
     showOutcome ? outcomeHtml(roll) : '',
     tags.length ? `<div class="dr-tags">${tags.join('')}</div>` : '',

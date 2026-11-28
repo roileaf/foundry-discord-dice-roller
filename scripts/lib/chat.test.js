@@ -183,3 +183,9 @@ test('attack card shows AC when the outcome is visible', () => {
   const { content } = rollChatData({ ...base, group: 'Attack', label: 'Kris', dc: 11, outcome: 'Critical Success', degree: 3 }, 'X');
   assert.match(content, /AC 11/);
 });
+
+test('save-only spell (no damage) has no total line', () => {
+  const { content } = rollChatData({ id: 9, label: 'Fear (Will, DC 20)', rule: 'spell-save', kind: 'spell-save', total: null, publicResult: 'Saves rolled for 1 creature — the GM has the results', at: '2026-01-01T00:00:00Z' }, 'Ezren');
+  assert.ok(!content.includes('dr-total'));
+  assert.ok(!content.includes('null'));
+});
