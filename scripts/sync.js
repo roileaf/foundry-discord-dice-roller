@@ -76,8 +76,10 @@ export function initAutoSync() {
     else if (isSettlementStructure(actor)) scheduleSync();
     else syncIfMapped(actor);
   });
+  // An item (e.g. the slowed condition) on a PC, a creature on the active scene, or a structure NPC on
+  // any settlement scene, active or not.
   for (const hook of ['createItem', 'updateItem', 'deleteItem']) {
-    Hooks.on(hook, (item) => syncIfMapped(item.parent));
+    Hooks.on(hook, (item) => (isSettlementStructure(item?.parent) ? scheduleSync() : syncIfMapped(item?.parent)));
   }
   // Attack targets: creatures added/removed/changed on the active scene, or a new active scene.
   for (const hook of ['createToken', 'updateToken', 'deleteToken']) {
