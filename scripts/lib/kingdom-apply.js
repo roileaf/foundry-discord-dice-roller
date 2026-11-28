@@ -101,6 +101,29 @@ function endTurn(k, storage) {
     .map((m) => (typeof m.turns === 'number' && m.turns > 1 ? { ...m, turns: m.turns - 1 } : m));
 }
 
+// ongoingEvents changes only through these ops (never through a path)
+function findOngoing(k, op) {
+  const list = k.ongoingEvents ?? [];
+  const hit = list.find((e) => e.id === op.id && (op.settlementSceneId === undefined || e.settlementSceneId === op.settlementSceneId));
+  if (!hit) throw new Error(`event not ongoing: ${op.id}`);
+  return hit;
+}
+
+function eventOp(k, op) {
+  if (typeof op.id !== 'string' || !op.id) throw new Error('event id required');
+  const list = (k.ongoingEvents ??= []);
+  if (op.op === 'addOngoingEvent') {
+    const scene = op.settlementSceneId || undefined;
+    if (list.some((e) => e.id === op.id && (e.settlementSceneId || undefined) === scene)) return;
+    list.push({ id: op.id, stage: 0, ...(scene ? { settlementSceneId: scene } : {}) });
+  } else if (op.op === 'setEventStage') {
+    if (!Number.isInteger(op.stage) || op.stage < 0) throw new Error(`invalid stage: ${op.stage}`);
+    findOngoing(k, op).stage = op.stage;
+  } else {
+    list.splice(list.indexOf(findOngoing(k, op)), 1);
+  }
+}
+
 /**
  * `context` carries what Kingmaker Tools derives rather than stores (computed in Foundry):
  * `ruinThresholds` {corruption, crime, decay, strife} (automateStats) and `storage`: a number (the limit of
@@ -113,6 +136,8 @@ export function applyKingdomOps(kingdom, ops, { ruinThresholds = null, storage: 
   for (const op of ops ?? []) {
     if (op.op === 'addModifier') {
       (k.modifiers ??= []).push(clone(op.modifier));
+    } else if (op.op === 'addOngoingEvent' || op.op === 'setEventStage' || op.op === 'resolveEvent') {
+      eventOp(k, op);
     } else if (op.op === 'endTurn') {
       endTurn(k, storage);
     } else {

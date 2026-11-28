@@ -51,7 +51,7 @@ test('snapshot uses Kingmaker Tools data for automated stats', async () => {
 test('event blacklist and homebrew events are honoured', async () => {
   const { kingdomSnapshot } = await load();
   const k = await kingdomSnapshot();
-  assert.deepEqual(k.events, [{ id: 'h1', title: 'Home', text: 'Mine' }]);
+  assert.deepEqual(k.events.map((e) => [e.id, e.title, e.text]), [['h1', 'Home', 'Mine']]);
 });
 
 test('events.json failing still gives a kingdom, with no built-in events', async () => {

@@ -159,3 +159,27 @@ test('Fame gains are capped at settings.maximumFamePoints (default 3); never low
   assert.equal(applyKingdomOps({ fame: { now: 5 } }, [{ path: 'fame.now', delta: 1 }]).kingdom.fame.now, 5);
   assert.equal(applyKingdomOps({ fame: { now: 5 } }, [{ path: 'fame.now', delta: -1 }]).kingdom.fame.now, 4);
 });
+
+test('addOngoingEvent adds an event at stage 0, once', () => {
+  const ops = [{ op: 'addOngoingEvent', id: 'plague', settlementSceneId: 'A' }, { op: 'addOngoingEvent', id: 'plague', settlementSceneId: 'A' }];
+  const r = applyKingdomOps(makeK(), ops).kingdom;
+  assert.deepEqual(r.ongoingEvents, [{ id: 'plague', stage: 0, settlementSceneId: 'A' }]);
+  // a different settlement is a different event; no scene for non-settlement events
+  const more = applyKingdomOps(r, [{ op: 'addOngoingEvent', id: 'plague', settlementSceneId: 'B' }, { op: 'addOngoingEvent', id: 'feud' }]).kingdom;
+  assert.deepEqual(more.ongoingEvents.map((e) => [e.id, e.stage, e.settlementSceneId]), [['plague', 0, 'A'], ['plague', 0, 'B'], ['feud', 0, undefined]]);
+  assert.throws(() => applyKingdomOps(makeK(), [{ op: 'addOngoingEvent' }]), /event id/);
+});
+
+test('setEventStage and resolveEvent work by id; an unknown id throws "event not ongoing"', () => {
+  const k = makeK({ ongoingEvents: [{ id: 'plague', stage: 0, settlementSceneId: 'A' }, { id: 'feud', stage: 0 }] });
+  const staged = applyKingdomOps(k, [{ op: 'setEventStage', id: 'feud', stage: 2 }]).kingdom;
+  assert.deepEqual(staged.ongoingEvents.map((e) => [e.id, e.stage]), [['plague', 0], ['feud', 2]]);
+  const done = applyKingdomOps(staged, [{ op: 'resolveEvent', id: 'plague' }]).kingdom;
+  assert.deepEqual(done.ongoingEvents, [{ id: 'feud', stage: 2 }]);
+  assert.throws(() => applyKingdomOps(k, [{ op: 'setEventStage', id: 'nope', stage: 1 }]), /event not ongoing/);
+  assert.throws(() => applyKingdomOps(k, [{ op: 'resolveEvent', id: 'nope' }]), /event not ongoing/);
+  assert.throws(() => applyKingdomOps(k, [{ op: 'setEventStage', id: 'feud', stage: -1 }]), /stage/);
+  // the input is not mutated; paths cannot touch ongoingEvents
+  assert.equal(k.ongoingEvents.length, 2);
+  assert.throws(() => applyKingdomOps(k, [{ path: 'ongoingEvents', set: 0 }]), /path not allowed/);
+});

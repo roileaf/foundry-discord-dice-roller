@@ -7,6 +7,8 @@ import {
   settlementConsumption,
   settlementResourceDice,
   settlementStorage,
+  structureEventBonus,
+  leaderEventBonus,
 } from './kingdom-settlements.js';
 
 export const SKILLS = [
@@ -102,6 +104,8 @@ export function controlDC(kingdom) {
 // applyIf expressions
 
 const SUPPORTED_KEYS = new Set(['ability', 'skill', 'activity', 'phase']);
+// keys that only mean something with the surrounding context (current settlement, event, war)
+const CONTEXT_KEYS = new Set(['event', 'structures', 'settlementEvents', 'atWar']);
 const BOOL_OPS = new Set(['eq', 'lt', 'lte', 'gt', 'gte', 'in', 'not', 'all', 'some', 'and', 'or']);
 
 class Unsupported extends Error {}
@@ -109,7 +113,7 @@ class Unsupported extends Error {}
 function operand(value, ctx) {
   if (typeof value === 'string' && value.startsWith('@')) {
     const key = value.slice(1);
-    if (!SUPPORTED_KEYS.has(key)) throw new Unsupported(value);
+    if (!SUPPORTED_KEYS.has(key) && !(CONTEXT_KEYS.has(key) && key in ctx)) throw new Unsupported(value);
     return ctx[key];
   }
   return value;
@@ -222,11 +226,11 @@ function classifyModifiers(kingdom) {
   const skipped = [];
   for (const m of usableCustomModifiers(kingdom)) {
     const keys = [...expressionKeys(m.applyIf ?? [])];
-    const unsupported = keys.filter((k) => !SUPPORTED_KEYS.has(k));
+    const unsupported = keys.filter((k) => !SUPPORTED_KEYS.has(k) && !CONTEXT_KEYS.has(k));
     if (unsupported.length || m.valueExpression) {
       const why = m.valueExpression && !unsupported.length ? 'computed value' : `unsupported condition ${unsupported.map((k) => `@${k.replace('?', '')}`).join(', ')}`;
       skipped.push(`Modifier "${m.name}" not applied (${why})`);
-    } else if (keys.includes('activity') || keys.includes('phase')) {
+    } else if (keys.some((k) => k === 'activity' || k === 'phase' || CONTEXT_KEYS.has(k))) {
       scoped.push(m);
     } else {
       base.push(m);
@@ -296,7 +300,7 @@ export function skippedModifiers(kingdom) {
 }
 
 // Activity-scoped extras: stack(base + matching) - stack(base) per skill of the activity.
-function activityMods(kingdom, act, customBase, scoped) {
+function activityMods(kingdom, act, customBase, scoped, env = {}) {
   const phaseVacancies = Object.entries(VACANCY)
     .filter(([leader, v]) => v.phase === act.phase && isLeaderVacant(kingdom, leader))
     .map(([leader, v]) => ({
@@ -308,7 +312,7 @@ function activityMods(kingdom, act, customBase, scoped) {
   for (const skill of Object.keys(act.skills ?? {})) {
     if (!SKILL_ABILITY[skill]) continue;
     const { pieces, ability } = basePieces(kingdom, skill, customBase);
-    const ctx = { skill, ability, activity: act.id, phase: act.phase };
+    const ctx = { skill, ability, activity: act.id, phase: act.phase, event: null, ...env };
     const extra = scoped
       .filter((m) => evalApplyIf(m.applyIf, ctx) === true)
       .map((m) => ({ label: m.name, value: m.value, type: m.type ?? 'untyped' }));
@@ -447,11 +451,61 @@ export function kingdomEvents(kingdom, builtin, localize = (k) => k) {
     ...(builtin ?? []).filter((e) => !overrides.has(e.id)).map((e) => ({ e, builtin: true })),
   ]
     .filter(({ e }) => !blacklist.has(e.id))
-    .map(({ e, builtin: b }) => ({
-      id: e.id,
-      title: b ? localize(e.name) : e.name,
-      text: plainText(b ? localize(e.description) : e.description),
-    }));
+    .map(({ e, builtin: b }) => {
+      const traits = [...(e.traits ?? [])];
+      const named = (m) => ({ ...m, name: b ? localize(m.name) : m.name });
+      return {
+        id: e.id,
+        title: b ? localize(e.name) : e.name,
+        text: plainText(b ? localize(e.description) : e.description),
+        modifier: e.modifier ?? 0,
+        traits,
+        continuous: traits.includes('continuous'),
+        settlementTrait: traits.includes('settlement'),
+        resolvedOn: [...(e.resolvedOn ?? [])],
+        resolution: e.resolution ? plainText(b ? localize(e.resolution) : e.resolution) : '',
+        special: e.special ? plainText(b ? localize(e.special) : e.special) : '',
+        stages: (e.stages ?? []).map((st) => ({
+          leader: st.leader ?? null,
+          skills: [...(st.skills ?? [])],
+          outcomes: Object.fromEntries(OUTCOMES.map((o) => [o, buildOutcome(st[o], localize, b)])),
+        })),
+        // the event's own modifiers and the ones it adds to every check while ongoing; buildKingdom evaluates them
+        modifiers: (e.modifiers ?? []).map(named),
+        globalModifiers: (e.globalModifiers ?? []).map(named),
+      };
+    });
+}
+
+// Modifiers of events we can use: enabled, a check selector, a plain value, conditions we can evaluate.
+function usableEventModifiers(list, eventTitle) {
+  const usable = [];
+  const skipped = [];
+  for (const m of list ?? []) {
+    if (m.enabled === false || (m.selector ?? 'check') !== 'check') continue;
+    const unsupported = [...expressionKeys(m.applyIf ?? [])].filter((k) => !SUPPORTED_KEYS.has(k) && !CONTEXT_KEYS.has(k));
+    if (unsupported.length || m.valueExpression) {
+      const why = m.valueExpression && !unsupported.length ? 'computed value' : `unsupported condition ${unsupported.map((k) => `@${k.replace('?', '')}`).join(', ')}`;
+      skipped.push(`Event modifier "${m.name}" (${eventTitle}) not applied (${why})`);
+    } else {
+      usable.push(m);
+    }
+  }
+  return { usable, skipped };
+}
+
+// per skill, what an event's own modifiers add on top of the kingdom's skill modifier
+function eventMods(view, event, customBase, scoped, env, usable) {
+  const mods = {};
+  for (const skill of SKILLS) {
+    const { pieces, ability } = basePieces(view, skill, customBase);
+    const ctx = { skill, ability, activity: undefined, phase: 'event', ...env, event: event.id };
+    const asPiece = (m) => ({ label: m.name, value: m.value, type: m.type ?? 'untyped' });
+    const extra = [...scoped, ...usable].filter((m) => evalApplyIf(m.applyIf, ctx) === true).map(asPiece);
+    const diff = stack([...pieces, ...extra]) - stack(pieces);
+    if (diff) mods[skill] = diff;
+  }
+  return mods;
 }
 
 const CONSUMPTION_SELECTOR = 'consumption';
@@ -510,12 +564,29 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
   // structure bonuses are item modifiers like any other: they stack (highest item bonus wins) with the sheet's
   const structureMods = structureBonuses(current, settlements?.capital ?? null, kingdom);
   // what Kingmaker Tools rolls with: derived stats (automateStats), the realm's size and the structures' bonuses
+  const eventList = events ?? [];
+  const ongoing = (kingdom.ongoingEvents ?? []).filter((o) => eventList.some((e) => e.id === o.id));
+  // KMT: the globalModifiers of every ongoing event are kingdom modifiers
+  const globalMods = [];
+  const eventSkipped = [];
+  const ongoingIds = new Set(ongoing.map((o) => o.id));
+  for (const e of eventList) {
+    if (!ongoingIds.has(e.id)) continue;
+    const { usable, skipped: notes } = usableEventModifiers(e.globalModifiers, e.title);
+    for (const o of ongoing.filter((x) => x.id === e.id)) globalMods.push(...usable);
+    eventSkipped.push(...notes);
+  }
+  const env = {
+    structures: (current?.built ?? []).map((d) => d.id),
+    settlementEvents: current ? ongoing.filter((o) => o.settlementSceneId === current.sceneId).map((o) => o.id) : [],
+    atWar: Boolean(kingdom.atWar),
+  };
   const view = {
     ...kingdom,
     size: realmData.size,
     abilityScores: stats.abilityScores,
     skillRanks: stats.skillRanks,
-    modifiers: [...(kingdom.modifiers ?? []), ...structureMods],
+    modifiers: [...(kingdom.modifiers ?? []), ...structureMods, ...globalMods],
   };
   const band = sizeBand(realmData.size ?? 0);
   const ctrl = controlDC(view);
@@ -542,12 +613,18 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
       skills: { ...(a.skills ?? {}) },
       dc,
       dcAdjustment: a.dcAdjustment ?? 0,
-      mods: activityMods(view, a, base, scoped),
+      mods: activityMods(view, a, base, scoped, env),
       outcomes: Object.fromEntries(OUTCOMES.map((o) => [o, buildOutcome(a[o], localize, builtin)])),
     });
   }
 
   const skipped = skippedModifiers(kingdom);
+  skipped.push(...new Set(eventSkipped));
+  const builtEvents = eventList.map(({ modifiers, globalModifiers, ...rest }) => {
+    const { usable, skipped: notes } = usableEventModifiers(modifiers, rest.title);
+    skipped.push(...notes);
+    return { ...rest, mods: eventMods(view, rest, base, scoped, env, usable) };
+  });
   if (stats.dataMissing) skipped.push('Ability scores, skill ranks and ruin thresholds taken as stored (Kingmaker Tools data not loaded)');
 
   // Kingmaker Tools' calculateIncome: worksites + resource hexes; luxuries get the feat bonus when > 0
@@ -603,6 +680,13 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
     creativeSolutions: kingdom.creativeSolutions ?? 0,
     supernaturalSolutions: kingdom.supernaturalSolutions ?? 0,
     activities: built,
-    events: events ?? [],
+    events: builtEvents,
+    ongoingEvents: ongoing.map((o) => ({
+      id: o.id,
+      stage: o.stage ?? 0,
+      ...(o.settlementSceneId ? { settlementSceneId: o.settlementSceneId } : {}),
+      ...(o.becameContinuous ? { becameContinuous: true } : {}),
+    })),
+    eventBonuses: { structure: structureEventBonus(current, kingdom), leader: leaderEventBonus(kingdom.level ?? 1) },
   };
 }

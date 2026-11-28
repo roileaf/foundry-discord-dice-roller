@@ -17,6 +17,7 @@ import {
   kingdomEvents,
 } from './kingdom.js';
 import { KMT, automatedKingdom } from './fixtures/kingdom-kmt.js';
+import { REAL_EVENTS } from './fixtures/kingdom-events.js';
 
 const leader = (extra = {}) => ({ uuid: 'Actor.x', vacant: false, invested: false, type: 'pc', ...extra });
 
@@ -309,8 +310,9 @@ test('kingdomEvents: homebrew events replace built-ins, blacklisted ones are dro
   const K = { homebrewKingdomEvents: [{ id: 'b', name: 'My B', description: '<p>Home</p>' }, { id: 'h', name: 'New', description: 'x' }], kingdomEventBlacklist: ['c', 'h'] };
   const events = kingdomEvents(K, builtin, localize);
   assert.deepEqual(events.map((e) => e.id).sort(), ['a', 'b']);
-  assert.deepEqual(events.find((e) => e.id === 'b'), { id: 'b', title: 'My B', text: 'Home' });
-  assert.deepEqual(events.find((e) => e.id === 'a'), { id: 'a', title: 'L:events.a.name', text: 'L:events.a.desc' });
+  const b = events.find((e) => e.id === 'b');
+  assert.deepEqual([b.id, b.title, b.text], ['b', 'My B', 'Home']);
+  assert.equal(events.find((e) => e.id === 'a').title, 'L:events.a.name');
 });
 
 test('resolveDc', () => {
@@ -446,7 +448,7 @@ test('buildKingdom: snapshot shape', () => {
   assert.deepEqual(b.unrestIncrease.unknown.length >= 2, true);
   assert.equal(b.creativeSolutions, 0);
   assert.equal(b.supernaturalSolutions, 0);
-  assert.deepEqual(b.events, [{ id: 'e', title: 'T', text: 'x' }]);
+  assert.deepEqual(b.events, [{ id: 'e', title: 'T', text: 'x', mods: {} }]);
   const a = b.activities[0];
   assert.equal(a.id, 'collect-taxes');
   assert.equal(a.title, 'L:activities.collect-taxes.title');
@@ -621,4 +623,101 @@ test('buildKingdom: no usable settlements gives base storage per commodity and n
   assert.equal(b.leaderMods.ruler, 0);
   assert.ok(!b.collectUnknown.some((u) => /settlement|resource dice|storage/i.test(u)));
   assert.ok(!b.consumption.unknown.some((u) => /settlement/i.test(u)));
+});
+
+// ---------------------------------------------------------------------------
+// events (Kingmaker Tools' real events.json entries)
+
+const settlementAt = (sceneId, ids = []) => ({
+  sceneId, name: `S-${sceneId}`, type: 'settlement', level: 3, size: 'town', built: ids.map((id) => ({ id })),
+});
+const withSettlement = (cur) => ({ all: [cur], current: cur, capital: null });
+
+test('kingdomEvents: the real cult-activity entry builds with stages and outcomes parsed', () => {
+  const [e] = kingdomEvents({}, REAL_EVENTS.filter((x) => x.id === 'cult-activity'), localize);
+  assert.equal(e.id, 'cult-activity');
+  assert.equal(e.title, 'L:events.cult-activity.name');
+  assert.equal(e.modifier, 1);
+  assert.deepEqual(e.traits, ['continuous', 'dangerous', 'settlement']);
+  assert.equal(e.continuous, true);
+  assert.equal(e.settlementTrait, true);
+  assert.deepEqual(e.resolvedOn, ['criticalSuccess']);
+  assert.equal(e.stages.length, 2);
+  assert.equal(e.stages[0].leader, 'magister');
+  assert.deepEqual(e.stages[0].skills, ['intrigue']);
+  assert.deepEqual(e.stages[1].skills, ['folklore']);
+  const crit = e.stages[0].outcomes.criticalSuccess;
+  assert.equal(crit.text, 'L:events.cult-activity.stage-0.criticalSuccess.msg');
+  assert.deepEqual(crit.effects, []);
+  assert.equal(crit.modifiers.length, 1);
+  assert.equal(crit.modifiers[0].modifier.value, 5);
+  assert.equal(e.stages[0].outcomes.failure.text, 'L:events.cult-activity.stage-0.failure.msg');
+  assert.deepEqual(e.stages[0].outcomes.failure.modifiers, []);
+});
+
+test('kingdomEvents: homebrew events keep plain text and default their traits', () => {
+  const K = { homebrewKingdomEvents: [{ id: 'h', name: 'Mine', description: '<p>Home</p>', stages: [{ leader: 'ruler', skills: ['trade'], success: { msg: 'You gain @gain1Fame.' } }] }] };
+  const [e] = kingdomEvents(K, [], localize);
+  assert.equal(e.title, 'Mine');
+  assert.equal(e.text, 'Home');
+  assert.deepEqual(e.traits, []);
+  assert.equal(e.continuous, false);
+  assert.equal(e.settlementTrait, false);
+  assert.deepEqual(e.resolvedOn, []);
+  assert.equal(e.stages[0].outcomes.success.effects[0].resource, 'Fame');
+});
+
+const eventSnapshot = (kingdomExtra, settlements) => {
+  const K = { ...makeK(), unrest: 0, modifiers: [], ...kingdomExtra };
+  return buildKingdom(K, [civicActivity], { localize, events: kingdomEvents(K, REAL_EVENTS, localize), settlements });
+};
+const civicActivity = activity('civic-thing', { phase: 'civic', skills: { trade: 1, industry: 1 } });
+
+test('buildKingdom: event mods follow the structures of the current settlement', () => {
+  const noDump = eventSnapshot({}, withSettlement(settlementAt('A', [])));
+  const plague0 = noDump.events.find((e) => e.id === 'plague');
+  assert.equal(plague0.mods.trade, -3); // no dump (-4 item) replaces the Crime ruin item penalty (-1) already counted
+  const sewer = eventSnapshot({}, withSettlement(settlementAt('A', ['dump', 'sewer-system'])));
+  assert.equal(sewer.events.find((e) => e.id === 'plague').mods.trade, 2);
+  const cult = sewer.events.find((e) => e.id === 'cult-activity');
+  assert.equal(cult.mods.intrigue, -2);
+  assert.equal(cult.mods.trade, undefined);
+  assert.equal(noDump.events.find((e) => e.id === 'cult-activity').mods.intrigue, undefined);
+  // internal fields do not leak
+  assert.equal('modifiers' in cult, false);
+  assert.equal('globalModifiers' in cult, false);
+});
+
+test('buildKingdom: event modifiers with unsupported conditions are skipped and listed', () => {
+  const b = eventSnapshot({}, withSettlement(settlementAt('A', [])));
+  assert.ok(b.skipped.some((s) => /events\.the-rampage-of-the-owlbear\.modifiers\.onlyWaterBorders\.name/.test(s) && /@waterBorders/.test(s)));
+  assert.equal(b.events.find((e) => e.id === 'the-rampage-of-the-owlbear').mods.trade, undefined);
+});
+
+test('buildKingdom: ongoingEvents lists only known events; eventBonuses carry the leader bonus', () => {
+  const b = eventSnapshot(
+    { level: 9, ongoingEvents: [{ id: 'plague', stage: 1, settlementSceneId: 'A', secretLocation: true }, { id: 'ghost', stage: 0 }] },
+    withSettlement(settlementAt('A', [])),
+  );
+  assert.deepEqual(b.ongoingEvents, [{ id: 'plague', stage: 1, settlementSceneId: 'A' }]);
+  assert.equal(b.eventBonuses.leader, 2);
+  assert.equal(b.eventBonuses.structure, 0);
+  assert.equal(eventSnapshot({}, null).ongoingEvents.length, 0);
+});
+
+test('buildKingdom: an ongoing plague globalModifiers affect the skill mods of civic activities', () => {
+  const at = withSettlement(settlementAt('A', []));
+  const base = eventSnapshot({}, at).activities[0].mods;
+  const sick = eventSnapshot({ ongoingEvents: [{ id: 'plague', stage: 0, settlementSceneId: 'A' }] }, at).activities[0].mods;
+  assert.equal((sick.trade ?? 0) - (base.trade ?? 0), -2);
+  assert.equal((sick.industry ?? 0) - (base.industry ?? 0), -2);
+  // a sewer system, another settlement, or no ongoing plague: no penalty
+  const sewer = eventSnapshot({ ongoingEvents: [{ id: 'plague', stage: 0, settlementSceneId: 'A' }] }, withSettlement(settlementAt('A', ['sewer-system']))).activities[0].mods;
+  assert.equal(sewer.trade ?? 0, base.trade ?? 0);
+  const elsewhere = eventSnapshot({ ongoingEvents: [{ id: 'plague', stage: 0, settlementSceneId: 'B' }] }, at).activities[0].mods;
+  assert.equal(elsewhere.trade ?? 0, base.trade ?? 0);
+  // non-civic activities are untouched
+  const K = { ...makeK(), unrest: 0, modifiers: [], ongoingEvents: [{ id: 'plague', stage: 0, settlementSceneId: 'A' }] };
+  const other = buildKingdom(K, [activity('x', { phase: 'commerce' })], { localize, events: kingdomEvents(K, REAL_EVENTS, localize), settlements: at });
+  assert.equal(other.activities[0].mods.trade ?? 0, base.trade ?? 0);
 });
