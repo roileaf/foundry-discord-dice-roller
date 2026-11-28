@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Rolls made from a `/request` button (single or group) now offer the Hero Point / Inspiration reroll, like `/roll`. In a group check, the GM's summary follows the reroll.
+
 ## 0.3.3
 
 - Public rolls with a DC the GM set up front (`/roll dc:`, `/request dc:`) show the outcome in the thread right away (never the DC) and no longer DM the GM, unless there is still something to act on (damage, conditions). Secret rolls still go to the GM.
