@@ -1,4 +1,5 @@
 import { actionEffect, skillAction, conditionName } from './skill-actions.js';
+import { DEGREE_KEYS, RESOURCE_PATHS, effectsOf } from './kingdom.js';
 
 const COLOR_NEUTRAL = 0x5865f2; // Discord blurple
 const COLOR_PENDING = 0x4f545c; // grey: GM hasn't judged yet
@@ -82,9 +83,19 @@ function resultIcon(text) {
   return '🎲';
 }
 
-function body(roll) {
+/** A judged kingdom check's outcome with its text: "✅ **Success** — Unrest decreases by 1." */
+function kingdomOutcomeLine(roll) {
+  const text = roll.outcomes?.[DEGREE_KEYS[roll.degree]]?.text;
+  return `${DEGREE_ICONS[roll.degree] ?? '🎲'} **${roll.outcome}**${text ? ` — ${text}` : ''}`;
+}
+
+/** `gm`: the GM DM, which sees a kingdom outcome before it is revealed. */
+function body(roll, { gm = false } = {}) {
   const line = [expression(roll), ...tags(roll)].filter(Boolean).join(' · ');
-  const result = roll.publicResult ? `\n${resultIcon(roll.publicResult)} **${roll.publicResult}**` : '';
+  let result = roll.publicResult ? `\n${resultIcon(roll.publicResult)} **${roll.publicResult}**` : '';
+  if (roll.kind === 'kingdom' && judged(roll) && (gm || roll.revealed)) {
+    result = roll.publicResult === roll.outcome ? `\n${kingdomOutcomeLine(roll)}` : `${result}\n${kingdomOutcomeLine(roll)}`;
+  }
   const critSpec = roll.critSpecText ? roll.critSpecText.split('\n').map((t) => `\n⚔️ **Critical specialization:** ${t}`).join('') : '';
   const head = roll.total === null || roll.total === undefined ? '' : `## ${roll.total}\n`;
   return `${head}${line ? `-# ${line}` : ''}${result}${critSpec}`.trim();
@@ -147,11 +158,54 @@ export function publicRollEmbed(roll, actor, ageDays, { userName } = {}) {
   return embed;
 }
 
+const isKingdom = (roll) => String(roll.kind ?? '').startsWith('kingdom');
+
+/** A kingdom effect the bot can't turn into ops: the GM applies it in Foundry. */
+export function manualEffect(effect) {
+  return !!effect.manual || (!effect.ops && effect.resource !== 'RolledResourceDice' && !RESOURCE_PATHS[effect.resource]);
+}
+
+const EFFECT_ICONS = { queued: '⏳', applied: '✅', failed: '⚠️' };
+
+/** "⏳ lose 1 Unrest" per effect; the rolled label once queued. */
+function effectLine(effect, state) {
+  if (manualEffect(effect)) return `✋ ${effect.label ?? 'effect'} — apply in Foundry`;
+  const label = state?.label ?? effect.label ?? 'effect';
+  const error = state?.state === 'failed' ? `: ${state.error ?? 'failed'}` : '';
+  return `${EFFECT_ICONS[state?.state] ?? '▫️'} ${label}${error}`;
+}
+
+function kingdomFields(roll) {
+  const fields = [];
+  if (roll.kind === 'kingdom' && !roll.needs && roll.dc !== undefined && roll.dc !== null) fields.push({ name: 'DC', value: `**${roll.dc}**`, inline: true });
+  if (roll.event) {
+    const title = roll.event.name ?? roll.event.title ?? 'Event';
+    fields.push({ name: `📜 ${title}`.slice(0, 256), value: String(roll.event.text || '—').slice(0, 1024), inline: false });
+  }
+  const effects = effectsOf(roll);
+  if (effects.length) fields.push({ name: 'Effects', value: effects.map((e, idx) => effectLine(e, roll.effectStates?.[idx])).join('\n').slice(0, 1024), inline: false });
+  if (roll.repeat) fields.push({ name: '⚠️ Repeat', value: 'This activity was already done this turn.', inline: false });
+  return fields;
+}
+
+/** Apply buttons for a kingdom roll's pending effects (at most 4), plus Apply all. */
+function kingdomButtons(roll) {
+  if (!isKingdom(roll)) return [];
+  const pending = effectsOf(roll)
+    .map((effect, idx) => ({ effect, idx }))
+    .filter(({ effect, idx }) => !manualEffect(effect) && !['queued', 'applied'].includes(roll.effectStates?.[idx]?.state));
+  if (!pending.length) return [];
+  return [
+    ...pending.slice(0, 4).map(({ effect, idx }) => button(`dr:kapply:${roll.id}:${idx}`, `Apply: ${effect.label ?? 'effect'}`.slice(0, 80), 3, '👑')),
+    button(`dr:kapplyall:${roll.id}`, 'Apply all', 4, '👑'),
+  ];
+}
+
 /** Private embed for GMs, with DC/difficulty and outcome once judged. */
 export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
   const embed = {
     ...header(roll, actor, roll.userName),
-    description: body(roll),
+    description: body(roll, { gm: true }),
     color: judged(roll) && roll.degree !== undefined ? DEGREE_COLORS[roll.degree] : roll.secret ? COLOR_SECRET : COLOR_PENDING,
     fields: [],
   };
@@ -176,6 +230,7 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
     embed.description = `${embed.description}\n\n**Saves (DC ${roll.save?.dc})**\n${savesText(roll)}${outcomes ? `\n\n**Outcomes**\n${outcomes}` : ''}`.trim().slice(0, 4096);
   }
   if (roll.targetName) embed.fields.push({ name: 'Target', value: targetText(roll), inline: false });
+  if (isKingdom(roll)) embed.fields.push(...kingdomFields(roll));
   const effect = actionEffect(roll);
   if (effect) {
     const note = skillAction(roll.skillAction)?.note;
@@ -273,10 +328,13 @@ export function gmButtons(roll) {
       );
     }
   }
-  return buttons.length ? [row(...buttons)] : [];
+  // Kingdom effects get their own row: up to 5 buttons on top of a possible Reveal.
+  const kingdom = kingdomButtons(roll);
+  return [buttons, kingdom].filter((b) => b.length).map((b) => row(...b));
 }
 
 export function revealText(roll) {
   if (roll.saves) return `Saves: ${roll.saves.filter((s) => s.outcome).map((s) => `${s.name}: ${s.outcome}`).join(' · ')}`;
-  return `Outcome: ${roll.outcome}`;
+  const text = roll.kind === 'kingdom' ? roll.outcomes?.[DEGREE_KEYS[roll.degree]]?.text : null;
+  return `Outcome: ${roll.outcome}${text ? ` — ${text}` : ''}`;
 }

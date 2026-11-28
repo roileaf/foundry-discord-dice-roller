@@ -1150,7 +1150,10 @@ test('Trip vs a target: judged privately vs its Reflex DC, GM applies Prone in F
   assert.equal(saved.dc, 17); // 10 + Reflex 7
   assert.equal(saved.outcome, 'Success');
   assert.equal(saved.skillAction, 'trip');
-  assert.ok(!/Success|17/.test(allText(r.calls.replies[0])));
+  // No outcome and no DC on the public card (the timestamp is left out: its time can contain "17").
+  const publicCard = structuredClone(r.calls.replies[0]);
+  for (const e of publicCard.embeds ?? []) delete e.timestamp;
+  assert.ok(!/Success|17/.test(allText(publicCard)));
   const dm = client.sent.at(-1).payload;
   assert.match(allText(dm.embeds[0]), /Falls prone/);
   assert.match(allText(dm.components), /Apply Prone to Goblin Warrior/);

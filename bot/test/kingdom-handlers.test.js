@@ -1,0 +1,273 @@
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createStore } from '../src/store.js';
+import { createHandlers, EPHEMERAL } from '../src/handlers.js';
+import { gmDmEmbed, gmButtons } from '../src/embeds.js';
+import { makeClient, makeInteraction } from './fakes.js';
+
+const worlds = JSON.parse(readFileSync(new URL('./fixtures/worlds.json', import.meta.url)));
+const A = '111111111111111111'; // Valeros in Kingmaker
+const GM = '999999999999999999';
+const GM2 = '888888888888888888';
+const STRANGER = '444444444444444444';
+const mid = () => 0.5; // d20 -> 11, d8 -> 5, d4 -> 3
+
+let store;
+let client;
+let h;
+
+/** `tweak(kingdom)` may change the Kingmaker kingdom before it is stored. */
+async function setup({ rng = mid, tweak } = {}) {
+  store = await createStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-k-')));
+  for (const w of worlds) {
+    const snap = { ...structuredClone(w), syncedAt: new Date().toISOString() };
+    if (snap.kingdom && tweak) tweak(snap.kingdom);
+    await store.setSnapshot(snap);
+  }
+  client = makeClient();
+  h = createHandlers({ store, gmIds: new Set([GM, GM2]), rng, client, log: { warn() {}, error() {} } });
+}
+
+const kingdom = (userId, sub, values = {}, extra = {}) =>
+  makeInteraction({ commandName: 'kingdom', userId, values: { __sub: sub, ...values }, channelId: 'kchan', ...extra });
+const btn = (customId, userId) => makeInteraction({ type: 'button', customId, userId, channelId: 'dm' });
+const ac = (userId, values) => makeInteraction({ type: 'autocomplete', commandName: 'kingdom', userId, values: { __sub: 'roll', ...values }, channelId: 'kchan' });
+const isEphemeral = (p) => p.flags === EPHEMERAL;
+const allText = (x) => JSON.stringify(x);
+const customIds = (payload) => (payload.components ?? []).flatMap((r) => r.components.map((c) => c.custom_id));
+/** The embed without its timestamp (an ISO time can contain any digits). */
+const noTime = (embed) => {
+  const copy = structuredClone(embed);
+  delete copy.timestamp;
+  return copy;
+};
+const dmsTo = (userId) => client.sent.filter((s) => s.userId === userId);
+
+beforeEach(() => setup());
+
+test('/kingdom status shows Control DC, RP and Unrest publicly', async () => {
+  const i = kingdom(A, 'status');
+  await h.onCommand(i);
+  const reply = i.calls.replies[0];
+  assert.ok(!isEphemeral(reply));
+  const text = allText(reply);
+  assert.match(text, /Control DC 22/);
+  assert.match(text, /Unrest 2/);
+  assert.match(text, /Resource Points 3/);
+});
+
+test('/kingdom status refuses an unlinked player', async () => {
+  const i = kingdom(STRANGER, 'status');
+  await h.onCommand(i);
+  assert.ok(isEphemeral(i.calls.replies[0]));
+  assert.match(i.calls.replies[0].content, /not linked/);
+});
+
+test('/kingdom in a world without a kingdom: ephemeral "No kingdom synced"', async () => {
+  const i = kingdom(GM, 'status', {}, { channelId: 'echan' });
+  await h.onCommand(i);
+  assert.ok(isEphemeral(i.calls.replies[0]));
+  assert.equal(
+    i.calls.replies[0].content,
+    'No kingdom synced for this campaign. The GM needs Kingmaker Tools active and **Sync the Kingmaker kingdom** on, then open the world.',
+  );
+});
+
+test('GM /kingdom event on a 20: GM DM shows the event and an Apply for turnsWithoutEvent', async () => {
+  await setup({ rng: () => 0.99 });
+  const i = kingdom(GM, 'event');
+  await h.onCommand(i);
+  assert.match(allText(i.calls.replies[0]), /Event!/);
+  const dm = dmsTo(GM)[0].payload;
+  assert.match(allText(dm), /Bandit Activity/);
+  assert.match(allText(dm), /Bandits raid the roads\./);
+  assert.ok(customIds(dm).includes('dr:kapply:1:0'));
+  const b = btn('dr:kapply:1:0', GM);
+  await h.onButton(b);
+  const [action] = store.pendingActions('kingmaker');
+  assert.deepEqual(action.ops, [{ path: 'turnsWithoutEvent', set: 0 }]);
+});
+
+test('player roll with modifier 7: public card shows Success and its text, never the DC; GM DM has Apply', async () => {
+  const i = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 });
+  await h.onCommand(i);
+  const embed = i.calls.replies[0].embeds[0];
+  assert.equal(embed.author.name, 'Valeros');
+  const pub = allText(noTime(embed));
+  assert.match(pub, /## 23/);
+  assert.match(pub, /Success/);
+  assert.match(pub, /Unrest decreases by 1\./);
+  assert.doesNotMatch(pub, /22/);
+  const r = store.getRoll(1);
+  assert.equal(r.kind, 'kingdom');
+  assert.equal(r.actorId, 'valeros');
+  for (const gm of [GM, GM2]) assert.ok(customIds(dmsTo(gm)[0].payload).includes('dr:kapply:1:0'));
+  assert.ok(customIds(dmsTo(GM)[0].payload).includes('dr:kapplyall:1'));
+  assert.match(allText(dmsTo(GM)[0].payload), /lose 1 Unrest/);
+});
+
+test('GM Apply queues the kingdom action once; the ack edits the GM DM with ✅', async () => {
+  await h.onCommand(kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 }));
+  const b = btn('dr:kapply:1:0', GM);
+  await h.onButton(b);
+  assert.ok(isEphemeral(b.calls.replies[0]));
+  const actions = store.pendingActions('kingmaker');
+  assert.equal(actions.length, 1);
+  const { type, rollId, effectIndex, ops } = actions[0];
+  assert.deepEqual({ type, rollId, effectIndex, ops }, { type: 'kingdom', rollId: 1, effectIndex: 0, ops: [{ path: 'unrest', delta: -1 }] });
+  assert.deepEqual(store.getRoll(1).effectStates[0], { state: 'queued', label: 'lose 1 Unrest' });
+  assert.match(allText(client.edits.at(-1).payload), /⏳/);
+  assert.ok(!customIds(client.edits.at(-1).payload).includes('dr:kapply:1:0'));
+
+  const again = btn('dr:kapply:1:0', GM);
+  await h.onButton(again);
+  assert.ok(isEphemeral(again.calls.replies[0]));
+  assert.match(again.calls.replies[0].content, /Already sent/);
+  assert.equal(store.pendingActions('kingmaker').length, 1);
+
+  const edits = client.edits.length;
+  await h.onActionsDone([{ rollId: 1, type: 'kingdom', effectIndex: 0, state: 'applied' }]);
+  assert.ok(client.edits.length > edits);
+  const effects = client.edits.at(-1).payload.embeds[0].fields.find((f) => f.name === 'Effects');
+  assert.match(effects.value, /✅/);
+});
+
+test('a player cannot press Apply', async () => {
+  await h.onCommand(kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 }));
+  const b = btn('dr:kapply:1:0', A);
+  await h.onButton(b);
+  assert.match(b.calls.replies[0].content, /Only GMs/);
+  assert.equal(store.pendingActions('kingmaker').length, 0);
+});
+
+test('a pre-judged Failure with no effects sends no GM DM', async () => {
+  const i = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade' });
+  await h.onCommand(i);
+  assert.match(allText(i.calls.replies[0]), /Failure/);
+  assert.equal(client.sent.length, 0);
+});
+
+test('a skill the activity does not allow is refused', async () => {
+  const i = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'politics' });
+  await h.onCommand(i);
+  assert.ok(isEphemeral(i.calls.replies[0]));
+  assert.match(i.calls.replies[0].content, /Pick one from the list/);
+  assert.equal(store.getRoll(1), undefined);
+});
+
+test('/kingdom collect is GM only; the GM card totals 45 with an Apply in the DM', async () => {
+  const p = kingdom(A, 'collect');
+  await h.onCommand(p);
+  assert.ok(isEphemeral(p.calls.replies[0]));
+  assert.match(p.calls.replies[0].content, /Only GMs/);
+  const g = kingdom(GM, 'collect');
+  await h.onCommand(g);
+  assert.match(g.calls.replies[0].embeds[0].description, /## 45/);
+  assert.ok(customIds(dmsTo(GM)[0].payload).includes('dr:kapply:1:0'));
+});
+
+test('/kingdom upkeep: Apply all queues every effect, rolling the shortfall', async () => {
+  await h.onCommand(kingdom(GM, 'upkeep'));
+  const dm = dmsTo(GM)[0].payload;
+  assert.ok(customIds(dm).includes('dr:kapplyall:1'));
+  const b = btn('dr:kapplyall:1', GM);
+  await h.onButton(b);
+  assert.ok(isEphemeral(b.calls.replies[0]));
+  assert.deepEqual(
+    store.pendingActions('kingmaker').map((a) => [a.effectIndex, a.ops]),
+    [
+      [0, [{ path: 'unrest', delta: 1 }]],
+      [1, [{ path: 'commodities.now.food', delta: -2 }]],
+      [2, [{ path: 'unrest', delta: 3 }]],
+    ],
+  );
+  const again = btn('dr:kapplyall:1', GM);
+  await h.onButton(again);
+  assert.match(again.calls.replies[0].content, /Nothing left/);
+});
+
+test('Fame reroll: spends Fame, rerolls with the same settings; none left afterwards', async () => {
+  const first = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 });
+  await h.onCommand(first);
+  assert.ok(customIds(first.calls.replies[0]).includes('dr:kfame:1'));
+  const b = btn('dr:kfame:1', A);
+  await h.onButton(b);
+  const re = store.getRoll(2);
+  assert.equal(re.rerollOf, 1);
+  assert.equal(re.activityId, 'collect-taxes');
+  assert.equal(re.skill, 'trade');
+  assert.equal(re.modifier, 7);
+  assert.equal(re.dc, 22);
+  assert.equal(re.outcome, 'Success');
+  assert.equal(store.getRoll(1).rerolled, true);
+  assert.deepEqual(b.calls.messageEdits.at(-1), { components: [] });
+  const spend = store.pendingActions('kingmaker').find((a) => a.rollId === 1);
+  assert.deepEqual([spend.type, spend.ops], ['kingdom', [{ path: 'fame.now', delta: -1 }]]);
+  // A reroll cannot be rerolled, nor can the original again.
+  const twice = btn('dr:kfame:1', A);
+  await h.onButton(twice);
+  assert.match(twice.calls.replies[0].content, /already rerolled/);
+  // Fame 1 was spent: no button on the next roll.
+  const next = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade' });
+  await h.onCommand(next);
+  assert.ok(!customIds(next.calls.replies[0]).includes('dr:kfame:3'));
+});
+
+test('Fame reroll is refused for a fortune activity and for someone else', async () => {
+  await setup({ tweak: (k) => (k.skills.folklore = { mod: 3, rank: 0, ability: 'culture', breakdown: [] }) });
+  const i = kingdom(A, 'roll', { activity: 'celebrate-holiday', skill: 'folklore' });
+  await h.onCommand(i);
+  assert.ok(!customIds(i.calls.replies[0]).includes('dr:kfame:1'));
+  const b = btn('dr:kfame:1', A);
+  await h.onButton(b);
+  assert.ok(isEphemeral(b.calls.replies[0]));
+  assert.match(b.calls.replies[0].content, /fortune/);
+  assert.equal(store.getRoll(2), undefined);
+
+  await h.onCommand(kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade' }));
+  const other = btn('dr:kfame:2', '222222222222222222');
+  await h.onButton(other);
+  assert.match(other.calls.replies[0].content, /Only the person who rolled/);
+});
+
+test('a once-per-turn activity rolled again before End Turn is flagged in the GM DM', async () => {
+  await setup({ tweak: (k) => (k.activities[0].oncePerRound = true) });
+  const roll = () => h.onCommand(kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 }));
+  await roll();
+  assert.doesNotMatch(allText(dmsTo(GM)[0].payload), /already done this turn/);
+  await roll();
+  assert.match(allText(dmsTo(GM)[1].payload), /already done this turn/);
+  await h.onCommand(kingdom(GM, 'endturn'));
+  await roll();
+  assert.doesNotMatch(allText(dmsTo(GM).at(-1).payload), /already done this turn/);
+});
+
+test('autocomplete: activities with a check only; skills for Collect Taxes', async () => {
+  await setup({
+    tweak: (k) => k.activities.push({ id: 'claim-hex', title: 'Claim Hex', dc: 'none', skills: { trade: 0 }, outcomes: {} }),
+  });
+  const a = ac(A, { __focused: { name: 'activity', value: '' } });
+  await h.onAutocomplete(a);
+  const ids = a.calls.responds[0].map((c) => c.value);
+  assert.ok(ids.includes('collect-taxes'));
+  assert.ok(!ids.includes('claim-hex'));
+  const s = ac(A, { activity: 'collect-taxes', __focused: { name: 'skill', value: '' } });
+  await h.onAutocomplete(s);
+  assert.deepEqual(s.calls.responds[0], [{ name: 'Trade (+5)', value: 'trade' }]);
+  const g = ac(A, { activity: 'request-foreign-aid', __focused: { name: 'group', value: '' } });
+  await h.onAutocomplete(g);
+  assert.deepEqual(g.calls.responds[0], [{ name: 'Pitax', value: '0' }]);
+});
+
+test('GM DM marks manual effects "apply in Foundry" without an Apply button', () => {
+  const roll = { id: 7, kind: 'kingdom-upkeep', rule: 'info', label: 'X', effects: [{ label: 'claim a hex', manual: true }, { label: 'gain 1 Unrest', resource: 'Unrest', amount: 1, sign: 1 }], effectStates: [null, { state: 'failed', label: 'gain 1 Unrest', error: 'boom' }] };
+  const field = gmDmEmbed(roll, null, null).fields.find((f) => f.name === 'Effects');
+  assert.match(field.value, /claim a hex.*apply in Foundry/);
+  assert.match(field.value, /⚠️ gain 1 Unrest.*boom/);
+  const ids = gmButtons(roll).flatMap((r) => r.components.map((c) => c.custom_id));
+  assert.deepEqual(ids, ['dr:kapply:7:1', 'dr:kapplyall:7']);
+});

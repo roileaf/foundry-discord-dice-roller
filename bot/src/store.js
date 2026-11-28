@@ -130,6 +130,8 @@ export async function createStore(dataDir) {
       return roll;
     },
     getRoll: (id) => findRoll(id),
+    /** Every stored roll of a world, oldest first. */
+    rollsFor: (worldId) => data.rolls.filter((r) => r.worldId === worldId),
     async updateRoll(id, patch) {
       const roll = findRoll(id);
       if (!roll) throw new Error(`No roll ${id}`);

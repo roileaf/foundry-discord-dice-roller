@@ -3,6 +3,7 @@ import { resolveActor, findRollable, listRollables, rollablesOf, snapshotAgeDays
 import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './rules.js';
 import { skillAction, actionEffect } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
+import { createKingdomHandlers } from './kingdom-handlers.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 
@@ -437,7 +438,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return allowedChannels.has(i.channelId) || (i.channel?.parentId && allowedChannels.has(i.channel.parentId));
   }
 
+  const kingdom = createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, fail, UserError, ephemeral: EPHEMERAL, log });
+
   const commandHandlers = {
+    kingdom: (i) => kingdom.command(i),
+
     async roll(i) {
       const worldId = worldFor(i);
       const { pc, key } = splitWhat(i.options.getString('what'));
@@ -767,6 +772,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   const buttonHandlers = {
+    ...kingdom.buttons, // kapply, kapplyall, kfame
+
     // Optional 3rd part: a pre-picked damage situation ("base" or a variant index) from a target.
     dmg: (i, id, choice) => rollDamage(i, id, false, parseChoice(choice)),
     crit: (i, id, choice) => rollDamage(i, id, true, parseChoice(choice)),
@@ -1061,6 +1068,10 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     async onActionsDone(actions) {
       for (const a of actions ?? []) {
         if (!store.getRoll(a.rollId)) continue;
+        if (a.type === 'kingdom') {
+          await kingdom.onAction(a);
+          continue;
+        }
         let patch = null;
         if ((a.type === 'applyDamage' || a.type === 'condition') && a.saveIndex !== undefined && a.saveIndex !== null) {
           // One creature of a spell's saves: its damage or its conditions.
@@ -1123,7 +1134,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         const query = String(focused.value ?? '').toLowerCase();
         const worldId = worldFor(i, { optional: true });
         let choices = [];
-        if (focused.name === 'pc') {
+        if (i.commandName === 'kingdom') {
+          choices = kingdom.autocomplete(i, focused) ?? [];
+        } else if (focused.name === 'pc') {
           if (isGm(i.user.id)) choices = (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name, value: a.actorId }));
         } else if (focused.name === 'npc') {
           if (isGm(i.user.id)) choices = (snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: t.name.slice(0, 100), value: t.tokenId }));

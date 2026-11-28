@@ -50,6 +50,7 @@ function optionsFrom(values) {
     getInteger: (n) => values[n] ?? null,
     getBoolean: (n) => values[n] ?? null,
     getUser: (n) => (values[n] ? { id: values[n] } : null),
+    getSubcommand: () => values.__sub ?? null,
     get: (n) => (values[n] !== undefined ? { value: values[n] } : null),
     getFocused: (full) => (full ? values.__focused : values.__focused?.value),
   };

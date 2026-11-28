@@ -1,4 +1,5 @@
 // Slash command definitions (raw Discord API JSON). Same for every game system.
+const SUBCOMMAND = 1;
 const STRING = 3;
 const INTEGER = 4;
 const BOOLEAN = 5;
@@ -53,6 +54,29 @@ export const commands = [
     options: [
       { type: USER, name: 'player', description: 'Who gets the Hero Point', required: true },
       { type: INTEGER, name: 'amount', description: 'How many (default 1; e.g. -1 to take one away)', min_value: -3, max_value: 3 },
+    ],
+  },
+  {
+    name: 'kingdom',
+    description: 'Kingmaker kingdom turn: status, activity checks and the GM turn steps',
+    options: [
+      { type: SUBCOMMAND, name: 'status', description: "Show the kingdom's resources, Unrest and Control DC" },
+      {
+        type: SUBCOMMAND,
+        name: 'roll',
+        description: 'Roll a kingdom activity check',
+        options: [
+          { type: STRING, name: 'activity', description: 'The kingdom activity', required: true, autocomplete: true },
+          { type: STRING, name: 'skill', description: 'The kingdom skill to use', required: true, autocomplete: true },
+          { type: STRING, name: 'group', description: 'The group you negotiate with (diplomacy activities)', autocomplete: true },
+          { type: INTEGER, name: 'modifier', description: 'Extra situational bonus/penalty, e.g. 2 or -1', min_value: -20, max_value: 20 },
+          secretOption,
+        ],
+      },
+      { type: SUBCOMMAND, name: 'collect', description: 'GM only: roll the resource dice and collect worksite commodities' },
+      { type: SUBCOMMAND, name: 'upkeep', description: 'GM only: pay consumption and add the unrest increase' },
+      { type: SUBCOMMAND, name: 'event', description: 'GM only: roll the kingdom event check' },
+      { type: SUBCOMMAND, name: 'endturn', description: 'GM only: end the kingdom turn' },
     ],
   },
   { name: 'link', description: 'Show your Discord ID, this channel ID and your linked character' },
