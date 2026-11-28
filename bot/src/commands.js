@@ -74,6 +74,18 @@ export const commands = [
           secretOption,
         ],
       },
+      {
+        type: SUBCOMMAND,
+        name: 'eventroll',
+        description: "Roll a check against this turn's kingdom event or an ongoing event",
+        options: [
+          { type: STRING, name: 'event', description: "This turn's event or an ongoing event", required: true, autocomplete: true },
+          { type: STRING, name: 'skill', description: "A skill the event's stage allows", required: true, autocomplete: true },
+          { type: STRING, name: 'leader', description: 'The leader rolling (default: the role your character holds)', autocomplete: true },
+          { type: INTEGER, name: 'modifier', description: 'Extra situational bonus/penalty, e.g. 2 or -1', min_value: -20, max_value: 20 },
+          secretOption,
+        ],
+      },
       { type: SUBCOMMAND, name: 'collect', description: 'GM only: roll the resource dice and collect worksite commodities' },
       { type: SUBCOMMAND, name: 'upkeep', description: 'GM only: pay consumption and add the unrest increase' },
       { type: SUBCOMMAND, name: 'event', description: 'GM only: roll the kingdom event check' },

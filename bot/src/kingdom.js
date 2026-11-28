@@ -252,12 +252,86 @@ export function eventPartial(kingdom, rng = Math.random) {
   }
   const events = kingdom.events ?? [];
   const event = events.length ? events[Math.floor(rng() * events.length)] : null;
+  const title = event ? eventTitle(event) : '';
   return {
     ...base,
-    publicResult: `Event! (${natural} vs DC ${dc})`,
+    publicResult: `Event!${title ? ` ${title}` : ''} (${natural} vs DC ${dc})`,
     ...(event ? { event } : {}),
-    effects: [{ label: event ? `event: ${event.name ?? event.title ?? ''}`.trim() : 'event', ops: [{ path: 'turnsWithoutEvent', set: 0 }] }],
+    effects: [{ label: title ? `event: ${title}` : 'event', ops: [{ path: 'turnsWithoutEvent', set: 0 }] }],
   };
+}
+
+export const eventTitle = (event) => event.title ?? event.name ?? 'Event';
+
+/**
+ * A check against a kingdom event's stage: DC = Control DC + the event's modifier. The modifier adds the
+ * event's own modifiers, the settlement's structure event bonus and, for the stage's leader, the leader bonus.
+ */
+export function eventRoll(kingdom, eventId, skill, { stage = 0, leader = null, modifier = 0, rng = Math.random } = {}) {
+  const event = (kingdom.events ?? []).find((e) => e.id === eventId);
+  if (!event) throw new Error('bad-event');
+  const st = event.stages?.[stage];
+  if (!st) throw new Error('bad-stage');
+  if (!(st.skills ?? []).includes(skill)) throw new Error('bad-skill');
+  const extra = Number(modifier) || 0;
+  const structureBonus = kingdom.eventBonuses?.structure ?? 0;
+  const leaderBonus = leader && leader === st.leader ? (kingdom.eventBonuses?.leader ?? 0) : 0;
+  const mod = (kingdom.skills?.[skill]?.mod ?? 0) + (event.mods?.[skill] ?? 0) + structureBonus + leaderBonus + extra;
+  const d20 = rollFormula('1d20', rng);
+  const natural = d20.terms[0].results[0];
+  const stageCount = event.stages.length;
+  const dc = (kingdom.controlDC ?? 0) + (event.modifier ?? 0);
+  const partial = {
+    kind: 'kingdom-eventcheck',
+    rule: 'pf2e-degrees',
+    key: `kingdom:event:${event.id}:${skill}`,
+    label: `${eventTitle(event)}${stageCount > 1 ? ` · stage ${stage + 1}/${stageCount}` : ''} (${cap(skill)})`,
+    eventId: event.id,
+    eventTitle: eventTitle(event),
+    stage,
+    stageCount,
+    stageLeader: st.leader ?? null,
+    continuous: !!event.continuous,
+    resolvedOn: [...(event.resolvedOn ?? [])],
+    skill,
+    mod,
+    natural,
+    total: natural + mod,
+    formula: `1d20${mod ? (mod < 0 ? `-${Math.abs(mod)}` : `+${mod}`) : ''}`,
+    terms: [d20.terms[0], num(mod)],
+    modifier: extra,
+    ...(structureBonus ? { structureBonus } : {}),
+    ...(leaderBonus ? { leaderBonus } : {}),
+    outcomes: st.outcomes,
+    dc,
+    presetDc: true,
+    needs: null,
+  };
+  if (natural === 20) partial.publicResult = 'Natural 20!';
+  else if (natural === 1) partial.publicResult = 'Natural 1!';
+  return Object.assign(partial, judge(partial, dc));
+}
+
+/**
+ * What a judged check of an ongoing event can do next: go to the next stage when there is one; on the last
+ * stage, resolve the event when the degree is in resolvedOn or the event isn't continuous (Kingmaker Tools' rule).
+ */
+export function eventCheckSteps(roll) {
+  const judged = roll.degree !== undefined && roll.degree !== null;
+  if (roll.kind !== 'kingdom-eventcheck' || !roll.ongoing || !judged) return { next: false, resolve: false };
+  const last = roll.stage >= (roll.stageCount ?? 1) - 1;
+  return { next: !last, resolve: last && (!roll.continuous || (roll.resolvedOn ?? []).includes(DEGREE_KEYS[roll.degree])) };
+}
+
+/** The event's stage skills the kingdom can use, with the modifier before leader and situational bonuses. */
+export function eventSkillChoices(kingdom, eventId, stage = 0) {
+  const event = (kingdom.events ?? []).find((e) => e.id === eventId);
+  const st = event?.stages?.[stage];
+  if (!st) return [];
+  return (st.skills ?? []).slice(0, 25).map((skill) => {
+    const mod = (kingdom.skills?.[skill]?.mod ?? 0) + (event.mods?.[skill] ?? 0) + (kingdom.eventBonuses?.structure ?? 0);
+    return { name: `${cap(skill)} (${penalty(mod)})`, value: skill };
+  });
 }
 
 export function endTurnPartial() {

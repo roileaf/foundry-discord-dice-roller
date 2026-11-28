@@ -439,7 +439,18 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return allowedChannels.has(i.channelId) || (i.channel?.parentId && allowedChannels.has(i.channel.parentId));
   }
 
-  const kingdom = createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, fail, UserError, ephemeral: EPHEMERAL, log });
+  /** Post a message in a campaign channel (kingdom event pings). */
+  async function postMessage(channelId, payload) {
+    try {
+      const channel = await client.channels.fetch(channelId);
+      return await channel.send(payload);
+    } catch (err) {
+      if (err?.code === 50001 || err?.code === 50013) throw new UserError("I can't post in that channel — check the bot's channel permissions (see the bot README).");
+      throw err;
+    }
+  }
+
+  const kingdom = createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral: EPHEMERAL, log });
 
   const commandHandlers = {
     kingdom: (i) => kingdom.command(i),
@@ -773,7 +784,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   const buttonHandlers = {
-    ...kingdom.buttons, // kapply, kapplyall, kfame
+    ...kingdom.buttons, // kapply, kapplyall, kfame, kevadd, kevping, kevstage, kevresolve
 
     // Optional 3rd part: a pre-picked damage situation ("base" or a variant index) from a target.
     dmg: (i, id, choice) => rollDamage(i, id, false, parseChoice(choice)),

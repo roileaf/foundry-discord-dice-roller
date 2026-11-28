@@ -366,3 +366,200 @@ test('the leader role feeds the roll: the ruler gets the leaderMods bonus', asyn
   assert.equal(store.getRoll(2).mod, store.getRoll(1).mod + 2);
   assert.equal(store.getRoll(2).baseMod, store.getRoll(1).baseMod + 2);
 });
+
+// --- events ---
+
+const EZREN = '222222222222222222';
+const eventLeaders = (k) => {
+  withLeaders(k);
+  k.leaders.general = { vacant: false, invested: true, uuid: 'Actor.ezren', actorId: 'ezren', name: 'Ezren' };
+};
+const ongoing = (...list) => (k) => {
+  eventLeaders(k);
+  k.ongoingEvents = list;
+};
+const evroll = (userId, values) => kingdom(userId, 'eventroll', values);
+const acEvent = (values) => makeInteraction({ type: 'autocomplete', commandName: 'kingdom', userId: GM, values: { __sub: 'eventroll', ...values }, channelId: 'kchan' });
+
+test('/kingdom event names the event; the GM DM has Ping <stage leader> and Add as ongoing event', async () => {
+  await setup({ rng: () => 0.99, tweak: eventLeaders });
+  const i = kingdom(GM, 'event');
+  await h.onCommand(i);
+  assert.match(allText(i.calls.replies[0]), /Bandit Activity/);
+  const dm = dmsTo(GM)[0].payload;
+  const ids = customIds(dm);
+  assert.ok(ids.includes('dr:kevping:1'));
+  assert.ok(ids.includes('dr:kevadd:1'));
+  const labels = dm.components.flatMap((r) => r.components.map((c) => c.label));
+  assert.ok(labels.includes('Ping General'));
+  assert.ok(labels.includes('Add as ongoing event'));
+  for (const r of dm.components) assert.ok(r.components.length <= 5);
+
+  const add = btn('dr:kevadd:1', GM);
+  await h.onButton(add);
+  assert.ok(isEphemeral(add.calls.replies[0]));
+  const action = store.pendingActions('kingmaker').at(-1);
+  assert.deepEqual([action.type, action.rollId, action.ops], ['kingdom', 1, [{ op: 'addOngoingEvent', id: 'bandit-activity' }]]);
+  assert.ok(!customIds(client.edits.at(-1).payload).includes('dr:kevadd:1'));
+  const again = btn('dr:kevadd:1', GM);
+  await h.onButton(again);
+  assert.match(again.calls.replies[0].content, /Already sent/);
+  await h.onActionsDone([{ ...action, state: 'applied' }]);
+  assert.match(allText(client.edits.at(-1).payload.embeds), /✅ Added as an ongoing event/);
+});
+
+test('Ping posts in the event channel, mentioning the stage leader; players cannot press it', async () => {
+  await setup({ rng: () => 0.99, tweak: eventLeaders });
+  await h.onCommand(kingdom(GM, 'event'));
+  const p = btn('dr:kevping:1', A);
+  await h.onButton(p);
+  assert.match(p.calls.replies[0].content, /Only GMs/);
+  const b = btn('dr:kevping:1', GM);
+  await h.onButton(b);
+  assert.ok(isEphemeral(b.calls.replies[0]));
+  const msg = client.channelMessages.at(-1);
+  assert.equal(msg.channelId, 'kchan');
+  assert.match(msg.payload.content, new RegExp(`<@${EZREN}>`));
+  assert.match(msg.payload.content, /Bandit Activity/);
+  assert.match(msg.payload.content, /eventroll/);
+  assert.deepEqual(msg.payload.allowedMentions, { users: [EZREN] });
+});
+
+test('a non-continuous event gets Ping but no Add as ongoing event', async () => {
+  await setup({ rng: () => 0.99, tweak: (k) => { eventLeaders(k); k.events = [k.events[0]]; k.leaders.treasurer = { vacant: false, actorId: 'ezren', name: 'Ezren' }; } });
+  await h.onCommand(kingdom(GM, 'event'));
+  const ids = customIds(dmsTo(GM)[0].payload);
+  assert.ok(ids.includes('dr:kevping:1'));
+  assert.ok(!ids.includes('dr:kevadd:1'));
+});
+
+test('event roll for the current event: DC = Control DC + event modifier, never shown publicly', async () => {
+  await setup({ tweak: (k) => { eventLeaders(k); k.eventDC = 11; } });
+  await h.onCommand(kingdom(GM, 'event')); // 11 vs 11: Bandit Activity
+  const i = evroll(A, { event: 'bandit-activity', skill: 'trade', modifier: 9 });
+  await h.onCommand(i);
+  const r = store.getRoll(2);
+  assert.equal(r.kind, 'kingdom-eventcheck');
+  assert.equal(r.dc, 24);
+  assert.equal(r.mod, 14); // trade 5, event -1, structure +1, modifier 9 (Valeros is ruler, not general)
+  assert.equal(r.outcome, 'Success');
+  assert.equal(r.leader, 'ruler');
+  const pub = allText(noTime(i.calls.replies[0].embeds[0]));
+  assert.match(pub, /Success/);
+  assert.match(pub, /The bandits lie low\./);
+  assert.doesNotMatch(pub, /24/);
+  // not ongoing: no stage or resolve buttons
+  const ids = dmsTo(GM).flatMap((d) => customIds(d.payload));
+  assert.ok(!ids.some((id) => /kevstage|kevresolve/.test(id)));
+});
+
+test("the leader bonus applies for the stage's leader only", async () => {
+  await setup({ tweak: ongoing({ id: 'bandit-activity', stage: 0 }) });
+  await h.onCommand(evroll(GM, { event: 'bandit-activity', skill: 'trade', leader: 'general' }));
+  await h.onCommand(evroll(GM, { event: 'bandit-activity', skill: 'trade', leader: 'counselor' }));
+  assert.equal(store.getRoll(1).mod, store.getRoll(2).mod + 2);
+});
+
+test('ongoing event, further stage: Next stage queues setEventStage; the ack shows on the GM DM', async () => {
+  await setup({ tweak: ongoing({ id: 'bandit-activity', stage: 0 }) });
+  await h.onCommand(evroll(GM, { event: 'bandit-activity', skill: 'trade', modifier: 13 })); // 29: Success
+  const ids = customIds(dmsTo(GM)[0].payload);
+  assert.ok(ids.includes('dr:kevstage:1'));
+  assert.ok(!ids.includes('dr:kevresolve:1'));
+  const b = btn('dr:kevstage:1', GM);
+  await h.onButton(b);
+  assert.ok(isEphemeral(b.calls.replies[0]));
+  const action = store.pendingActions('kingmaker').at(-1);
+  assert.deepEqual(action.ops, [{ op: 'setEventStage', id: 'bandit-activity', stage: 1 }]);
+  assert.ok(!customIds(client.edits.at(-1).payload).includes('dr:kevstage:1'));
+  await h.onActionsDone([{ ...action, state: 'applied' }]);
+  assert.match(allText(client.edits.at(-1).payload.embeds), /✅ Moved to stage 2/);
+});
+
+test('Next stage and Resolve are GM only', async () => {
+  await setup({ tweak: ongoing({ id: 'bandit-activity', stage: 0 }) });
+  await h.onCommand(evroll(GM, { event: 'bandit-activity', skill: 'trade', modifier: 13 }));
+  const b = btn('dr:kevstage:1', A);
+  await h.onButton(b);
+  assert.match(b.calls.replies[0].content, /Only GMs/);
+  assert.equal(store.pendingActions('kingmaker').length, 0);
+});
+
+test('last stage of a continuous event: Resolve only on a resolvedOn degree', async () => {
+  await setup({ rng: () => 0.99, tweak: ongoing({ id: 'bandit-activity', stage: 1 }) });
+  await h.onCommand(evroll(GM, { event: 'bandit-activity', skill: 'politics', leader: 'ruler', modifier: 10 })); // nat 20, 31: Critical Success
+  assert.equal(store.getRoll(1).outcome, 'Critical Success');
+  const ids = customIds(dmsTo(GM)[0].payload);
+  assert.ok(ids.includes('dr:kevresolve:1'));
+  assert.ok(!ids.includes('dr:kevstage:1'));
+  const b = btn('dr:kevresolve:1', GM);
+  await h.onButton(b);
+  assert.deepEqual(store.pendingActions('kingmaker').at(-1).ops, [{ op: 'resolveEvent', id: 'bandit-activity' }]);
+
+  await setup({ tweak: ongoing({ id: 'bandit-activity', stage: 1 }) });
+  await h.onCommand(evroll(GM, { event: 'bandit-activity', skill: 'politics', leader: 'ruler', modifier: 13 })); // 25: Success
+  assert.equal(store.getRoll(1).outcome, 'Success');
+  // nothing for the GM to do: no stage or resolve button (and so no DM)
+  assert.deepEqual(dmsTo(GM).flatMap((d) => customIds(d.payload)), []);
+});
+
+test('a non-continuous ongoing event can be resolved whatever the degree', async () => {
+  await setup({ tweak: ongoing({ id: 'good-weather', stage: 0 }) });
+  await h.onCommand(evroll(GM, { event: 'good-weather', skill: 'trade' })); // 17 vs 22: Failure
+  assert.equal(store.getRoll(1).outcome, 'Failure');
+  assert.ok(customIds(dmsTo(GM)[0].payload).includes('dr:kevresolve:1'));
+});
+
+test("a stale event (not current, not ongoing) is refused: That event isn't ongoing anymore.", async () => {
+  await setup({ tweak: eventLeaders });
+  const i = evroll(GM, { event: 'bandit-activity', skill: 'trade' });
+  await h.onCommand(i);
+  assert.ok(isEphemeral(i.calls.replies[0]));
+  assert.equal(i.calls.replies[0].content, "That event isn't ongoing anymore.");
+  assert.equal(store.getRoll(1), undefined);
+});
+
+test('an event resolved since the last sync is stale too', async () => {
+  await setup({ rng: () => 0.99, tweak: ongoing({ id: 'bandit-activity', stage: 1 }) });
+  await h.onCommand(evroll(GM, { event: 'bandit-activity', skill: 'politics', leader: 'ruler', modifier: 10 }));
+  await h.onButton(btn('dr:kevresolve:1', GM)); // queued, not synced yet
+  const i = evroll(GM, { event: 'bandit-activity', skill: 'politics' });
+  await h.onCommand(i);
+  assert.equal(i.calls.replies[0].content, "That event isn't ongoing anymore.");
+  assert.equal(store.getRoll(2), undefined);
+  const again = btn('dr:kevresolve:1', GM);
+  await h.onButton(again);
+  assert.match(again.calls.replies[0].content, /Already sent/);
+});
+
+test('the current event stops counting once an End Turn passes', async () => {
+  await setup({ tweak: (k) => { eventLeaders(k); k.eventDC = 11; } });
+  await h.onCommand(kingdom(GM, 'event'));
+  await h.onCommand(kingdom(GM, 'endturn'));
+  const i = evroll(GM, { event: 'bandit-activity', skill: 'trade' });
+  await h.onCommand(i);
+  assert.equal(i.calls.replies[0].content, "That event isn't ongoing anymore.");
+});
+
+test('a skill the stage does not allow is refused', async () => {
+  await setup({ tweak: ongoing({ id: 'bandit-activity', stage: 1 }) });
+  const i = evroll(GM, { event: 'bandit-activity', skill: 'trade' });
+  await h.onCommand(i);
+  assert.ok(isEphemeral(i.calls.replies[0]));
+  assert.match(i.calls.replies[0].content, /Pick one from the list/);
+});
+
+test('autocomplete: events are the current one plus the ongoing ones; skills follow the stage', async () => {
+  await setup({ tweak: (k) => { ongoing({ id: 'good-weather', stage: 0 })(k); k.eventDC = 11; } });
+  await h.onCommand(kingdom(GM, 'event')); // current: Bandit Activity
+  const e = acEvent({ __focused: { name: 'event', value: '' } });
+  await h.onAutocomplete(e);
+  const choices = e.calls.responds[0];
+  assert.deepEqual(choices.map((c) => c.value).sort(), ['bandit-activity', 'good-weather']);
+  assert.ok(choices.every((c) => c.name.length <= 100));
+  assert.ok(choices.length <= 25);
+  const s = acEvent({ event: 'bandit-activity', __focused: { name: 'skill', value: '' } });
+  await h.onAutocomplete(s);
+  assert.deepEqual(s.calls.responds[0].map((c) => c.value), ['trade', 'politics']);
+  assert.match(s.calls.responds[0][0].name, /^Trade \(\+5\)$/);
+});

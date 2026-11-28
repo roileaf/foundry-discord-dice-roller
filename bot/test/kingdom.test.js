@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   RESOURCE_PATHS, DEGREE_KEYS, activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps,
-  statusLines, collectPartial, upkeepPartial, eventPartial, endTurnPartial, notAppliedText,
+  statusLines, collectPartial, upkeepPartial, eventPartial, endTurnPartial, notAppliedText, eventRoll,
 } from '../src/kingdom.js';
 
 const K = JSON.parse(readFileSync(new URL('./fixtures/worlds.json', import.meta.url), 'utf8'))[0].kingdom;
@@ -160,7 +160,9 @@ test('eventPartial: no event when the d20 is under the DC', () => {
 
 test('eventPartial: an event resets the counter', () => {
   const p = eventPartial({ ...K, eventDC: 11 }, rng);
-  assert.equal(p.event.name, 'Bandit Activity');
+  assert.equal(p.event.title, 'Bandit Activity');
+  assert.match(p.publicResult, /Event! Bandit Activity/);
+  assert.equal(p.effects[0].label, 'event: Bandit Activity');
   assert.deepEqual(p.effects[0].ops, [{ path: 'turnsWithoutEvent', set: 0 }]);
 });
 
@@ -204,4 +206,41 @@ test('statusLines names the settlement and shows storage per commodity', () => {
 
 test('the not-applied list no longer names structure bonuses', () => {
   assert.doesNotMatch(notAppliedText(K), /Structure bonuses/);
+});
+
+// --- event checks ---
+
+test('eventRoll: DC is Control DC + the event modifier; mod adds event mods and the structure bonus', () => {
+  const r = eventRoll(K, 'bandit-activity', 'trade', { rng });
+  assert.equal(r.kind, 'kingdom-eventcheck');
+  assert.equal(r.eventId, 'bandit-activity');
+  assert.equal(r.stage, 0);
+  assert.equal(r.skill, 'trade');
+  assert.equal(r.dc, 24); // 22 + 2
+  assert.equal(r.presetDc, true);
+  assert.equal(r.mod, 5); // trade 5, event -1, structure +1
+  assert.equal(r.total, 16);
+  assert.equal(r.outcome, 'Failure');
+  assert.equal(r.outcomes.failure.text, 'Bandits raid a caravan.');
+  assert.deepEqual(effectsOf(r).map((e) => e.label), ['lose 2 RP']);
+  assert.equal(r.continuous, true);
+  assert.deepEqual(r.resolvedOn, ['criticalSuccess']);
+  assert.equal(r.stageCount, 2);
+});
+
+test("eventRoll: the leader bonus applies only for the stage's leader", () => {
+  const base = eventRoll(K, 'bandit-activity', 'trade', { rng }).mod;
+  assert.equal(eventRoll(K, 'bandit-activity', 'trade', { leader: 'general', rng }).mod, base + 2);
+  assert.equal(eventRoll(K, 'bandit-activity', 'trade', { leader: 'ruler', rng }).mod, base);
+  // stage 2 is the ruler's
+  const s1 = eventRoll(K, 'bandit-activity', 'politics', { stage: 1, rng }).mod;
+  assert.equal(eventRoll(K, 'bandit-activity', 'politics', { stage: 1, leader: 'ruler', rng }).mod, s1 + 2);
+  assert.equal(eventRoll(K, 'bandit-activity', 'politics', { stage: 1, modifier: 3, rng }).mod, s1 + 3);
+  assert.equal(eventRoll(K, 'bandit-activity', 'politics', { stage: 1, rng }).outcomes.success.text, 'The bandits scatter.');
+});
+
+test("eventRoll refuses a skill the stage doesn't allow, an unknown event or stage", () => {
+  assert.throws(() => eventRoll(K, 'bandit-activity', 'trade', { stage: 1, rng }), /bad-skill/);
+  assert.throws(() => eventRoll(K, 'nope', 'trade', { rng }), /bad-event/);
+  assert.throws(() => eventRoll(K, 'bandit-activity', 'trade', { stage: 5, rng }), /bad-stage/);
 });

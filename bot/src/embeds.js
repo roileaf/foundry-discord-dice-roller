@@ -1,5 +1,5 @@
 import { actionEffect, skillAction, conditionName } from './skill-actions.js';
-import { DEGREE_KEYS, RESOURCE_PATHS, effectsOf } from './kingdom.js';
+import { DEGREE_KEYS, RESOURCE_PATHS, effectsOf, eventCheckSteps } from './kingdom.js';
 
 const COLOR_NEUTRAL = 0x5865f2; // Discord blurple
 const COLOR_PENDING = 0x4f545c; // grey: GM hasn't judged yet
@@ -18,6 +18,8 @@ const MODE_LABELS = {
 
 const signedSpaced = (n) => (n < 0 ? `- ${Math.abs(n)}` : `+ ${n}`);
 const judged = (roll) => roll.outcome !== undefined && roll.outcome !== null;
+/** A kingdom check with degrees and outcome texts: an activity or an event check. */
+const isKingdomCheck = (roll) => roll.kind === 'kingdom' || roll.kind === 'kingdom-eventcheck';
 
 function diceList(results, kept) {
   return results.map((v, i) => (kept?.[i] === false ? `~~${v}~~` : String(v))).join(', ');
@@ -93,7 +95,7 @@ function kingdomOutcomeLine(roll) {
 function body(roll, { gm = false } = {}) {
   const line = [expression(roll), ...tags(roll)].filter(Boolean).join(' · ');
   let result = roll.publicResult ? `\n${resultIcon(roll.publicResult)} **${roll.publicResult}**` : '';
-  if (roll.kind === 'kingdom' && judged(roll) && (gm || roll.revealed)) {
+  if (isKingdomCheck(roll) && judged(roll) && (gm || roll.revealed)) {
     result = roll.publicResult === roll.outcome ? `\n${kingdomOutcomeLine(roll)}` : `${result}\n${kingdomOutcomeLine(roll)}`;
   }
   const critSpec = roll.critSpecText ? roll.critSpecText.split('\n').map((t) => `\n⚔️ **Critical specialization:** ${t}`).join('') : '';
@@ -177,13 +179,44 @@ function effectLine(effect, state) {
   return `${EFFECT_ICONS[state?.state] ?? '▫️'} ${label}${error}`;
 }
 
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const signed = (n) => (n < 0 ? `${n}` : `+${n}`);
+
+/** "⏳ Moving to stage 2" / "✅ Moved to stage 2" / "⚠️ Couldn't …: error" for an event op sent to Foundry. */
+function stepLine(state, texts) {
+  if (!state?.state || !texts[state.state]) return '';
+  return `${EFFECT_ICONS[state.state]} ${texts[state.state]}${state.state === 'failed' ? `: ${state.error ?? 'failed'}` : ''}`;
+}
+
+/** Stage, bonuses and the stage / resolve ops of an event check. */
+function eventCheckText(roll) {
+  const bonuses = [
+    roll.structureBonus ? `structure bonus ${signed(roll.structureBonus)}` : null,
+    roll.leaderBonus ? `${cap(roll.leader ?? 'leader')} bonus ${signed(roll.leaderBonus)}` : null,
+  ].filter(Boolean);
+  const next = roll.stage + 2;
+  return [
+    `Stage ${roll.stage + 1} of ${roll.stageCount}${roll.stageLeader ? ` (${cap(roll.stageLeader)})` : ''}${roll.ongoing ? '' : ' · not an ongoing event'}`,
+    bonuses.length ? `Includes ${bonuses.join(', ')}.` : '',
+    stepLine(roll.eventSteps?.stage, { queued: `Moving to stage ${next}`, applied: `Moved to stage ${next}`, failed: `Couldn't move to stage ${next}` }),
+    stepLine(roll.eventSteps?.resolve, { queued: 'Resolving the event', applied: 'Event resolved', failed: "Couldn't resolve the event" }),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 function kingdomFields(roll) {
   const fields = [];
-  if (roll.kind === 'kingdom' && !roll.needs && roll.dc !== undefined && roll.dc !== null) fields.push({ name: 'DC', value: `**${roll.dc}**`, inline: true });
+  if (isKingdomCheck(roll) && !roll.needs && roll.dc !== undefined && roll.dc !== null) fields.push({ name: 'DC', value: `**${roll.dc}**`, inline: true });
   if (roll.event) {
     const title = roll.event.name ?? roll.event.title ?? 'Event';
-    fields.push({ name: `📜 ${title}`.slice(0, 256), value: String(roll.event.text || '—').slice(0, 1024), inline: false });
+    const stage = roll.event.stages?.[0];
+    const who = stage ? `\n-# ${stage.leader ? `${cap(stage.leader)}: ` : ''}${(stage.skills ?? []).map(cap).join(', ')}` : '';
+    const add = stepLine(roll.eventSteps?.add, { queued: 'Adding as an ongoing event', applied: 'Added as an ongoing event', failed: "Couldn't add as an ongoing event" });
+    const value = `${String(roll.event.text || '—').slice(0, 900)}${who}${add ? `\n${add}` : ''}`;
+    fields.push({ name: `📜 ${title}`.slice(0, 256), value: value.slice(0, 1024), inline: false });
   }
+  if (roll.kind === 'kingdom-eventcheck') fields.push({ name: '📜 Event', value: eventCheckText(roll).slice(0, 1024), inline: false });
   if (roll.kind === 'kingdom' && roll.settlement) {
     const bonus = roll.leaderBonus ? `; ${roll.leader} bonus ${roll.leaderBonus > 0 ? '+' : ''}${roll.leaderBonus}` : '';
     fields.push({ name: '🏘️ Settlement', value: `${roll.settlement}: structure bonuses included${bonus}.`.slice(0, 1024), inline: false });
@@ -209,6 +242,24 @@ function kingdomButtons(roll) {
     ...pending.slice(0, 4).map(({ effect, idx }) => button(`dr:kapply:${roll.id}:${idx}`, `Apply: ${effect.label ?? 'effect'}`.slice(0, 80), 3, '👑')),
     button(`dr:kapplyall:${roll.id}`, 'Apply all', 4, '👑'),
   ];
+}
+
+const stepSent = (state) => ['queued', 'applied'].includes(state?.state);
+
+/** Event buttons: Ping / Add as ongoing event under /kingdom event, Next stage / Resolve under an event check. */
+function eventButtons(roll) {
+  const out = [];
+  if (roll.kind === 'kingdom-event' && roll.event) {
+    const leader = roll.event.stages?.[0]?.leader;
+    if (leader) out.push(button(`dr:kevping:${roll.id}`, `Ping ${cap(leader)}`.slice(0, 80), 2, '📣'));
+    if ((roll.event.continuous || roll.event.settlementTrait) && !stepSent(roll.eventSteps?.add)) out.push(button(`dr:kevadd:${roll.id}`, 'Add as ongoing event', 1, '📜'));
+  }
+  if (roll.kind === 'kingdom-eventcheck' && !stepSent(roll.eventSteps?.stage) && !stepSent(roll.eventSteps?.resolve)) {
+    const steps = eventCheckSteps(roll);
+    if (steps.next) out.push(button(`dr:kevstage:${roll.id}`, 'Next stage', 1, '⏭️'));
+    if (steps.resolve) out.push(button(`dr:kevresolve:${roll.id}`, 'Resolve', 3, '🏁'));
+  }
+  return out;
 }
 
 /** Private embed for GMs, with DC/difficulty and outcome once judged. */
@@ -346,11 +397,11 @@ export function gmButtons(roll) {
   }
   // Kingdom effects get their own row: up to 5 buttons on top of a possible Reveal.
   const kingdom = kingdomButtons(roll);
-  return [buttons, kingdom].filter((b) => b.length).map((b) => row(...b));
+  return [buttons, kingdom, eventButtons(roll)].filter((b) => b.length).map((b) => row(...b));
 }
 
 export function revealText(roll) {
   if (roll.saves) return `Saves: ${roll.saves.filter((s) => s.outcome).map((s) => `${s.name}: ${s.outcome}`).join(' · ')}`;
-  const text = roll.kind === 'kingdom' ? roll.outcomes?.[DEGREE_KEYS[roll.degree]]?.text : null;
+  const text = isKingdomCheck(roll) ? roll.outcomes?.[DEGREE_KEYS[roll.degree]]?.text : null;
   return `Outcome: ${roll.outcome}${text ? ` — ${text}` : ''}`;
 }

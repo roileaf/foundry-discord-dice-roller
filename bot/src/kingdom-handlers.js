@@ -1,9 +1,10 @@
-// /kingdom command, its GM buttons (Apply effects, Fame reroll) and Foundry acks for kingdom actions.
-import { activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps, statusLines, notAppliedText, collectPartial, upkeepPartial, eventPartial, endTurnPartial } from './kingdom.js';
+// /kingdom command, its GM buttons (Apply effects, Fame reroll, event ping / ongoing / stage / resolve) and Foundry acks for kingdom actions.
+import { activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps, statusLines, notAppliedText, collectPartial, upkeepPartial, eventPartial, endTurnPartial, eventRoll, eventSkillChoices, eventTitle, eventCheckSteps } from './kingdom.js';
 import { judge } from './rules.js';
 import { manualEffect } from './embeds.js';
 
 const NO_KINGDOM = 'No kingdom synced for this campaign. The GM needs Kingmaker Tools active and **Sync the Kingmaker kingdom** on, then open the world.';
+const STALE_EVENT = "That event isn't ongoing anymore.";
 const QUEUED = 'Queued — Foundry applies it within a minute while the world is open in your GM browser.';
 const TURN_STEPS = { collect: collectPartial, upkeep: upkeepPartial, event: eventPartial, endturn: endTurnPartial };
 
@@ -13,13 +14,14 @@ const row = (...components) => ({ type: 1, components });
 const hasCheck = (a) => a.dc !== null && a.dc !== undefined && a.dc !== 'none';
 const sentToFoundry = (s) => s?.state === 'queued' || s?.state === 'applied';
 const LEADER_ORDER = ['ruler', 'counselor', 'emissary', 'general', 'magister', 'treasurer', 'viceroy', 'warden'];
+const sameEvent = (a, b) => a.id === b.id && (a.settlementSceneId || undefined) === (b.settlementSceneId || undefined);
 const roleLabel = (role) => role.charAt(0).toUpperCase() + role.slice(1);
 const leaderText = (kingdom, role) => {
   const name = kingdom.leaders?.[role]?.name;
   return name ? `${roleLabel(role)}: ${name}` : roleLabel(role);
 };
 
-export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, fail, UserError, ephemeral, log = console }) {
+export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral, log = console }) {
   function kingdomOf(worldId) {
     const kingdom = snapshotOf(worldId)?.kingdom;
     if (!kingdom) throw new UserError(NO_KINGDOM);
@@ -34,12 +36,18 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     return fail(res.error, i);
   }
 
-  /** Synced Fame plus the Fame changes Foundry hasn't applied yet (or applied after the last sync). */
-  function fameLeft(worldId, kingdom) {
+  /** Kingdom actions Foundry hasn't applied yet, or applied after the last sync, oldest first. */
+  function unsyncedActions(worldId) {
     const syncedAt = Date.parse(snapshotOf(worldId)?.syncedAt ?? 0);
-    const change = store
+    return store
       .actionsFor(worldId, 'kingdom', undefined) // kingdom actions carry no actorId
       .filter((a) => a.state === 'pending' || (a.state === 'applied' && Date.parse(a.appliedAt) > syncedAt))
+      .sort((a, b) => a.id - b.id);
+  }
+
+  /** Synced Fame plus the Fame changes Foundry hasn't applied yet (or applied after the last sync). */
+  function fameLeft(worldId, kingdom) {
+    const change = unsyncedActions(worldId)
       .flatMap((a) => a.ops ?? [])
       .filter((op) => op.path === 'fame.now' && typeof op.delta === 'number')
       .reduce((sum, op) => sum + op.delta, 0);
@@ -60,6 +68,66 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
 
   /** Was this activity already rolled since the world's last End Turn? */
   const doneThisTurn = (worldId, activityId) => rollsThisTurn(worldId).some((r) => r.activityId === activityId);
+
+  /** The synced ongoing events with the event ops Foundry hasn't synced back yet, applied as the module does. */
+  function ongoingEventsOf(worldId, kingdom) {
+    const list = (kingdom.ongoingEvents ?? []).map((o) => ({ ...o }));
+    for (const op of unsyncedActions(worldId).flatMap((a) => a.ops ?? [])) {
+      if (op.op === 'addOngoingEvent') {
+        if (!list.some((o) => sameEvent(o, op))) list.push({ id: op.id, stage: 0, ...(op.settlementSceneId ? { settlementSceneId: op.settlementSceneId } : {}) });
+      } else if (op.op === 'setEventStage' || op.op === 'resolveEvent') {
+        const at = list.findIndex((o) => o.id === op.id && (op.settlementSceneId === undefined || o.settlementSceneId === op.settlementSceneId));
+        if (at < 0) continue;
+        if (op.op === 'setEventStage') list[at].stage = op.stage;
+        else list.splice(at, 1);
+      }
+    }
+    return list;
+  }
+
+  /** The event this turn's last /kingdom event rolled, unless an event check resolved it since. */
+  function currentEvent(worldId) {
+    const rolls = store.rollsFor(worldId);
+    const lastEnd = Math.max(0, ...rolls.filter((r) => r.kind === 'kingdom-endturn').map((r) => r.id));
+    const last = rolls.filter((r) => r.id > lastEnd && r.kind === 'kingdom-event').sort((a, b) => a.id - b.id).at(-1);
+    if (!last?.event) return null;
+    const resolved = store
+      .actionsFor(worldId, 'kingdom', undefined)
+      .some((a) => a.rollId > last.id && a.state !== 'failed' && (a.ops ?? []).some((op) => op.op === 'resolveEvent' && op.id === last.event.id));
+    return resolved ? null : last.event;
+  }
+
+  /** Events an event check can be for: this turn's event and the ongoing ones. */
+  function eventEntries(worldId, kingdom) {
+    const byId = new Map((kingdom.events ?? []).map((e) => [e.id, e]));
+    const entries = ongoingEventsOf(worldId, kingdom)
+      .filter((o) => byId.has(o.id))
+      .map((o) => ({ event: byId.get(o.id), stage: o.stage ?? 0, ongoing: true, settlementSceneId: o.settlementSceneId }));
+    const current = currentEvent(worldId);
+    if (current && byId.has(current.id) && !entries.some((e) => e.event.id === current.id)) entries.unshift({ event: byId.get(current.id), stage: 0, ongoing: false });
+    return entries;
+  }
+
+  const eventValue = (e) => (e.settlementSceneId ? `${e.event.id}@${e.settlementSceneId}` : e.event.id);
+
+  function eventChoices(worldId, kingdom, query = '') {
+    const q = String(query ?? '').trim().toLowerCase();
+    return eventEntries(worldId, kingdom)
+      .filter((e) => !q || eventTitle(e.event).toLowerCase().includes(q) || e.event.id.toLowerCase().includes(q))
+      .slice(0, 25)
+      .map((e) => {
+        const count = e.event.stages?.length ?? 0;
+        const name = `${eventTitle(e.event)}${count > 1 ? ` · stage ${e.stage + 1}/${count}` : ''}${e.ongoing ? (e.settlementSceneId ? ' · ongoing in a settlement' : ' · ongoing') : ' · this turn'}`;
+        return { name: name.slice(0, 100), value: eventValue(e) };
+      });
+  }
+
+  /** The event picked for an event check; a stale one (not this turn's, not ongoing) is refused. */
+  function pickEvent(worldId, kingdom, value) {
+    const entry = eventEntries(worldId, kingdom).find((e) => eventValue(e) === value);
+    if (!entry) throw new UserError(STALE_EVENT);
+    return entry;
+  }
 
   /** The leader role this roll is made as: the leader option, else the role the roller's character holds. */
   function leaderOf(i, kingdom, actor) {
@@ -111,6 +179,30 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     await postRoll(i, partial, { worldId, actorId: actor?.actorId ?? null, secret, components: fameButton(worldId, kingdom, partial, secret) });
   }
 
+  async function rollEvent(i, worldId, kingdom) {
+    const actor = rollerOf(i, worldId);
+    const picked = pickEvent(worldId, kingdom, i.options.getString('event'));
+    const skill = i.options.getString('skill');
+    const role = leaderOf(i, kingdom, actor);
+    let p;
+    try {
+      p = eventRoll(kingdom, picked.event.id, skill, { stage: picked.stage, leader: role, modifier: i.options.getInteger('modifier') ?? 0, rng });
+    } catch (err) {
+      if (err.message === 'bad-skill') throw new UserError(`${eventTitle(picked.event)} doesn't use that skill at this stage. Pick one from the list.`);
+      if (err.message === 'bad-stage') throw new UserError("That event's stage isn't synced. Ask the GM to open the world.");
+      throw err;
+    }
+    const partial = {
+      ...p,
+      baseMod: p.mod - p.modifier,
+      ongoing: picked.ongoing,
+      ...(picked.settlementSceneId ? { settlementSceneId: picked.settlementSceneId } : {}),
+      // an event check doesn't count as one of the leader's activities
+      ...(role ? { label: `${p.label} · ${leaderText(kingdom, role)}`, leader: role, leaderName: kingdom.leaders?.[role]?.name ?? null } : {}),
+    };
+    await postRoll(i, partial, { worldId, actorId: actor?.actorId ?? null, secret: !!i.options.getBoolean('secret') });
+  }
+
   async function command(i) {
     const worldId = worldFor(i);
     const kingdom = kingdomOf(worldId);
@@ -122,6 +214,7 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
       return;
     }
     if (sub === 'roll') return rollActivity(i, worldId, kingdom);
+    if (sub === 'eventroll') return rollEvent(i, worldId, kingdom);
     const step = TURN_STEPS[sub];
     if (!step) throw new UserError('Unknown kingdom command.');
     if (!isGm(i.user.id)) fail('not-gm');
@@ -159,6 +252,31 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     await refreshGmDms(updated);
   }
 
+  function rollOfKind(id, kind) {
+    const roll = store.getRoll(id);
+    if (!roll || roll.kind !== kind) throw new UserError('That roll no longer exists.');
+    return roll;
+  }
+
+  /** Queue one event op (add / next stage / resolve) and show it on the GM DM. */
+  async function queueEventStep(i, roll, step, op) {
+    await store.addAction({ worldId: roll.worldId, type: 'kingdom', rollId: roll.id, eventStep: step, ops: [op] });
+    const updated = await store.updateRoll(roll.id, { eventSteps: { ...(roll.eventSteps ?? {}), [step]: { state: 'queued' } } });
+    await i.reply({ content: QUEUED, flags: ephemeral });
+    await refreshGmDms(updated);
+  }
+
+  /** The event check's event, still ongoing at the stage it was rolled for. */
+  function ongoingFor(roll) {
+    const kingdom = kingdomOf(roll.worldId);
+    const entry = ongoingEventsOf(roll.worldId, kingdom).find((o) => sameEvent(o, { id: roll.eventId, settlementSceneId: roll.settlementSceneId }));
+    if (!entry) throw new UserError(STALE_EVENT);
+    if ((entry.stage ?? 0) !== roll.stage) throw new UserError(`The event is at stage ${(entry.stage ?? 0) + 1} now; roll a new event check.`);
+    return entry;
+  }
+
+  const sceneOf = (roll) => (roll.settlementSceneId ? { settlementSceneId: roll.settlementSceneId } : {});
+
   const buttons = {
     async kapply(i, id, extra) {
       if (!isGm(i.user.id)) fail('not-gm');
@@ -180,6 +298,56 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
         .map(({ idx }) => idx);
       if (!todo.length) throw new UserError('Nothing left to apply.');
       await queueEffects(i, roll, todo);
+    },
+
+    /** Add the event /kingdom event rolled to the ongoing events (continuous and settlement events). */
+    async kevadd(i, id) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = rollOfKind(id, 'kingdom-event');
+      if (!roll.event || !(roll.event.continuous || roll.event.settlementTrait)) throw new UserError('That event is not continuous, so it is not added as an ongoing event.');
+      if (sentToFoundry(roll.eventSteps?.add)) throw new UserError('Already sent to Foundry.');
+      const sceneId = roll.event.settlementTrait ? kingdomOf(roll.worldId).settlement?.sceneId : null;
+      await queueEventStep(i, roll, 'add', { op: 'addOngoingEvent', id: roll.event.id, ...(sceneId ? { settlementSceneId: sceneId } : {}) });
+    },
+
+    /** Ask the event's first-stage leader, in the channel the event was rolled in, to roll the event check. */
+    async kevping(i, id) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = rollOfKind(id, 'kingdom-event');
+      if (!roll.event) throw new UserError('That roll no longer exists.');
+      const kingdom = kingdomOf(roll.worldId);
+      const event = (kingdom.events ?? []).find((e) => e.id === roll.event.id) ?? roll.event;
+      const stage = event.stages?.[0];
+      const role = stage?.leader;
+      if (!role) throw new UserError('This event names no leader to ping.');
+      const holder = kingdom.leaders?.[role];
+      const owner = holder && !holder.vacant ? snapshotOf(roll.worldId)?.actors?.find((a) => a.actorId === holder.actorId)?.ownerDiscordId : null;
+      if (!owner) throw new UserError(`No linked player holds the ${roleLabel(role)} role.`);
+      const skills = (stage.skills ?? []).map(roleLabel).join(' or ');
+      await postMessage(roll.channelId, {
+        content: `📜 <@${owner}>, **${eventTitle(event)}** needs a check from the ${roleLabel(role)}${holder.name ? ` (${holder.name})` : ''}: \`/kingdom eventroll\`${skills ? ` with ${skills}` : ''}.`,
+        allowedMentions: { users: [owner] },
+        ...(roll.messageId ? { reply: { messageReference: roll.messageId, failIfNotExists: false } } : {}),
+      });
+      await i.reply({ content: `Pinged the ${roleLabel(role)}.`, flags: ephemeral });
+    },
+
+    async kevstage(i, id) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = rollOfKind(id, 'kingdom-eventcheck');
+      if (sentToFoundry(roll.eventSteps?.stage) || sentToFoundry(roll.eventSteps?.resolve)) throw new UserError('Already sent to Foundry.');
+      if (!eventCheckSteps(roll).next) throw new UserError('This event has no further stage.');
+      ongoingFor(roll);
+      await queueEventStep(i, roll, 'stage', { op: 'setEventStage', id: roll.eventId, stage: roll.stage + 1, ...sceneOf(roll) });
+    },
+
+    async kevresolve(i, id) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = rollOfKind(id, 'kingdom-eventcheck');
+      if (sentToFoundry(roll.eventSteps?.resolve) || sentToFoundry(roll.eventSteps?.stage)) throw new UserError('Already sent to Foundry.');
+      if (!eventCheckSteps(roll).resolve) throw new UserError("This result doesn't resolve the event.");
+      ongoingFor(roll);
+      await queueEventStep(i, roll, 'resolve', { op: 'resolveEvent', id: roll.eventId, ...sceneOf(roll) });
     },
 
     /** Spend 1 Fame to reroll a kingdom check; the new result is the one that counts. */
@@ -221,9 +389,15 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
 
     /** Choices for a /kingdom option, or null when the option isn't a kingdom one. */
     autocomplete(i, focused) {
-      if (!['activity', 'skill', 'group', 'leader'].includes(focused.name)) return null;
-      const kingdom = snapshotOf(worldFor(i, { optional: true }))?.kingdom;
+      if (!['activity', 'skill', 'group', 'leader', 'event'].includes(focused.name)) return null;
+      const worldId = worldFor(i, { optional: true });
+      const kingdom = snapshotOf(worldId)?.kingdom;
       if (!kingdom) return [];
+      if (focused.name === 'event') return eventChoices(worldId, kingdom, focused.value);
+      if (focused.name === 'skill' && i.options.getSubcommand() === 'eventroll') {
+        const entry = eventEntries(worldId, kingdom).find((e) => eventValue(e) === i.options.getString('event'));
+        return entry ? eventSkillChoices(kingdom, entry.event.id, entry.stage) : [];
+      }
       if (focused.name === 'activity') return activityChoices({ ...kingdom, activities: (kingdom.activities ?? []).filter(hasCheck) }, focused.value);
       if (focused.name === 'skill') return skillChoices(kingdom, i.options.getString('activity'));
       if (focused.name === 'leader') return LEADER_ORDER.filter((r) => kingdom.leaders?.[r] && !kingdom.leaders[r].vacant).map((r) => ({ name: leaderText(kingdom, r).slice(0, 100), value: r }));
@@ -232,6 +406,13 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
 
     /** Foundry finished a kingdom action: mark its effect applied/failed on the GM DM. */
     async onAction(a) {
+      if (a.eventStep) {
+        const roll = store.getRoll(a.rollId);
+        if (!roll) return;
+        const eventSteps = { ...(roll.eventSteps ?? {}), [a.eventStep]: { state: a.state, error: a.error ?? null } };
+        await refreshGmDms(await store.updateRoll(a.rollId, { eventSteps }));
+        return;
+      }
       if (a.effectIndex === undefined || a.effectIndex === null) return; // e.g. a Fame spend
       const roll = store.getRoll(a.rollId);
       if (!roll) return;

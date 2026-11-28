@@ -560,10 +560,188 @@
       ],
       "events": [
         {
-          "name": "Bandit Activity",
-          "text": "Bandits raid the roads."
+          "id": "good-weather",
+          "title": "Good Weather",
+          "text": "Clear skies help the harvest.",
+          "modifier": 0,
+          "traits": [
+            "beneficial"
+          ],
+          "continuous": false,
+          "settlementTrait": false,
+          "resolvedOn": [],
+          "resolution": "",
+          "special": "",
+          "stages": [
+            {
+              "leader": "treasurer",
+              "skills": [
+                "trade"
+              ],
+              "outcomes": {
+                "criticalSuccess": {
+                  "text": "A bumper harvest.",
+                  "effects": [
+                    {
+                      "resource": "Food",
+                      "amount": 2,
+                      "sign": 1,
+                      "nextTurn": false,
+                      "label": "gain 2 Food"
+                    }
+                  ],
+                  "modifiers": []
+                },
+                "success": {
+                  "text": "The harvest is good.",
+                  "effects": [
+                    {
+                      "resource": "Food",
+                      "amount": 1,
+                      "sign": 1,
+                      "nextTurn": false,
+                      "label": "gain 1 Food"
+                    }
+                  ],
+                  "modifiers": []
+                },
+                "failure": {
+                  "text": "Nothing changes.",
+                  "effects": [],
+                  "modifiers": []
+                },
+                "criticalFailure": {
+                  "text": "Storms follow.",
+                  "effects": [
+                    {
+                      "resource": "Unrest",
+                      "amount": 1,
+                      "sign": 1,
+                      "nextTurn": false,
+                      "label": "gain 1 Unrest"
+                    }
+                  ],
+                  "modifiers": []
+                }
+              }
+            }
+          ],
+          "mods": {}
+        },
+        {
+          "id": "bandit-activity",
+          "title": "Bandit Activity",
+          "text": "Bandits raid the roads.",
+          "modifier": 2,
+          "traits": [
+            "continuous",
+            "dangerous"
+          ],
+          "continuous": true,
+          "settlementTrait": false,
+          "resolvedOn": [
+            "criticalSuccess"
+          ],
+          "resolution": "The bandits are gone.",
+          "special": "",
+          "stages": [
+            {
+              "leader": "general",
+              "skills": [
+                "trade",
+                "politics"
+              ],
+              "outcomes": {
+                "criticalSuccess": {
+                  "text": "The bandits are driven off.",
+                  "effects": [],
+                  "modifiers": []
+                },
+                "success": {
+                  "text": "The bandits lie low.",
+                  "effects": [],
+                  "modifiers": []
+                },
+                "failure": {
+                  "text": "Bandits raid a caravan.",
+                  "effects": [
+                    {
+                      "resource": "ResourcePoints",
+                      "amount": 2,
+                      "sign": -1,
+                      "nextTurn": false,
+                      "label": "lose 2 RP"
+                    }
+                  ],
+                  "modifiers": []
+                },
+                "criticalFailure": {
+                  "text": "Bandits seize the roads.",
+                  "effects": [
+                    {
+                      "resource": "Unrest",
+                      "amount": 1,
+                      "sign": 1,
+                      "nextTurn": false,
+                      "label": "gain 1 Unrest"
+                    }
+                  ],
+                  "modifiers": []
+                }
+              }
+            },
+            {
+              "leader": "ruler",
+              "skills": [
+                "politics"
+              ],
+              "outcomes": {
+                "criticalSuccess": {
+                  "text": "The bandit lord surrenders.",
+                  "effects": [],
+                  "modifiers": []
+                },
+                "success": {
+                  "text": "The bandits scatter.",
+                  "effects": [],
+                  "modifiers": []
+                },
+                "failure": {
+                  "text": "The bandits regroup.",
+                  "effects": [
+                    {
+                      "resource": "ResourcePoints",
+                      "amount": 1,
+                      "sign": -1,
+                      "nextTurn": false,
+                      "label": "lose 1 RP"
+                    }
+                  ],
+                  "modifiers": []
+                },
+                "criticalFailure": {
+                  "text": "The bandits grow bold.",
+                  "effects": [
+                    {
+                      "resource": "Unrest",
+                      "amount": 2,
+                      "sign": 1,
+                      "nextTurn": false,
+                      "label": "gain 2 Unrest"
+                    }
+                  ],
+                  "modifiers": []
+                }
+              }
+            }
+          ],
+          "mods": {
+            "trade": -1
+          }
         }
-      ]
+      ],
+      "ongoingEvents": [],
+      "eventBonuses": { "structure": 1, "leader": 2 }
     }
   },
   {
