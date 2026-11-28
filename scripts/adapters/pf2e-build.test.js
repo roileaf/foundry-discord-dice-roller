@@ -186,3 +186,38 @@ test('critSpecText turns PF2e enriched text into plain text', () => {
   assert.equal(critSpecText('<p>Knock the target @UUID[Compendium.pf2e.conditionitems.Item.j91X7x0XSomq8d60]{Prone}.</p>'), 'Knock the target Prone.');
   assert.equal(critSpecText('Push it @Template[type:emanation|distance:5] away.'), 'Push it away.');
 });
+
+test('spell outcomes: each degree with its conditions, from linked and plain mentions', async () => {
+  const { spellOutcomes } = await import('./pf2e-build.js');
+  const html =
+    '<p>You fill the target with terror.</p><hr /><p><strong>Critical Success</strong> The target is unaffected.</p>' +
+    '<p><strong>Success</strong> The target is @UUID[Compendium.pf2e.conditionitems.Item.TBSHQspnbcqxsmjL]{Frightened 1}.</p>' +
+    '<p><strong>Failure</strong> The target is frightened 2.</p>' +
+    '<p><strong>Critical Failure</strong> The target is frightened 3 and @UUID[Compendium.pf2e.conditionitems.Item.x]{Fleeing} for 1 round.</p>';
+  const out = spellOutcomes(html);
+  assert.deepEqual(out[3], { text: 'The target is unaffected.', conditions: [] });
+  assert.deepEqual(out[2].conditions, [{ slug: 'frightened', value: 1 }]);
+  assert.deepEqual(out[1].conditions, [{ slug: 'frightened', value: 2 }]);
+  assert.deepEqual(out[0].conditions, [{ slug: 'frightened', value: 3 }, { slug: 'fleeing' }]);
+  assert.equal(out[0].text, 'The target is frightened 3 and Fleeing for 1 round.');
+});
+
+test('spell outcomes: valued condition without a number is 1; flat-footed is off-guard; no sections → null', async () => {
+  const { spellOutcomes } = await import('./pf2e-build.js');
+  const out = spellOutcomes('<p><strong>Success</strong> Unaffected.</p><p><strong>Failure</strong> The target is slowed and flat-footed.</p>');
+  assert.deepEqual(out[1].conditions, [{ slug: 'slowed', value: 1 }, { slug: 'off-guard' }]);
+  assert.equal(out[0], null);
+  assert.equal(spellOutcomes('<p>Deals 6d6 fire damage.</p>'), null);
+});
+
+test('save spell rollable carries outcomes', () => {
+  const html = '<p><strong>Success</strong> Unaffected.</p><p><strong>Failure</strong> The target is frightened 1.</p>';
+  const [r] = pf2eRollables({ damageSpells: [{ id: 'f', name: 'Fear', damage: '', save: { stat: 'will', basic: false, dc: 20 }, description: html }] }).filter((x) => x.key === 'spellsave:f');
+  assert.deepEqual(r.outcomes[1].conditions, [{ slug: 'frightened', value: 1 }]);
+});
+
+test('spell outcomes: "As failure, but …" inherits that degree\'s conditions', async () => {
+  const { spellOutcomes } = await import('./pf2e-build.js');
+  const out = spellOutcomes('<p><strong>Failure</strong> The target is sickened 1.</p><p><strong>Critical Failure</strong> As failure, but the duration is 1 minute.</p>');
+  assert.deepEqual(out[0].conditions, [{ slug: 'sickened', value: 1 }]);
+});

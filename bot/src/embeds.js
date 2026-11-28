@@ -102,8 +102,20 @@ function savesText(roll) {
       const nat = s.natural === 20 || s.natural === 1 ? ` (nat ${s.natural})` : '';
       const share = s.multiplier !== null && s.multiplier !== undefined ? ` → ${SHARE[s.multiplier]}${s.damage ? ` (${s.damage})` : ''}` : '';
       const applied = s.applyState === 'failed' ? ` ⚠️ ${s.applyError ?? 'failed'}` : APPLY_ICONS[s.applyState] ?? '';
-      return `${DEGREE_ICONS[s.degree] ?? '🎲'} ${s.name}: ${s.total}${nat} · ${s.outcome}${share}${applied}`;
+      const conds = s.conditions?.length ? ` · ${s.conditions.map(conditionName).join(', ')}` : '';
+      const condState = s.conditionState === 'failed' ? ` ⚠️ ${s.conditionError ?? 'failed'}` : APPLY_ICONS[s.conditionState] ?? '';
+      return `${DEGREE_ICONS[s.degree] ?? '🎲'} ${s.name}: ${s.total}${nat} · ${s.outcome}${share}${applied}${conds}${condState}`;
     })
+    .join('\n');
+}
+
+const DEGREE_NAMES = ['Critical Failure', 'Failure', 'Success', 'Critical Success'];
+
+/** The spell's outcome text per degree, best first, shown once under the saves. */
+function outcomesText(roll) {
+  return [3, 2, 1, 0]
+    .filter((d) => roll.outcomes?.[d]?.text)
+    .map((d) => `${DEGREE_ICONS[d]} **${DEGREE_NAMES[d]}:** ${roll.outcomes[d].text}`)
     .join('\n');
 }
 
@@ -159,7 +171,10 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
     });
   }
   // Up to 25 creatures: too long for a field, so the lines go in the description.
-  if (roll.kind === 'spell-save') embed.description = `${embed.description}\n\n**Saves (DC ${roll.save?.dc})**\n${savesText(roll)}`.trim();
+  if (roll.kind === 'spell-save') {
+    const outcomes = outcomesText(roll);
+    embed.description = `${embed.description}\n\n**Saves (DC ${roll.save?.dc})**\n${savesText(roll)}${outcomes ? `\n\n**Outcomes**\n${outcomes}` : ''}`.trim().slice(0, 4096);
+  }
   if (roll.targetName) embed.fields.push({ name: 'Target', value: targetText(roll), inline: false });
   const effect = actionEffect(roll);
   if (effect) {
@@ -239,6 +254,7 @@ export function gmButtons(roll) {
   }
   if (roll.saves) {
     if (roll.saves.some((s) => s.damage > 0 && (!s.applyState || s.applyState === 'failed'))) buttons.push(button(`dr:applyall:${roll.id}`, 'Apply to all', 4, '🩸'));
+    if (roll.saves.some((s) => s.conditions?.length && (!s.conditionState || s.conditionState === 'failed'))) buttons.push(button(`dr:condall:${roll.id}`, 'Apply conditions', 4, '🎯'));
     if (roll.saves.some((s) => s.outcome) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcomes', 2, '📢'));
   }
   const isDamage = roll.kind === 'damage' || roll.kind === 'critical' || roll.rule === 'damage';

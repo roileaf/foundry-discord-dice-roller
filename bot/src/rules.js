@@ -157,7 +157,7 @@ export function rollRollable(rollable, { mode, variant = 0, modifier = 0, rng = 
 
   // Spell with a save: roll its damage (if any); the creatures' saves are rolled later.
   if (rule === 'spell-save') {
-    const base = { key: rollable.key, label: rollable.label, group: rollable.group, rule, kind: 'spell-save', save: rollable.save, needs: null };
+    const base = { key: rollable.key, label: rollable.label, group: rollable.group, rule, kind: 'spell-save', save: rollable.save, needs: null, ...(rollable.outcomes ? { outcomes: rollable.outcomes } : {}) };
     if (!rollable.damage?.normal) return { ...base, total: null };
     const { formula, terms, parts, total } = damagePartial(rollable, { rng });
     return { ...base, formula, terms, parts, total };

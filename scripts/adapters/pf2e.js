@@ -185,7 +185,7 @@ async function damageSpellsOf(actor) {
         console.warn(`discord-roller | could not read damage for spell ${spell.name}`, err);
       }
     }
-    if (text || save) out.push({ id: spell.id, name: spell.name, damage: text, ...(save ? { save } : {}) });
+    if (text || save) out.push({ id: spell.id, name: spell.name, damage: text, ...(save ? { save, description: spell.system?.description?.value ?? '' } : {}) });
   }
   return out;
 }

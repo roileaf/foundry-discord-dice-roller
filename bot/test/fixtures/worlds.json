@@ -184,7 +184,43 @@
               "stat": "will",
               "basic": false,
               "dc": 20
-            }
+            },
+            "outcomes": [
+              {
+                "text": "The target is frightened 3 and Fleeing for 1 round.",
+                "conditions": [
+                  {
+                    "slug": "frightened",
+                    "value": 3
+                  },
+                  {
+                    "slug": "fleeing"
+                  }
+                ]
+              },
+              {
+                "text": "The target is frightened 2.",
+                "conditions": [
+                  {
+                    "slug": "frightened",
+                    "value": 2
+                  }
+                ]
+              },
+              {
+                "text": "The target is Frightened 1.",
+                "conditions": [
+                  {
+                    "slug": "frightened",
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "text": "The target is unaffected.",
+                "conditions": []
+              }
+            ]
           }
         ],
         "ac": 16,
@@ -235,6 +271,15 @@
             "group": "Save",
             "dice": "d20",
             "mod": 7,
+            "rule": "pf2e-degrees",
+            "modes": []
+          },
+          {
+            "key": "save:will",
+            "label": "Will",
+            "group": "Save",
+            "dice": "d20",
+            "mod": 3,
             "rule": "pf2e-degrees",
             "modes": []
           }

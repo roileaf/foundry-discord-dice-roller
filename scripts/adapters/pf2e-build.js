@@ -45,6 +45,48 @@ export function critSpecText(html) {
     .trim();
 }
 
+// PF2e conditions a spell outcome can give; the valued ones default to 1 when no number is written.
+const VALUED = ['clumsy', 'doomed', 'drained', 'enfeebled', 'frightened', 'sickened', 'slowed', 'stunned', 'stupefied'];
+const PLAIN = ['blinded', 'confused', 'controlled', 'dazzled', 'deafened', 'fascinated', 'fatigued', 'fleeing', 'grabbed', 'immobilized', 'off-guard', 'paralyzed', 'petrified', 'prone', 'restrained', 'unconscious'];
+const CONDITION_RE = new RegExp(`\\b(${[...VALUED, ...PLAIN, 'flat-footed'].join('|')})\\b(?:\\s+(\\d+))?`, 'gi');
+const DEGREE_HEADINGS = ['Critical Failure', 'Failure', 'Success', 'Critical Success'];
+
+/** Conditions named in a plain-text outcome, in order, each once ("frightened 2", "Fleeing"). */
+function conditionsIn(text) {
+  const out = new Map();
+  for (const [, name, num] of text.matchAll(CONDITION_RE)) {
+    const slug = name.toLowerCase() === 'flat-footed' ? 'off-guard' : name.toLowerCase();
+    if (out.has(slug)) continue;
+    out.set(slug, VALUED.includes(slug) ? { slug, value: Number(num) || 1 } : { slug });
+  }
+  return [...out.values()];
+}
+
+/**
+ * A save spell's outcomes by degree (index 0 = critical failure … 3 = critical success), from its
+ * description's "<strong>Critical Success</strong> …" paragraphs: { text, conditions } or null
+ * for a degree it doesn't describe. null when the spell has no outcome sections.
+ */
+export function spellOutcomes(html) {
+  const out = [null, null, null, null];
+  let found = false;
+  const re = /<strong>\s*(Critical Success|Critical Failure|Success|Failure)\s*<\/strong>([\s\S]*?)(?=<strong>\s*(?:Critical Success|Critical Failure|Success|Failure)\s*<\/strong>|<hr|$)/gi;
+  for (const [, heading, body] of String(html ?? '').matchAll(re)) {
+    const degree = DEGREE_HEADINGS.findIndex((h) => h.toLowerCase() === heading.toLowerCase());
+    const text = critSpecText(body).slice(0, 200);
+    if (degree < 0 || !text || out[degree]) continue;
+    out[degree] = { text, conditions: conditionsIn(text) };
+    found = true;
+  }
+  // "As failure, but the duration is 1 minute": the same conditions as that degree.
+  for (const o of out) {
+    const ref = o && !o.conditions.length && o.text.match(/^As (?:an? )?(critical success|critical failure|success|failure)\b/i);
+    const from = ref ? out[DEGREE_HEADINGS.findIndex((h) => h.toLowerCase() === ref[1].toLowerCase())] : null;
+    if (from) o.conditions = [...from.conditions];
+  }
+  return found ? out : null;
+}
+
 /** A creature on the active scene that attacks can target (null if it has no AC). */
 export function pf2eTarget({ tokenId, sceneId = null, name, img = null, ac, offGuard = false, weaknesses = [] }) {
   if (!Number.isFinite(ac)) return null;
@@ -115,6 +157,8 @@ export function pf2eRollables(data) {
         save: { stat: sp.save.stat, basic: !!sp.save.basic, dc: sp.save.dc },
         ...(sp.damage ? { damage: { normal: sp.damage } } : {}),
       });
+      const outcomes = sp.description ? spellOutcomes(sp.description) : null;
+      if (outcomes) out.at(-1).outcomes = outcomes;
       continue;
     }
     const { formula, types } = splitDamageText(sp.damage);

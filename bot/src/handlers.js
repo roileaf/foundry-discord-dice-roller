@@ -395,7 +395,17 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const p = attempt(() => rollRollable(saveRoll, { rng }));
       const { degree, outcome } = judge(p, dc);
       const multiplier = basic && roll.total > 0 ? basicSaveMultiplier(degree) : null;
-      return { ...entry, total: p.total, natural: p.natural, degree, outcome, multiplier, damage: multiplier === null ? null : Math.floor(roll.total * multiplier) };
+      const conditions = roll.outcomes ? roll.outcomes[degree]?.conditions ?? [] : undefined;
+      return {
+        ...entry,
+        total: p.total,
+        natural: p.natural,
+        degree,
+        outcome,
+        multiplier,
+        damage: multiplier === null ? null : Math.floor(roll.total * multiplier),
+        ...(conditions ? { conditions } : {}),
+      };
     });
     const n = saves.length;
     const publicResult = `Saves rolled for ${n} creature${n === 1 ? '' : 's'} — the GM has the results`;
@@ -832,6 +842,32 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       await refreshGmDms(updated);
     },
 
+    /** GM applies each creature's conditions from a spell's saves (Frightened 2, Fleeing, …). */
+    async condall(i, id) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = store.getRoll(id);
+      if (!roll?.saves) throw new UserError('No saves were rolled for that spell yet.');
+      const saves = roll.saves.map((s) => ({ ...s }));
+      const todo = saves.map((s, idx) => [s, idx]).filter(([s]) => s.conditions?.length && (!s.conditionState || s.conditionState === 'failed'));
+      if (!todo.length) throw new UserError('No conditions left to apply.');
+      for (const [s, idx] of todo) {
+        await store.addAction({
+          worldId: roll.worldId,
+          type: 'condition',
+          rollId: roll.id,
+          saveIndex: idx,
+          tokenId: s.tokenId ?? null,
+          actorId: s.actorId ?? null,
+          sceneId: s.sceneId ?? null,
+          conditions: s.conditions,
+        });
+        Object.assign(s, { conditionState: 'queued', conditionError: null });
+      }
+      const updated = await store.updateRoll(id, { saves });
+      await i.reply({ content: `Queued for ${todo.length} — Foundry applies it within a minute while the world is open in your GM browser.`, flags: EPHEMERAL });
+      await refreshGmDms(updated);
+    },
+
     /** GM applies a basic-save spell's damage to every creature that failed or succeeded (its share each). */
     async applyall(i, id) {
       if (!isGm(i.user.id)) fail('not-gm');
@@ -1000,10 +1036,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       for (const a of actions ?? []) {
         if (!store.getRoll(a.rollId)) continue;
         let patch = null;
-        if (a.type === 'applyDamage' && a.saveIndex !== undefined && a.saveIndex !== null) {
-          // One creature of a spell's saves.
+        if ((a.type === 'applyDamage' || a.type === 'condition') && a.saveIndex !== undefined && a.saveIndex !== null) {
+          // One creature of a spell's saves: its damage or its conditions.
           const saves = (store.getRoll(a.rollId).saves ?? []).map((s) => ({ ...s }));
-          if (saves[a.saveIndex]) Object.assign(saves[a.saveIndex], { applyState: a.state, applyError: a.error ?? null });
+          const fields = a.type === 'condition' ? { conditionState: a.state, conditionError: a.error ?? null } : { applyState: a.state, applyError: a.error ?? null };
+          if (saves[a.saveIndex]) Object.assign(saves[a.saveIndex], fields);
           await refreshGmDms(await store.updateRoll(a.rollId, { saves }));
           continue;
         }

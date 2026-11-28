@@ -756,7 +756,7 @@ test('npc option is GM-only; autocomplete: creatures for npc, their rolls for wh
   assert.deepEqual(n.calls.responds[0].map((c) => c.value), ['t1', 't2']);
   const w = ac('roll', GM, { npc: 't1', __focused: { name: 'what', value: '' } });
   await h.onAutocomplete(w);
-  assert.deepEqual(w.calls.responds[0].map((c) => c.value), ['strike:dogslicer', 'save:reflex']);
+  assert.deepEqual(w.calls.responds[0].map((c) => c.value), ['strike:dogslicer', 'save:reflex', 'save:will']);
   const t = ac('roll', GM, { npc: 't1', what: 'strike:dogslicer', __focused: { name: 'target', value: '' } });
   await h.onAutocomplete(t);
   assert.deepEqual(t.calls.responds[0].map((c) => c.value), ['pc:valeros', 'pc:ezren', 'pc:blank']);
@@ -1040,13 +1040,49 @@ test('spell save: reveal posts each creature outcome, never the DC', async () =>
   assert.ok(!/DC/.test(posted));
 });
 
-test('spell save: non-basic save shows degrees only, no Apply to all', async () => {
+test('spell save: non-basic save gives each creature its conditions; GM applies them all', async () => {
   const c = roll(B, { what: 'spellsave:fear' });
   await h.onCommand(c);
-  await h.onSelect(sel('dr:area:1', B, ['t1']));
+  await h.onSelect(sel('dr:area:1', B, ['t1', 't2']));
   const saves = store.getRoll(1).saves;
-  assert.match(saves[0].error, /no Will save/);
-  assert.ok(!allText(client.edits.at(-1).payload.components).includes('dr:applyall'));
+  assert.equal(saves[0].total, 14); // d20 11 + Will 3 vs DC 20
+  assert.equal(saves[0].outcome, 'Failure');
+  assert.deepEqual(saves[0].conditions, [{ slug: 'frightened', value: 2 }]);
+  assert.match(saves[1].error, /no Will save/);
+  const dm = client.edits.at(-1).payload;
+  assert.match(allText(dm.embeds[0]), /Goblin Warrior: 14 · Failure · Frightened 2/);
+  assert.match(allText(dm.embeds[0]), /Outcomes/);
+  assert.match(allText(dm.embeds[0]), /unaffected/);
+  assert.ok(!allText(dm.components).includes('dr:applyall'));
+  assert.ok(allText(dm.components).includes('dr:condall:1'));
+
+  const notGm = btn('dr:condall:1', B);
+  await h.onButton(notGm);
+  assert.ok(isEphemeral(notGm.calls.replies[0]));
+
+  await h.onButton(btn('dr:condall:1', GM));
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.type, 'condition');
+  assert.equal(action.tokenId, 't1');
+  assert.equal(action.saveIndex, 0);
+  assert.deepEqual(action.conditions, [{ slug: 'frightened', value: 2 }]);
+  assert.ok(!allText(client.edits.at(-1).payload.components).includes('dr:condall'));
+
+  await h.onActionsDone([{ ...action, state: 'applied' }]);
+  assert.equal(store.getRoll(1).saves[0].conditionState, 'applied');
+  assert.match(allText(client.edits.at(-1).payload.embeds[0]), /Frightened 2 ✅/);
+});
+
+test('spell save: a creature that critically succeeds gets no conditions to apply', async () => {
+  await h.onCommand(roll(B, { what: 'spellsave:fear' }));
+  await h.onSelect(sel('dr:area:1', B, ['t1']));
+  // Pretend the save was a critical success: nothing to apply.
+  const r = store.getRoll(1);
+  await store.updateRoll(1, { saves: [{ ...r.saves[0], degree: 3, outcome: 'Critical Success', conditions: [] }] });
+  const press = btn('dr:condall:1', GM);
+  await h.onButton(press);
+  assert.ok(isEphemeral(press.calls.replies[0]));
+  assert.equal(store.pendingActions('kingmaker').length, 0);
 });
 
 test('spell save: basic save damage share by degree', async () => {
