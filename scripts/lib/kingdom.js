@@ -80,7 +80,7 @@ export function controlDC(kingdom) {
 // applyIf expressions
 
 const SUPPORTED_KEYS = new Set(['ability', 'skill', 'activity', 'phase']);
-const BOOL_OPS = new Set(['eq', 'lt', 'lte', 'gt', 'gte', 'in', 'not', 'all', 'some']);
+const BOOL_OPS = new Set(['eq', 'lt', 'lte', 'gt', 'gte', 'in', 'not', 'all', 'some', 'and', 'or']);
 
 class Unsupported extends Error {}
 
@@ -99,7 +99,9 @@ function evalExpr(expr, ctx) {
   if (!BOOL_OPS.has(op) || Object.keys(expr).length !== 1) throw new Unsupported(op);
   const arg = expr[op];
   switch (op) {
+    case 'and':
     case 'all': return arg.map((e) => evalExpr(e, ctx)).every(Boolean);
+    case 'or':
     case 'some': return arg.map((e) => evalExpr(e, ctx)).some(Boolean);
     case 'not': return !evalExpr(arg, ctx);
     default: {
@@ -303,11 +305,11 @@ export function resolveDc(activity, kingdom, ctrl) {
   switch (dc) {
     case 'none': return null;
     case 'custom': return 'custom';
-    case 'scouting': return 'custom';
+    case 'scouting':
+    case 'event': return 'custom';
     case 'negotiation': return 'negotiation';
     case 'negotiationOrControl': return 'negotiationOrControl';
-    case 'control':
-    case 'event': return ctrl + adjust;
+    case 'control': return ctrl + adjust;
     default: {
       const n = Number(dc);
       return Number.isFinite(n) ? n + adjust : null;
@@ -358,7 +360,7 @@ export function parseEffects(text) {
     const amount = isEvent ? 1 : /^\d+$/.test(value) ? Number(value) : value;
     const name = isEvent ? words(resource) : (RESOURCE_LABEL[resource] ?? words(resource));
     const label = `${mode} ${amount} ${name}${multiple ? ' (multiple)' : ''}${next ? ' next turn' : ''}`;
-    if (isEvent || multiple) {
+    if (isEvent || multiple || resource === 'Xp') {
       effects.push({ manual: true, label });
     } else {
       effects.push({ resource, amount, sign: mode === 'gain' ? 1 : -1, nextTurn: Boolean(next), label });
@@ -423,6 +425,7 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
       oncePerRound: Boolean(a.oncePerRound),
       skills: { ...(a.skills ?? {}) },
       dc,
+      dcAdjustment: a.dcAdjustment ?? 0,
       mods: activityMods(kingdom, a, base, scoped),
       outcomes: Object.fromEntries(OUTCOMES.map((o) => [o, buildOutcome(a[o], localize, builtin)])),
     });
@@ -446,7 +449,7 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
     resourcePoints: { now: kingdom.resourcePoints?.now ?? 0, next: kingdom.resourcePoints?.next ?? 0 },
     resourceDice: { now: kingdom.resourceDice?.now ?? 0, next: kingdom.resourceDice?.next ?? 0 },
     resourceDie: band.die,
-    resourceDiceCount: kingdom.resourceDice?.now ?? 0,
+    resourceDiceCount: 4 + (kingdom.level ?? 1) + (kingdom.resourceDice?.now ?? 0),
     consumption: {
       armies: kingdom.consumption?.armies ?? 0,
       now: kingdom.consumption?.now ?? 0,

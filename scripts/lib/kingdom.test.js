@@ -222,7 +222,7 @@ test('resolveDc', () => {
   assert.equal(resolveDc({ dc: 'negotiation' }, K, 22), 'negotiation');
   assert.equal(resolveDc({ dc: 'negotiationOrControl' }, K, 22), 'negotiationOrControl');
   assert.equal(resolveDc({ dc: 'scouting' }, K, 22), 'custom');
-  assert.equal(resolveDc({ dc: 'event' }, K, 22), 22);
+  assert.equal(resolveDc({ dc: 'event' }, K, 22), 'custom');
 });
 
 test('parseEffects', () => {
@@ -238,6 +238,47 @@ test('parseEffects', () => {
     r.text,
     'You gain gain 1d4 Unrest and lose 2 RP next turn. gain 1 Squatters Event See Treasure & DC 11 flat check.',
   );
+});
+
+test('parseEffects: XP tokens are manual notes', () => {
+  const r = parseEffects('@gain2Xp and @lose1XpNextTurn');
+  assert.deepEqual(r.effects, [
+    { manual: true, label: 'gain 2 XP' },
+    { manual: true, label: 'lose 1 XP next turn' },
+  ]);
+});
+
+test('evalApplyIf: and / or', () => {
+  const both = [{ and: [{ eq: ['@skill', 'trade'] }, { eq: ['@phase', 'commerce'] }] }];
+  assert.equal(evalApplyIf(both, { skill: 'trade', phase: 'commerce' }), true);
+  assert.equal(evalApplyIf(both, { skill: 'trade', phase: 'army' }), false);
+  const either = [{ or: [{ eq: ['@skill', 'trade'] }, { eq: ['@skill', 'arts'] }] }];
+  assert.equal(evalApplyIf(either, { skill: 'arts' }), true);
+  assert.equal(evalApplyIf(either, { skill: 'magic' }), false);
+  assert.equal(evalApplyIf([{ or: [{ eq: ['@leader', 'x'] }] }], {}), null);
+});
+
+test('and/or modifiers over supported keys are applied, not skipped', () => {
+  const K = makeK();
+  K.modifiers = [
+    { name: 'AndOr', type: 'item', value: 2, enabled: true,
+      applyIf: [{ and: [{ or: [{ eq: ['@skill', 'trade'] }, { eq: ['@skill', 'arts'] }] }, { not: { eq: ['@phase', 'x'] } }] }] },
+  ];
+  assert.deepEqual(skippedModifiers(K), []);
+  const b = buildKingdom(K, [activity('a')], { localize, events: [] });
+  assert.equal(b.activities[0].mods.trade, 2);
+});
+
+test('activities carry dcAdjustment; negotiation stays a string', () => {
+  const K = makeK();
+  const b = buildKingdom(K, [
+    activity('request-foreign-aid', { dc: 'negotiation', dcAdjustment: 2 }),
+    activity('plain'),
+  ], { localize, events: [] });
+  const a = b.activities.find((x) => x.id === 'request-foreign-aid');
+  assert.equal(a.dc, 'negotiation');
+  assert.equal(a.dcAdjustment, 2);
+  assert.equal(b.activities.find((x) => x.id === 'plain').dcAdjustment, 0);
 });
 
 test('parseEffects: paragraphs, lists, multiple and rolled dice', () => {
@@ -284,7 +325,7 @@ test('buildKingdom: snapshot shape', () => {
   assert.deepEqual(b.resourcePoints, { now: 10, next: 2 });
   assert.deepEqual(b.resourceDice, { now: 4, next: 1 });
   assert.equal(b.resourceDie, 'd8');
-  assert.equal(b.resourceDiceCount, 4);
+  assert.equal(b.resourceDiceCount, 13);
   assert.deepEqual(b.consumption, { armies: 1, now: 3, next: 0 });
   assert.deepEqual(b.commodities, { food: 1, lumber: 2, luxuries: 3, ore: 4, stone: 5 });
   assert.equal(b.storage, 12);
