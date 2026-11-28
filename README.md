@@ -13,6 +13,18 @@ Lets your players roll in Discord **between sessions**, with Foundry closed and 
 
 The trade-off: rolls use the stats from the last sync, so temporary conditions and buffs aren't included. Players can add a situational `modifier` themselves. Every Discord reply says how old the stats are.
 
+**Combat extras (PF2e/SF2e, most of it D&D 5e too):** attacks judged against a target's AC with automatic damage requests, Apply damage/healing from the GM DM, spell saves for every creature in an area, skill actions (Trip, Grapple, Demoralize…) with conditions, critical specialization, Hero Point / Inspiration rerolls, initiative into the combat tracker, recovery and death saves, and rolling as creatures against PCs. See [bot/README.md](bot/README.md) for the full list.
+
+## Install
+
+In Foundry's **Add-on Modules → Install Module**, paste this manifest URL (0.3.0 prerelease):
+
+```
+https://github.com/roileaf/foundry-discord-dice-roller/releases/download/v0.3.0/module.json
+```
+
+The download also contains the `bot/` folder; copy it **outside** Foundry's Data folder before running it (see below).
+
 ## Setup
 
 1. **Bot:** follow [bot/README.md](bot/README.md). Run it somewhere that stays on, and **not** inside Foundry's Data folder.

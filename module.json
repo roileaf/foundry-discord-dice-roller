@@ -2,7 +2,11 @@
   "id": "discord-roller",
   "title": "Discord Roller",
   "description": "Let players roll in Discord between sessions for PF2e, SF2e, D&D 5e, Draw Steel and Daggerheart, using a stats snapshot of their character. Rolls come back into Foundry chat.",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "url": "https://github.com/roileaf/foundry-discord-dice-roller",
+  "manifest": "https://github.com/roileaf/foundry-discord-dice-roller/releases/download/v0.3.0/module.json",
+  "download": "https://github.com/roileaf/foundry-discord-dice-roller/releases/download/v0.3.0/module.zip",
+  "bugs": "https://github.com/roileaf/foundry-discord-dice-roller/issues",
   "authors": [
     {
       "name": "Roi Horowitz"
