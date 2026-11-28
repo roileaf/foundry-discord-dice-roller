@@ -7,6 +7,8 @@ const NO_KINGDOM = 'No kingdom synced for this campaign. The GM needs Kingmaker 
 const STALE_EVENT = "That event isn't ongoing anymore.";
 const ANOTHER_OPTION = 'Another option was chosen.';
 const QUEUED = 'Queued — Foundry applies it within a minute while the world is open in your GM browser.';
+// Unknown Message, Unknown Channel, Missing Access, Missing Permissions
+const GONE_CODES = new Set([10008, 10003, 50001, 50013]);
 const TURN_STEPS = { collect: collectPartial, upkeep: upkeepPartial, event: eventPartial, endturn: endTurnPartial };
 
 const button = (custom_id, label, style, emoji) => ({ type: 2, style, label, custom_id, ...(emoji ? { emoji: { name: emoji } } : {}) });
@@ -82,7 +84,12 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
             await channel.messages.edit(saved.messageId, payload);
             return;
           } catch (err) {
-            log.warn?.('[discord-roller] could not edit the kingdom turn tracker, reposting', err?.message);
+            // Only a gone / inaccessible message or channel is reposted; a transient error keeps the stored tracker.
+            if (!GONE_CODES.has(err?.code)) {
+              log.warn?.('[discord-roller] could not edit the kingdom turn tracker, keeping it', err?.message);
+              return;
+            }
+            log.warn?.('[discord-roller] the kingdom turn tracker is gone, reposting', err?.message);
           }
         }
         const channel = await client.channels.fetch(channelId);

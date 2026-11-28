@@ -790,6 +790,22 @@ test('a deleted tracker message is reposted silently and the roll still succeeds
   assert.equal(store.getKingdomTurn(worldId).messageId, trackerPosts()[0].id);
 });
 
+test('a transient edit error (no code / 500) keeps the stored tracker: no repost, the roll succeeds', async () => {
+  await setup();
+  await rollTaxes();
+  const worldId = store.listSnapshots().find((s) => s.kingdom).worldId;
+  const before = store.getKingdomTurn(worldId);
+  for (const editError of [new Error('network'), Object.assign(new Error('boom'), { code: 0, status: 500 }), Object.assign(new Error('rate'), { status: 429 })]) {
+    client = makeClient({ editError });
+    h = createHandlers({ store, gmIds: new Set([GM, GM2]), rng: mid, client, log: { warn() {}, error() {} } });
+    const i = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 });
+    await h.onCommand(i);
+    assert.equal(i.calls.replies.length, 1);
+    assert.equal(trackerPosts().length, 0);
+    assert.deepEqual(store.getKingdomTurn(worldId), before);
+  }
+});
+
 test('a tracker failure (no channel access) never fails the roll', async () => {
   await setup();
   client = makeClient({ channelError: new Error('Missing Access') });

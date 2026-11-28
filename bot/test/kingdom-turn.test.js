@@ -66,3 +66,16 @@ test('Discord limits: long field values are clipped, at most 25 fields', () => {
   assert.ok(e.description.length <= 4096);
   assert.ok(text(e).length < 6000);
 });
+
+test('a secret, unrevealed roll shows 🤫 and no outcome icon; revealed shows it', () => {
+  id = 0;
+  const secret = r('kingdom', { activityId: 'claim-hex', leader: 'ruler', degree: 3, secret: true, revealed: false });
+  const hidden = turnSummary([secret], kingdom);
+  assert.equal(hidden.fields[1].value, '🤫 Claim Hex');
+  assert.doesNotMatch(text(hidden), /✨|✅ Claim|❌|💥|💀/);
+  const tax = r('kingdom', { activityId: 'collect-taxes', leader: 'ruler', degree: 2, secret: true, revealed: false });
+  assert.doesNotMatch(turnSummary([tax], kingdom).fields[0].value, /✅ Collect Taxes/);
+  assert.match(turnSummary([tax], kingdom).fields[0].value, /🤫 Collect Taxes/);
+  const shown = turnSummary([{ ...secret, revealed: true }], kingdom);
+  assert.equal(shown.fields[1].value, '✨ Claim Hex');
+});

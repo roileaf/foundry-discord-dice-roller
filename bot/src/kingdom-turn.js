@@ -14,7 +14,8 @@ const DESCRIPTION_MAX = 4096;
 
 const roleLabel = (role) => role.charAt(0).toUpperCase() + role.slice(1);
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-const outcomeIcon = (roll) => (Number.isInteger(roll.degree) && DEGREE_ICON[roll.degree]) || '⏳';
+// a secret roll's result stays hidden until the GM reveals it
+const outcomeIcon = (roll) => roll.secret && !roll.revealed ? '🤫' : (Number.isInteger(roll.degree) && DEGREE_ICON[roll.degree]) || '⏳';
 
 /**
  * The rolls of the turn to show: those after the last End Turn, or, when End Turn is the latest
