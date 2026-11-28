@@ -450,7 +450,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
   }
 
-  const kingdom = createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral: EPHEMERAL, log });
+  const kingdom = createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral: EPHEMERAL, client, log });
 
   const commandHandlers = {
     kingdom: (i) => kingdom.command(i),

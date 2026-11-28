@@ -115,6 +115,14 @@ export async function createStore(dataDir) {
       else delete data.channelTargets[channelId];
       await persist();
     },
+    /** The kingdom turn tracker message of a world: { channelId, messageId, since } or null. */
+    getKingdomTurn: (worldId) => data.kingdomTurns?.[worldId] ?? null,
+    async setKingdomTurn(worldId, record) {
+      data.kingdomTurns ??= {};
+      if (record) data.kingdomTurns[worldId] = record;
+      else delete data.kingdomTurns[worldId];
+      await persist();
+    },
     /** Disconnect a world: forget its snapshot. Returns whether it existed. */
     async removeSnapshot(worldId) {
       if (!(worldId in data.snapshots)) return false;

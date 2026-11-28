@@ -89,6 +89,7 @@ export const commands = [
       { type: SUBCOMMAND, name: 'collect', description: 'GM only: roll the resource dice and collect worksite commodities' },
       { type: SUBCOMMAND, name: 'upkeep', description: 'GM only: pay consumption and add the unrest increase' },
       { type: SUBCOMMAND, name: 'event', description: 'GM only: roll the kingdom event check' },
+      { type: SUBCOMMAND, name: 'turn', description: 'Repost the kingdom turn tracker in this channel' },
       { type: SUBCOMMAND, name: 'endturn', description: 'GM only: end the kingdom turn' },
     ],
   },

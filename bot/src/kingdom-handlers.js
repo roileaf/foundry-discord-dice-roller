@@ -1,6 +1,7 @@
 // /kingdom command, its GM buttons (Apply effects, choose an option, Fame reroll, event ping / ongoing / stage / resolve) and Foundry acks for kingdom actions.
 import { activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps, statusLines, notAppliedText, collectPartial, upkeepPartial, eventPartial, endTurnPartial, eventRoll, eventSkillChoices, eventTitle, eventCheckSteps, manualEffect, chosenOption, applicableEffects } from './kingdom.js';
 import { judge } from './rules.js';
+import { turnSummary, turnRolls } from './kingdom-turn.js';
 
 const NO_KINGDOM = 'No kingdom synced for this campaign. The GM needs Kingmaker Tools active and **Sync the Kingmaker kingdom** on, then open the world.';
 const STALE_EVENT = "That event isn't ongoing anymore.";
@@ -21,7 +22,7 @@ const leaderText = (kingdom, role) => {
   return name ? `${roleLabel(role)}: ${name}` : roleLabel(role);
 };
 
-export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral, log = console }) {
+export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral, client, log = console }) {
   function kingdomOf(worldId) {
     const kingdom = snapshotOf(worldId)?.kingdom;
     if (!kingdom) throw new UserError(NO_KINGDOM);
@@ -57,6 +58,43 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
   function fameButton(worldId, kingdom, partial, secret) {
     if (secret || partial.fortune || !(fameLeft(worldId, kingdom) > 0)) return () => [];
     return (id) => [row(button(`dr:kfame:${id}`, 'Reroll (Fame)', 2, '👑'))];
+  }
+
+  const trackerQueue = new Map(); // worldId -> promise chain, so two quick actions don't post two trackers
+
+  /**
+   * Keep the turn tracker message current: edit the stored one, or post a new one when there is none,
+   * it belongs to an earlier turn, or it is gone (deleted, or the bot lost access). Never throws.
+   * `repost` forces a new message (/kingdom turn).
+   */
+  function updateTracker(worldId, channelId, { repost = false } = {}) {
+    const run = async () => {
+      try {
+        const kingdom = snapshotOf(worldId)?.kingdom;
+        if (!kingdom || !client) return;
+        const rolls = store.rollsFor(worldId);
+        const { since } = turnRolls(rolls);
+        const payload = { embeds: [turnSummary(rolls, kingdom)] };
+        const saved = store.getKingdomTurn(worldId);
+        if (saved && !repost && saved.since === since) {
+          try {
+            const channel = await client.channels.fetch(saved.channelId);
+            await channel.messages.edit(saved.messageId, payload);
+            return;
+          } catch (err) {
+            log.warn?.('[discord-roller] could not edit the kingdom turn tracker, reposting', err?.message);
+          }
+        }
+        const channel = await client.channels.fetch(channelId);
+        const msg = await channel.send(payload);
+        await store.setKingdomTurn(worldId, { channelId, messageId: msg.id, since });
+      } catch (err) {
+        log.warn?.('[discord-roller] could not update the kingdom turn tracker', err?.message);
+      }
+    };
+    const next = (trackerQueue.get(worldId) ?? Promise.resolve()).then(run);
+    trackerQueue.set(worldId, next);
+    return next;
   }
 
   /** Kingdom activity rolls since the world's last End Turn. */
@@ -213,8 +251,14 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
       await i.reply({ embeds: [{ title: `👑 ${kingdom.name ?? 'Kingdom'}`, description: statusLines(kingdom).join('\n'), color: 0x5865f2, fields }] });
       return;
     }
-    if (sub === 'roll') return rollActivity(i, worldId, kingdom);
-    if (sub === 'eventroll') return rollEvent(i, worldId, kingdom);
+    if (sub === 'turn') {
+      await i.reply({ content: 'Reposting the turn tracker.', flags: ephemeral });
+      return updateTracker(worldId, i.channelId, { repost: true });
+    }
+    if (sub === 'roll' || sub === 'eventroll') {
+      await (sub === 'roll' ? rollActivity : rollEvent)(i, worldId, kingdom);
+      return updateTracker(worldId, i.channelId);
+    }
     const step = TURN_STEPS[sub];
     if (!step) throw new UserError('Unknown kingdom command.');
     if (!isGm(i.user.id)) fail('not-gm');
@@ -222,6 +266,7 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     // No dice to show: the card lists what the step will do.
     if (partial.rule === 'info' && !partial.publicResult) partial = { ...partial, publicResult: partial.effects.map((e) => e.label).join(' · ') || 'Nothing to do' };
     await postRoll(i, partial, { worldId, actorId: null });
+    await updateTracker(worldId, i.channelId);
   }
 
   function kingdomRollOf(id) {
@@ -415,6 +460,7 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
         log.warn?.('[discord-roller] could not remove Fame reroll button', err?.message);
       }
       await refreshGmDms(store.getRoll(id));
+      await updateTracker(old.worldId, i.channelId);
     },
   };
 

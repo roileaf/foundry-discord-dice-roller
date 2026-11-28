@@ -1,6 +1,6 @@
 /** Minimal fakes of discord.js objects used by handlers. */
 
-export function makeClient({ failDmFor = new Set(), channelError = null } = {}) {
+export function makeClient({ failDmFor = new Set(), channelError = null, editError = null } = {}) {
   const sent = []; // { userId, payload }
   const channelMessages = []; // { channelId, payload }
   const edits = []; // { channelId, messageId, payload }
@@ -34,6 +34,7 @@ export function makeClient({ failDmFor = new Set(), channelError = null } = {}) 
           },
           messages: {
             async edit(messageId, payload) {
+              if (editError && !String(channelId).startsWith('dm-')) throw editError;
               edits.push({ channelId, messageId, payload });
             },
           },

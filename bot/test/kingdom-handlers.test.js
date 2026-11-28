@@ -745,3 +745,68 @@ test('a roll whose only pending item is a cost shows no Apply all button', async
   assert.match(all.calls.replies[0].content, /Nothing left/);
   assert.equal(store.pendingActions('kingmaker').length, 0);
 });
+
+// ---- turn tracker ----
+
+const trackerPosts = () => client.channelMessages.filter((m) => m.channelId === 'kchan');
+const rollTaxes = () => h.onCommand(kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 }));
+
+test('the tracker is posted after a kingdom action and edited by the next one', async () => {
+  await setup();
+  await h.onCommand(kingdom(GM, 'upkeep'));
+  assert.equal(trackerPosts().length, 1);
+  assert.match(allText(trackerPosts()[0].payload), /✅ Upkeep/);
+  await rollTaxes();
+  assert.equal(trackerPosts().length, 1);
+  assert.equal(client.edits.length, 1);
+  assert.equal(client.edits[0].messageId, trackerPosts()[0].id);
+  assert.match(allText(client.edits[0].payload), /Collect Taxes/);
+});
+
+test('after End Turn the tracker closes, and the next kingdom action starts a new one', async () => {
+  await setup();
+  await rollTaxes();
+  await h.onCommand(kingdom(GM, 'endturn'));
+  assert.match(allText(client.edits.at(-1).payload), /✅ End turn/);
+  assert.equal(trackerPosts().length, 1);
+  await rollTaxes();
+  assert.equal(trackerPosts().length, 2);
+  assert.match(allText(trackerPosts()[1].payload), /⏳ End turn/);
+});
+
+test('a deleted tracker message is reposted silently and the roll still succeeds', async () => {
+  await setup();
+  await rollTaxes();
+  const warns = [];
+  client = makeClient({ editError: Object.assign(new Error('Unknown Message'), { code: 10008 }) });
+  h = createHandlers({ store, gmIds: new Set([GM, GM2]), rng: mid, client, log: { warn: (...a) => warns.push(a), error() {} } });
+  // the stored tracker now points at a message the new client can't edit
+  const worldId = store.listSnapshots().find((s) => s.kingdom).worldId;
+  const i = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 });
+  await h.onCommand(i);
+  assert.equal(i.calls.replies.length, 1);
+  assert.equal(trackerPosts().length, 1);
+  assert.ok(warns.length >= 1);
+  assert.equal(store.getKingdomTurn(worldId).messageId, trackerPosts()[0].id);
+});
+
+test('a tracker failure (no channel access) never fails the roll', async () => {
+  await setup();
+  client = makeClient({ channelError: new Error('Missing Access') });
+  h = createHandlers({ store, gmIds: new Set([GM, GM2]), rng: mid, client, log: { warn() {}, error() {} } });
+  const i = kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade', modifier: 7 });
+  await h.onCommand(i);
+  assert.equal(i.calls.replies.length, 1);
+});
+
+test('/kingdom turn posts a fresh tracker message', async () => {
+  await setup();
+  await rollTaxes();
+  const i = kingdom(A, 'turn');
+  await h.onCommand(i);
+  assert.equal(trackerPosts().length, 2);
+  assert.equal(client.edits.length, 0);
+  assert.match(i.calls.replies[0].content, /tracker/i);
+  await rollTaxes();
+  assert.equal(client.edits.at(-1).messageId, trackerPosts()[1].id);
+});
