@@ -98,7 +98,9 @@ function body(roll, { gm = false } = {}) {
   }
   const critSpec = roll.critSpecText ? roll.critSpecText.split('\n').map((t) => `\n⚔️ **Critical specialization:** ${t}`).join('') : '';
   const head = roll.total === null || roll.total === undefined ? '' : `## ${roll.total}\n`;
-  return `${head}${line ? `-# ${line}` : ''}${result}${critSpec}`.trim();
+  // kingdom turn steps: the parts Discord couldn't count
+  const notes = roll.notes?.length ? `\n-# Not counted: ${roll.notes.join('; ')}` : '';
+  return `${head}${line ? `-# ${line}` : ''}${result}${critSpec}${notes}`.trim();
 }
 
 const SHARE = { 2: 'double', 1: 'full', 0.5: '½', 0: 'none' };

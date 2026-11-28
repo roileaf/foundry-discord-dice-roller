@@ -138,20 +138,52 @@ export function effectOps(effect, kingdom, rng = Math.random) {
   return { ops: [{ path: paths[when], delta: sign * total }], label };
 }
 
+/** Food the kingdom eats this turn: Kingmaker Tools' consumption total (older snapshots: now + armies). */
+function consumptionTotal(kingdom) {
+  const c = kingdom.consumption ?? {};
+  return typeof c.total === 'number' ? c.total : (c.now ?? 0) + (c.armies ?? 0);
+}
+
+/** "(+ settlements)" when part of the consumption couldn't be computed. */
+function consumptionExtra(kingdom) {
+  const unknown = kingdom.consumption?.unknown ?? [];
+  if (!unknown.length) return '';
+  const parts = [...new Set(unknown.map((u) => (/^Settlement/.test(u) ? 'settlements' : 'modifiers')))];
+  return ` (+ ${parts.join(', ')})`;
+}
+
 export function statusLines(kingdom) {
   const rd = kingdom.resourceDice ?? {};
   const c = kingdom.commodities ?? {};
-  const consumption = (kingdom.consumption?.now ?? 0) + (kingdom.consumption?.armies ?? 0);
+  const consumption = `${consumptionTotal(kingdom)} consumed${consumptionExtra(kingdom)}`;
   return [
     `${kingdom.name ?? 'Kingdom'} · level ${kingdom.level} · size ${kingdom.size ?? 0} · Control DC ${kingdom.controlDC}`,
     `Unrest ${kingdom.unrest} · Fame ${kingdom.fame?.now ?? 0}`,
     `Resource Points ${kingdom.resourcePoints?.now ?? 0} (next ${kingdom.resourcePoints?.next ?? 0}) · Resource Dice ${rd.now ?? 0} (next ${rd.next ?? 0})`,
-    `Food ${c.food ?? 0} / ${consumption} consumed · Lumber ${c.lumber ?? 0} · Luxuries ${c.luxuries ?? 0} · Ore ${c.ore ?? 0} · Stone ${c.stone ?? 0}`,
+    `Food ${c.food ?? 0} / ${consumption} · Lumber ${c.lumber ?? 0} · Luxuries ${c.luxuries ?? 0} · Ore ${c.ore ?? 0} · Stone ${c.stone ?? 0}`,
     `Ruin: Corruption ${kingdom.ruin?.corruption?.value ?? 0}, Crime ${kingdom.ruin?.crime?.value ?? 0}, Decay ${kingdom.ruin?.decay?.value ?? 0}, Strife ${kingdom.ruin?.strife?.value ?? 0}`,
   ];
 }
 
-const WORKSITE_ORDER = ['food', 'lumber', 'luxuries', 'ore', 'stone'];
+/** What `/kingdom` can't apply in v1, whatever the kingdom. */
+export const NOT_APPLIED = ['Structure bonuses', 'Feat and feature modifiers', 'Leadership-modifier mode', 'Army penalties'];
+
+/** The fixed v1 list plus the module's skipped notes, one per line, within a 1024-char embed field. */
+export function notAppliedText(kingdom, max = 1024) {
+  const lines = [...NOT_APPLIED, ...(kingdom.skipped ?? [])].map((l) => `• ${l}`);
+  const tail = (rest) => (rest ? `\n… and ${rest} more` : '');
+  const out = [];
+  for (const line of lines) {
+    const candidate = [...out, line];
+    if (candidate.join('\n').length + tail(lines.length - candidate.length).length > max) break;
+    out.push(line);
+  }
+  return `${out.join('\n')}${tail(lines.length - out.length)}`;
+}
+
+// Kingmaker Tools' collectResources gains RP, lumber, luxuries, ore and stone: no food.
+const WORKSITE_ORDER = ['lumber', 'luxuries', 'ore', 'stone'];
+const notesOf = (list) => (list?.length ? { notes: [...list] } : {});
 
 export function collectPartial(kingdom, rng = Math.random) {
   const count = kingdom.resourceDiceCount ?? 0;
@@ -176,6 +208,7 @@ export function collectPartial(kingdom, rng = Math.random) {
     total: roll.total,
     needs: null,
     effects: [{ label: `gain ${roll.total} RP${gained.length ? `, ${gained.join(', ')}` : ''}`, ops }],
+    ...notesOf(kingdom.collectUnknown),
   };
 }
 
@@ -184,11 +217,11 @@ export function upkeepPartial(kingdom) {
   const increase = kingdom.unrestIncrease?.total ?? 0;
   if (increase > 0) effects.push({ resource: 'Unrest', amount: increase, sign: 1, nextTurn: false, label: `gain ${increase} Unrest (unrest increase)` });
   const food = kingdom.commodities?.food ?? 0;
-  const needed = (kingdom.consumption?.now ?? 0) + (kingdom.consumption?.armies ?? 0);
+  const needed = consumptionTotal(kingdom);
   const pay = Math.min(food, needed);
   if (pay > 0) effects.push({ label: `pay ${pay} Food`, ops: [{ path: 'commodities.now.food', delta: -pay }] });
   if (needed > food) effects.push({ resource: 'Unrest', amount: '1d4', sign: 1, nextTurn: false, label: 'food shortfall: gain 1d4 Unrest' });
-  return { kind: 'kingdom-upkeep', rule: 'info', key: 'kingdom:upkeep', label: 'Pay Consumption', needs: null, effects };
+  return { kind: 'kingdom-upkeep', rule: 'info', key: 'kingdom:upkeep', label: 'Pay Consumption', needs: null, effects, ...notesOf(kingdom.consumption?.unknown) };
 }
 
 export function eventPartial(kingdom, rng = Math.random) {

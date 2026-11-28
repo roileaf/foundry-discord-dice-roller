@@ -1,5 +1,5 @@
 // /kingdom command, its GM buttons (Apply effects, Fame reroll) and Foundry acks for kingdom actions.
-import { activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps, statusLines, collectPartial, upkeepPartial, eventPartial, endTurnPartial } from './kingdom.js';
+import { activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps, statusLines, notAppliedText, collectPartial, upkeepPartial, eventPartial, endTurnPartial } from './kingdom.js';
 import { judge } from './rules.js';
 import { manualEffect } from './embeds.js';
 
@@ -88,8 +88,9 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     const kingdom = kingdomOf(worldId);
     const sub = i.options.getSubcommand();
     if (sub === 'status') {
-      rollerOf(i, worldId);
-      await i.reply({ embeds: [{ title: `👑 ${kingdom.name ?? 'Kingdom'}`, description: statusLines(kingdom).join('\n'), color: 0x5865f2 }] });
+      // anyone in a linked channel
+      const fields = [{ name: 'Not applied by Discord', value: notAppliedText(kingdom), inline: false }];
+      await i.reply({ embeds: [{ title: `👑 ${kingdom.name ?? 'Kingdom'}`, description: statusLines(kingdom).join('\n'), color: 0x5865f2, fields }] });
       return;
     }
     if (sub === 'roll') return rollActivity(i, worldId, kingdom);

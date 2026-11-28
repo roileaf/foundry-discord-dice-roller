@@ -60,11 +60,21 @@ test('/kingdom status shows Control DC, RP and Unrest publicly', async () => {
   assert.match(text, /Resource Points 3/);
 });
 
-test('/kingdom status refuses an unlinked player', async () => {
+test('/kingdom status works for anyone in a linked channel', async () => {
   const i = kingdom(STRANGER, 'status');
   await h.onCommand(i);
-  assert.ok(isEphemeral(i.calls.replies[0]));
-  assert.match(i.calls.replies[0].content, /not linked/);
+  assert.ok(!isEphemeral(i.calls.replies[0]));
+  assert.match(allText(i.calls.replies[0]), /Control DC 22/);
+});
+
+test('/kingdom status lists what Discord does not apply', async () => {
+  const i = kingdom(A, 'status');
+  await h.onCommand(i);
+  const field = i.calls.replies[0].embeds[0].fields.find((x) => x.name === 'Not applied by Discord');
+  assert.ok(field);
+  assert.match(field.value, /Structure bonuses/);
+  assert.match(field.value, /Leader thing/);
+  assert.ok(field.value.length <= 1024);
 });
 
 test('/kingdom in a world without a kingdom: ephemeral "No kingdom synced"', async () => {
@@ -167,7 +177,15 @@ test('/kingdom collect is GM only; the GM card totals 45 with an Apply in the DM
   const g = kingdom(GM, 'collect');
   await h.onCommand(g);
   assert.match(g.calls.replies[0].embeds[0].description, /## 45/);
+  // the card names what Discord leaves out
+  assert.match(g.calls.replies[0].embeds[0].description, /Not counted: Resource dice from settlements/);
   assert.ok(customIds(dmsTo(GM)[0].payload).includes('dr:kapply:1:0'));
+});
+
+test('/kingdom upkeep card names settlement consumption as not counted', async () => {
+  const g = kingdom(GM, 'upkeep');
+  await h.onCommand(g);
+  assert.match(g.calls.replies[0].embeds[0].description, /Not counted: Settlement consumption/);
 });
 
 test('/kingdom upkeep: Apply all queues every effect, rolling the shortfall', async () => {
@@ -244,6 +262,16 @@ test('a once-per-turn activity rolled again before End Turn is flagged in the GM
   await h.onCommand(kingdom(GM, 'endturn'));
   await roll();
   assert.doesNotMatch(allText(dmsTo(GM).at(-1).payload), /already done this turn/);
+});
+
+test('a once-per-turn repeat DMs the GM even when nothing is left to apply', async () => {
+  await setup({ tweak: (k) => (k.activities[0].oncePerRound = true) });
+  const roll = () => h.onCommand(kingdom(A, 'roll', { activity: 'collect-taxes', skill: 'trade' })); // Failure, no effects
+  await roll();
+  assert.equal(dmsTo(GM).length, 0);
+  await roll();
+  assert.equal(dmsTo(GM).length, 1);
+  assert.match(allText(dmsTo(GM)[0].payload), /already done this turn/);
 });
 
 test('autocomplete: activities with a check only; skills for Collect Taxes', async () => {

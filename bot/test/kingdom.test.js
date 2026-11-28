@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   RESOURCE_PATHS, DEGREE_KEYS, activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps,
-  statusLines, collectPartial, upkeepPartial, eventPartial, endTurnPartial,
+  statusLines, collectPartial, upkeepPartial, eventPartial, endTurnPartial, notAppliedText,
 } from '../src/kingdom.js';
 
 const K = JSON.parse(readFileSync(new URL('./fixtures/worlds.json', import.meta.url), 'utf8'))[0].kingdom;
@@ -104,14 +104,25 @@ test('effectOps for RolledResourceDice and manual effects', () => {
   assert.throws(() => effectOps({ manual: true, label: 'gain 1 Event' }, K, rng), /manual/);
 });
 
-test('collectPartial rolls the resource dice', () => {
+test('collectPartial rolls the resource dice and gains worksite commodities, never food', () => {
   const p = collectPartial(K, rng);
   assert.equal(p.kind, 'kingdom-collect');
   assert.equal(p.total, 45);
   const ops = p.effects[0].ops;
-  assert.deepEqual(ops[0], { path: 'resourcePoints.now', delta: 45 });
-  assert.deepEqual(ops[1], { path: 'commodities.now.food', delta: 1 });
-  assert.deepEqual(ops.at(-1), { path: 'resourceDice.now', set: 0 });
+  assert.deepEqual(ops, [
+    { path: 'resourcePoints.now', delta: 45 },
+    { path: 'commodities.now.lumber', delta: 2 },
+    { path: 'commodities.now.ore', delta: 1 },
+    { path: 'resourceDice.now', set: 0 },
+  ]);
+  // an older module snapshot with a food worksite still gains no food
+  const old = collectPartial({ ...K, worksites: { food: 3, lumber: 0 } }, rng);
+  assert.ok(!old.effects[0].ops.some((o) => /food/.test(o.path)));
+});
+
+test('collectPartial names what Discord does not count', () => {
+  assert.deepEqual(collectPartial(K, rng).notes, ['Resource dice from settlements (settlementsGenerateRd)']);
+  assert.equal(collectPartial({ ...K, collectUnknown: undefined }, rng).notes, undefined);
 });
 
 test('upkeepPartial pays food and adds shortfall unrest', () => {
@@ -123,6 +134,20 @@ test('upkeepPartial pays food and adds shortfall unrest', () => {
   assert.ok(p.effects.some((e) => e.resource === 'Unrest' && e.amount === 1 && e.sign === 1));
   const fed = upkeepPartial({ ...K, commodities: { ...K.commodities, food: 5 } });
   assert.ok(!fed.effects.some((e) => /shortfall/.test(e.label)));
+});
+
+test('upkeepPartial pays Kingmaker Tools consumption (farmlands and food sources off) and names unknown parts', () => {
+  const p = upkeepPartial({ ...K, consumption: { now: 5, armies: 1, farmlands: 2, food: 2, total: 2, unknown: ['Settlement consumption (2 settlements, from their structures)'] } });
+  const ops = p.effects.flatMap((e) => e.ops ?? []);
+  assert.deepEqual(ops.find((o) => o.path === 'commodities.now.food'), { path: 'commodities.now.food', delta: -2 });
+  assert.ok(!p.effects.some((e) => /shortfall/.test(e.label)));
+  assert.deepEqual(p.notes, ['Settlement consumption (2 settlements, from their structures)']);
+  // nothing to pay
+  const none = upkeepPartial({ ...K, unrestIncrease: { total: 0 }, consumption: { now: 1, farmlands: 3, total: 0, unknown: [] } });
+  assert.deepEqual(none.effects, []);
+  // an older snapshot without a total: now + armies
+  const old = upkeepPartial({ ...K, consumption: { now: 1, armies: 1 } });
+  assert.deepEqual(old.effects.flatMap((e) => e.ops ?? []).find((o) => o.path === 'commodities.now.food'), { path: 'commodities.now.food', delta: -2 });
 });
 
 test('eventPartial: no event when the d20 is under the DC', () => {
@@ -146,4 +171,13 @@ test('endTurnPartial and statusLines', () => {
   const lines = statusLines(K);
   assert.ok(Array.isArray(lines) && lines.length > 0);
   assert.ok(lines.some((l) => /Unrest/.test(l)));
+  assert.ok(lines.some((l) => l.includes('Food 2 / 3 consumed (+ settlements)')));
+});
+
+test('notAppliedText: the fixed v1 list plus what the module skipped, within an embed field', () => {
+  const text = notAppliedText(K);
+  for (const part of [/Structure bonuses/, /Feat and feature modifiers/, /Leadership-modifier mode/, /Army penalties/, /Leader thing/]) assert.match(text, part);
+  const many = notAppliedText({ ...K, skipped: Array.from({ length: 60 }, (_, i) => `Modifier "Something long number ${i}" not applied (unsupported condition @leader)`) });
+  assert.ok(many.length <= 1024);
+  assert.match(many, /more$/);
 });
