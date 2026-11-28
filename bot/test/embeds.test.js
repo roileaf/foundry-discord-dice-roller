@@ -150,3 +150,10 @@ test('ordinal: 1st 2nd 3rd 4th 11th 12th 13th 21st 22nd', async () => {
   const { ordinal } = await import('../src/embeds.js');
   assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd']);
 });
+
+test('kingdom card names the settlement whose structure bonuses applied, and the leader bonus', () => {
+  const base = { id: 1, worldId: 'w', kind: 'kingdom', label: 'Request Foreign Aid', total: 14, formula: '1d20+3', terms: [], needs: 'dc', settlement: 'Oakvale', leader: 'ruler', leaderBonus: 2 };
+  const text = JSON.stringify(gmDmEmbed(base, null, null, {}));
+  assert.match(text, /Oakvale: structure bonuses included; ruler bonus \+2/);
+  assert.doesNotMatch(JSON.stringify(gmDmEmbed({ ...base, settlement: undefined }, null, null, {})), /structure bonuses/);
+});

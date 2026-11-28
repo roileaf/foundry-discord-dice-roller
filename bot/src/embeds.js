@@ -184,6 +184,10 @@ function kingdomFields(roll) {
     const title = roll.event.name ?? roll.event.title ?? 'Event';
     fields.push({ name: `📜 ${title}`.slice(0, 256), value: String(roll.event.text || '—').slice(0, 1024), inline: false });
   }
+  if (roll.kind === 'kingdom' && roll.settlement) {
+    const bonus = roll.leaderBonus ? `; ${roll.leader} bonus ${roll.leaderBonus > 0 ? '+' : ''}${roll.leaderBonus}` : '';
+    fields.push({ name: '🏘️ Settlement', value: `${roll.settlement}: structure bonuses included${bonus}.`.slice(0, 1024), inline: false });
+  }
   const effects = effectsOf(roll);
   if (effects.length) fields.push({ name: 'Effects', value: effects.map((e, idx) => effectLine(e, roll.effectStates?.[idx])).join('\n').slice(0, 1024), inline: false });
   if (roll.repeat) fields.push({ name: '⚠️ Repeat', value: 'This activity was already done this turn.', inline: false });

@@ -88,8 +88,8 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
   }
 
   /** A kingdom check, with the skill bonus shown apart from the situational modifier. */
-  function activityPartial(kingdom, activityId, skill, { modifier, groupIndex }) {
-    const p = kingdomRoll(kingdom, activityId, skill, { modifier, groupIndex, rng });
+  function activityPartial(kingdom, activityId, skill, { modifier, groupIndex, leader = null }) {
+    const p = kingdomRoll(kingdom, activityId, skill, { modifier, groupIndex, leader, rng });
     const group = groupIndex === null ? null : kingdom.groups[groupIndex];
     return { ...p, baseMod: p.mod - p.modifier, groupIndex, ...(group ? { label: `${p.label} · ${group.name}` } : {}) };
   }
@@ -106,7 +106,7 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     const groupIndex = groupIndexOf(i, kingdom);
     const secret = !!i.options.getBoolean('secret');
     const role = leaderOf(i, kingdom, actor);
-    const partial = withLeader(activityPartial(kingdom, activityId, skill, { modifier: i.options.getInteger('modifier') ?? 0, groupIndex }), worldId, kingdom, role);
+    const partial = withLeader(activityPartial(kingdom, activityId, skill, { modifier: i.options.getInteger('modifier') ?? 0, groupIndex, leader: role }), worldId, kingdom, role);
     if (partial.oncePerRound && doneThisTurn(worldId, activityId)) partial.repeat = true;
     await postRoll(i, partial, { worldId, actorId: actor?.actorId ?? null, secret, components: fameButton(worldId, kingdom, partial, secret) });
   }
@@ -198,7 +198,7 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
 
       await store.updateRoll(id, { rerolled: true }); // claim first: blocks double clicks
       await store.addAction({ worldId: old.worldId, type: 'kingdom', rollId: id, ops: [{ path: 'fame.now', delta: -1 }] });
-      const fresh = withLeader(activityPartial(kingdom, old.activityId, old.skill, { modifier: old.modifier ?? 0, groupIndex: old.groupIndex ?? null }), old.worldId, kingdom, old.leader ?? null, old.leaderRoll ?? null);
+      const fresh = withLeader(activityPartial(kingdom, old.activityId, old.skill, { modifier: old.modifier ?? 0, groupIndex: old.groupIndex ?? null, leader: old.leader ?? null }), old.worldId, kingdom, old.leader ?? null, old.leaderRoll ?? null);
       // Same DC as before (preset, from the group, or set by the GM), judged again.
       const { dc: _dc, presetDc: _preset, degree: _degree, outcome: _outcome, success: _success, ...base } = fresh;
       const partial =

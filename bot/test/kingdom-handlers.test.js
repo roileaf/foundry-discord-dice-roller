@@ -72,7 +72,7 @@ test('/kingdom status lists what Discord does not apply', async () => {
   await h.onCommand(i);
   const field = i.calls.replies[0].embeds[0].fields.find((x) => x.name === 'Not applied by Discord');
   assert.ok(field);
-  assert.match(field.value, /Structure bonuses/);
+  assert.doesNotMatch(field.value, /Structure bonuses/);
   assert.match(field.value, /Leader thing/);
   assert.ok(field.value.length <= 1024);
 });
@@ -178,14 +178,14 @@ test('/kingdom collect is GM only; the GM card totals 45 with an Apply in the DM
   await h.onCommand(g);
   assert.match(g.calls.replies[0].embeds[0].description, /## 45/);
   // the card names what Discord leaves out
-  assert.match(g.calls.replies[0].embeds[0].description, /Not counted: Resource dice from settlements/);
+  assert.match(g.calls.replies[0].embeds[0].description, /Not counted: Resource dice modifier/);
   assert.ok(customIds(dmsTo(GM)[0].payload).includes('dr:kapply:1:0'));
 });
 
-test('/kingdom upkeep card names settlement consumption as not counted', async () => {
+test('/kingdom upkeep card names unsupported consumption modifiers as not counted', async () => {
   const g = kingdom(GM, 'upkeep');
   await h.onCommand(g);
-  assert.match(g.calls.replies[0].embeds[0].description, /Not counted: Settlement consumption/);
+  assert.match(g.calls.replies[0].embeds[0].description, /Not counted: Consumption modifier/);
 });
 
 test('/kingdom upkeep: Apply all queues every effect, rolling the shortfall', async () => {
@@ -356,4 +356,13 @@ test("a leader's second kingdom roll this turn is flagged in the GM DM", async (
   assert.equal(store.getRoll(2).leaderRoll, 2);
   assert.ok(client.sent.length > sentBefore, 'GM still gets a DM');
   assert.match(allText(client.sent.at(-1).payload.embeds), /Ruler.*2nd kingdom roll this turn/);
+});
+
+test('the leader role feeds the roll: the ruler gets the leaderMods bonus', async () => {
+  await setup({ tweak: withLeaders });
+  await h.onCommand(kingdom(GM, 'roll', { activity: 'diplomatic-overture', skill: 'politics', leader: 'counselor', modifier: 0 }));
+  const r2 = kingdom(GM, 'roll', { activity: 'diplomatic-overture', skill: 'politics', leader: 'ruler' });
+  await h.onCommand(r2);
+  assert.equal(store.getRoll(2).mod, store.getRoll(1).mod + 2);
+  assert.equal(store.getRoll(2).baseMod, store.getRoll(1).baseMod + 2);
 });

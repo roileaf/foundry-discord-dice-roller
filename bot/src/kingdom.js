@@ -65,13 +65,14 @@ function resolveDc(act, kingdom, groupIndex) {
   return null;
 }
 
-export function kingdomRoll(kingdom, activityId, skill, { modifier = 0, groupIndex = null, rng = Math.random } = {}) {
+export function kingdomRoll(kingdom, activityId, skill, { modifier = 0, groupIndex = null, leader = null, rng = Math.random } = {}) {
   const act = find(kingdom, activityId);
   if (!act) throw new Error('bad-activity');
   const sk = kingdom.skills?.[skill];
   if (!sk && !(skill in (act.skills ?? {}))) throw new Error('bad-skill');
   const extra = Number(modifier) || 0;
-  const mod = (sk?.mod ?? 0) + (act.mods?.[skill] ?? 0) + extra;
+  const leaderBonus = act.phase === 'leadership' && leader ? (kingdom.leaderMods?.[leader] ?? 0) : 0;
+  const mod = (sk?.mod ?? 0) + (act.mods?.[skill] ?? 0) + leaderBonus + extra;
   const d20 = rollFormula('1d20', rng);
   const natural = d20.terms[0].results[0];
   const partial = {
@@ -87,6 +88,8 @@ export function kingdomRoll(kingdom, activityId, skill, { modifier = 0, groupInd
     formula: `1d20${mod ? (mod < 0 ? `-${Math.abs(mod)}` : `+${mod}`) : ''}`,
     terms: [d20.terms[0], num(mod)],
     modifier: extra,
+    ...(leaderBonus ? { leaderBonus } : {}),
+    ...(kingdom.settlement?.name ? { settlement: kingdom.settlement.name } : {}),
     fortune: Boolean(act.fortune),
     oncePerRound: Boolean(act.oncePerRound),
     outcomes: act.outcomes,
@@ -155,18 +158,22 @@ function consumptionExtra(kingdom) {
 export function statusLines(kingdom) {
   const rd = kingdom.resourceDice ?? {};
   const c = kingdom.commodities ?? {};
+  // storage is per commodity (older snapshots: one number for all)
+  const cap_ = (name) => (typeof kingdom.storage === 'number' ? kingdom.storage : kingdom.storage?.[name]);
+  const stock = (name) => (cap_(name) === undefined ? `${c[name] ?? 0}` : `${c[name] ?? 0}/${cap_(name)}`);
   const consumption = `${consumptionTotal(kingdom)} consumed${consumptionExtra(kingdom)}`;
   return [
+    ...(kingdom.settlement?.name ? [`Settlement: ${kingdom.settlement.name} (${kingdom.settlement.type})`] : []),
     `${kingdom.name ?? 'Kingdom'} · level ${kingdom.level} · size ${kingdom.size ?? 0} · Control DC ${kingdom.controlDC}`,
     `Unrest ${kingdom.unrest} · Fame ${kingdom.fame?.now ?? 0}`,
     `Resource Points ${kingdom.resourcePoints?.now ?? 0} (next ${kingdom.resourcePoints?.next ?? 0}) · Resource Dice ${rd.now ?? 0} (next ${rd.next ?? 0})`,
-    `Food ${c.food ?? 0} / ${consumption} · Lumber ${c.lumber ?? 0} · Luxuries ${c.luxuries ?? 0} · Ore ${c.ore ?? 0} · Stone ${c.stone ?? 0}`,
+    `Food ${stock('food')} · ${consumption} · Lumber ${stock('lumber')} · Luxuries ${stock('luxuries')} · Ore ${stock('ore')} · Stone ${stock('stone')}`,
     `Ruin: Corruption ${kingdom.ruin?.corruption?.value ?? 0}, Crime ${kingdom.ruin?.crime?.value ?? 0}, Decay ${kingdom.ruin?.decay?.value ?? 0}, Strife ${kingdom.ruin?.strife?.value ?? 0}`,
   ];
 }
 
 /** What `/kingdom` can't apply in v1, whatever the kingdom. */
-export const NOT_APPLIED = ['Structure bonuses', 'Feat and feature modifiers', 'Leadership-modifier mode', 'Army penalties'];
+export const NOT_APPLIED = ['Feat and feature modifiers', 'Leadership-modifier mode', 'Army penalties'];
 
 /** The fixed v1 list plus the module's skipped notes, one per line, within a 1024-char embed field. */
 export function notAppliedText(kingdom, max = 1024) {

@@ -121,7 +121,7 @@ test('collectPartial rolls the resource dice and gains worksite commodities, nev
 });
 
 test('collectPartial names what Discord does not count', () => {
-  assert.deepEqual(collectPartial(K, rng).notes, ['Resource dice from settlements (settlementsGenerateRd)']);
+  assert.deepEqual(collectPartial(K, rng).notes, ['Resource dice modifier "Bounty" (unsupported)']);
   assert.equal(collectPartial({ ...K, collectUnknown: undefined }, rng).notes, undefined);
 });
 
@@ -137,11 +137,11 @@ test('upkeepPartial pays food and adds shortfall unrest', () => {
 });
 
 test('upkeepPartial pays Kingmaker Tools consumption (farmlands and food sources off) and names unknown parts', () => {
-  const p = upkeepPartial({ ...K, consumption: { now: 5, armies: 1, farmlands: 2, food: 2, total: 2, unknown: ['Settlement consumption (2 settlements, from their structures)'] } });
+  const p = upkeepPartial({ ...K, consumption: { now: 5, armies: 1, farmlands: 2, food: 2, total: 2, unknown: ['Consumption modifier "Famine"'] } });
   const ops = p.effects.flatMap((e) => e.ops ?? []);
   assert.deepEqual(ops.find((o) => o.path === 'commodities.now.food'), { path: 'commodities.now.food', delta: -2 });
   assert.ok(!p.effects.some((e) => /shortfall/.test(e.label)));
-  assert.deepEqual(p.notes, ['Settlement consumption (2 settlements, from their structures)']);
+  assert.deepEqual(p.notes, ['Consumption modifier "Famine"']);
   // nothing to pay
   const none = upkeepPartial({ ...K, unrestIncrease: { total: 0 }, consumption: { now: 1, farmlands: 3, total: 0, unknown: [] } });
   assert.deepEqual(none.effects, []);
@@ -171,13 +171,37 @@ test('endTurnPartial and statusLines', () => {
   const lines = statusLines(K);
   assert.ok(Array.isArray(lines) && lines.length > 0);
   assert.ok(lines.some((l) => /Unrest/.test(l)));
-  assert.ok(lines.some((l) => l.includes('Food 2 / 3 consumed (+ settlements)')));
+  assert.ok(lines.some((l) => l.includes('Food 2/8 · 3 consumed (+ modifiers)')));
 });
 
 test('notAppliedText: the fixed v1 list plus what the module skipped, within an embed field', () => {
   const text = notAppliedText(K);
-  for (const part of [/Structure bonuses/, /Feat and feature modifiers/, /Leadership-modifier mode/, /Army penalties/, /Leader thing/]) assert.match(text, part);
+  for (const part of [/Feat and feature modifiers/, /Leadership-modifier mode/, /Army penalties/, /Leader thing/]) assert.match(text, part);
   const many = notAppliedText({ ...K, skipped: Array.from({ length: 60 }, (_, i) => `Modifier "Something long number ${i}" not applied (unsupported condition @leader)`) });
   assert.ok(many.length <= 1024);
   assert.match(many, /more$/);
+});
+
+test('a ruler rolling a leadership activity adds the ruler bonus; other leaders and other phases do not', () => {
+  const base = kingdomRoll(K, 'request-foreign-aid', 'statecraft', { rng });
+  const ruler = kingdomRoll(K, 'request-foreign-aid', 'statecraft', { leader: 'ruler', rng });
+  assert.equal(ruler.mod, base.mod + 2);
+  assert.equal(ruler.total, base.total + 2);
+  assert.equal(ruler.modifier, 0); // the bonus is part of the base, not the situational modifier
+  assert.equal(kingdomRoll(K, 'request-foreign-aid', 'statecraft', { leader: 'counselor', rng }).mod, base.mod);
+  const tax = kingdomRoll(K, 'collect-taxes', 'trade', { rng });
+  assert.equal(kingdomRoll(K, 'collect-taxes', 'trade', { leader: 'ruler', rng }).mod, tax.mod);
+  assert.equal(kingdomRoll({ ...K, leaderMods: undefined }, 'request-foreign-aid', 'statecraft', { leader: 'ruler', rng }).mod, base.mod);
+});
+
+test('statusLines names the settlement and shows storage per commodity', () => {
+  const lines = statusLines(K);
+  assert.ok(lines.includes('Settlement: Oakvale (capital)'));
+  assert.ok(lines.some((l) => l.includes('Food 2/8') && l.includes('Lumber 0/8') && l.includes('Stone 0/8')));
+  assert.ok(!statusLines({ ...K, settlement: null }).some((l) => /^Settlement:/.test(l)));
+  assert.ok(statusLines({ ...K, storage: 8 }).some((l) => l.includes('Food 2/8'))); // an older numeric snapshot
+});
+
+test('the not-applied list no longer names structure bonuses', () => {
+  assert.doesNotMatch(notAppliedText(K), /Structure bonuses/);
 });

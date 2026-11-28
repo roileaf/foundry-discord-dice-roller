@@ -331,7 +331,7 @@
         "farmlands": 0,
         "food": 0,
         "total": 3,
-        "unknown": ["Settlement consumption (1 settlement, from their structures)"]
+        "unknown": ["Consumption modifier \"Famine\""]
       },
       "commodities": {
         "food": 2,
@@ -340,14 +340,16 @@
         "ore": 0,
         "stone": 0
       },
-      "storage": 8,
+      "storage": { "food": 8, "lumber": 8, "luxuries": 8, "ore": 8, "stone": 8 },
+      "settlement": { "name": "Oakvale", "type": "capital" },
+      "leaderMods": { "ruler": 2 },
       "worksites": {
         "lumber": 2,
         "luxuries": 0,
         "ore": 1,
         "stone": 0
       },
-      "collectUnknown": ["Resource dice from settlements (settlementsGenerateRd)"],
+      "collectUnknown": ["Resource dice modifier \"Bounty\" (unsupported)"],
       "ruin": {
         "corruption": {
           "value": 0,
