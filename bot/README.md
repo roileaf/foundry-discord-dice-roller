@@ -1,6 +1,8 @@
-# PF2e Discord Roller: Bot
+# Discord Roller: Bot
 
-This bot lets players roll PF2e checks in Discord using their character's stats, even when Foundry is closed. The Foundry module sends it a snapshot of each linked PC whenever the GM has Foundry open.
+> 📖 The [wiki](https://github.com/roileaf/foundry-discord-dice-roller/wiki) has the full guides: [Bot Setup](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Bot-Setup), [GM Guide](https://github.com/roileaf/foundry-discord-dice-roller/wiki/GM-Guide), [Troubleshooting](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Troubleshooting).
+
+This bot lets players roll in Discord using their character's stats (PF2e, SF2e, D&D 5e, Draw Steel, Daggerheart), even when Foundry is closed. The Foundry module sends it a snapshot of each linked PC whenever the GM has Foundry open.
 
 The bot has to run on something that stays on, such as a small VPS, Fly.io, Railway, a Raspberry Pi or a home server. Running it on the same PC as Foundry only works while that PC is on.
 
