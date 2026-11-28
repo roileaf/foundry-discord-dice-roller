@@ -1,6 +1,7 @@
 import { DiceError, rollFormula } from './dice.js';
 import { resolveActor, findRollable, listRollables, rollablesOf, snapshotAgeDays } from './actors.js';
 import { rollRollable, damagePartial, judge, penalty, basicSaveMultiplier } from './rules.js';
+import { skillAction, actionEffect } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
@@ -156,7 +157,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       // A creature attacking / affecting a PC.
       const pc = snapshotOf(worldId)?.actors?.find((a) => a.actorId === picked.slice(3));
       if (!pc) throw new UserError("That character isn't in this campaign's synced data.");
-      return { token: { tokenId: null, actorId: pc.actorId, name: pc.name, ac: pc.ac, defenseDC: pc.defenseDC, offGuard: false, weaknesses: [] }, pickedByRoller: true, isPc: true };
+      return { token: { tokenId: null, actorId: pc.actorId, name: pc.name, ac: pc.ac, defenseDC: pc.defenseDC, offGuard: false, weaknesses: [], rollables: pc.rollables ?? [] }, pickedByRoller: true, isPc: true };
     }
     if (picked) {
       const token = targets.find((x) => x.tokenId === picked);
@@ -175,6 +176,17 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
    */
   function againstTarget(partial, rollable, target) {
     if (!target || partial.needs !== 'dc') return partial;
+    // Skill action (Trip, Demoralize, …): against the target's save or Perception DC.
+    const action = skillAction(rollable.skillAction);
+    if (action) {
+      const who = target.token;
+      const where = target.isPc ? { targetActorId: who.actorId } : { targetTokenId: who.tokenId, targetSceneId: who.sceneId ?? null };
+      const stat = findRollable(who, action.vs === 'perception' ? 'perception' : `save:${action.vs}`);
+      const out = { ...partial, targetName: who.name, ...where };
+      if (!stat) return out; // no synced defense: the GM sets the DC
+      const dc = 10 + (Number(stat.mod) || 0);
+      return { ...out, dc, ...judge(partial, dc) };
+    }
     // A creature's save against a PC's effect uses that PC's spell/class DC.
     if (target.isPc && partial.group === 'Save' && Number.isFinite(target.token.defenseDC)) {
       const dc = target.token.defenseDC;
@@ -394,7 +406,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   /** Marks a roll as able to roll damage, so the GM DM can offer Damage/Critical after a hit. */
-  const withDamageFlags = (partial, rollable) => ({ ...partial, hasDamage: !!rollable.damage?.normal, hasCritical: !!rollable.damage?.critical });
+  const withDamageFlags = (partial, rollable) => ({
+    ...partial,
+    hasDamage: !!rollable.damage?.normal,
+    hasCritical: !!rollable.damage?.critical,
+    ...(rollable.skillAction ? { skillAction: rollable.skillAction } : {}),
+  });
 
 
   function inAllowedChannel(i) {
@@ -750,7 +767,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       // Same DC/AC/target as before, judged again.
       if (old.outcome && old.needs === 'dc' && old.dc !== undefined && old.dc !== null) {
         partial = { ...partial, dc: old.dc, ...judge(partial, old.dc) };
-        for (const k of ['targetName', 'targetTokenId', 'targetSceneId', 'targetOffGuard', 'targetWeaknesses', 'damageChoice']) if (old[k] !== undefined) partial[k] = old[k];
+        for (const k of ['targetName', 'targetTokenId', 'targetSceneId', 'targetActorId', 'targetOffGuard', 'targetWeaknesses', 'damageChoice']) if (old[k] !== undefined) partial[k] = old[k];
       }
       const roll = await postRoll(i, partial, { worldId: old.worldId, actorId: actor.actorId });
       try {
@@ -786,6 +803,31 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
             : [{ total: roll.total, type: '' }],
       });
       const updated = await store.updateRoll(id, { applyState: 'queued', applyMultiplier: multiplier, applyError: null });
+      await i.reply({ content: 'Queued — Foundry applies it within a minute while the world is open in your GM browser.', flags: EPHEMERAL });
+      await refreshGmDms(updated);
+    },
+
+    /** GM applies a skill action's conditions (Prone, Frightened 2, …) in Foundry. */
+    async cond(i, id) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = store.getRoll(id);
+      const effect = roll && actionEffect(roll);
+      const conditions = effect?.target ?? effect?.self;
+      if (!conditions?.length) throw new UserError('That roll has no condition to apply.');
+      if (roll.conditionState && roll.conditionState !== 'failed') throw new UserError('Already sent to Foundry.');
+      let who;
+      if (effect.target) {
+        if (!roll.targetTokenId && !roll.targetActorId) throw new UserError('That roll has no target.');
+        who = { tokenId: roll.targetTokenId ?? null, actorId: roll.targetActorId ?? null, sceneId: roll.targetSceneId ?? null };
+      } else if (String(roll.actorId ?? '').startsWith('npc:')) {
+        const tokenId = roll.actorId.slice(4);
+        who = { tokenId, actorId: null, sceneId: snapshotOf(roll.worldId)?.targets?.find((t) => t.tokenId === tokenId)?.sceneId ?? null };
+      } else {
+        if (!roll.actorId) throw new UserError('That roll has no character.');
+        who = { tokenId: null, actorId: roll.actorId, sceneId: null };
+      }
+      await store.addAction({ worldId: roll.worldId, type: 'condition', rollId: roll.id, ...who, conditions });
+      const updated = await store.updateRoll(id, { conditionState: 'queued', conditionError: null });
       await i.reply({ content: 'Queued — Foundry applies it within a minute while the world is open in your GM browser.', flags: EPHEMERAL });
       await refreshGmDms(updated);
     },
@@ -968,6 +1010,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         if (a.type === 'applyDamage') patch = { applyState: a.state, applyError: a.error ?? null };
         if (a.type === 'initiative') patch = { initiativeState: a.state, initiativeError: a.error ?? null };
         if (a.type === 'heal') patch = { applyState: a.state, applyError: a.error ?? null };
+        if (a.type === 'condition') patch = { conditionState: a.state, conditionError: a.error ?? null };
         if (a.type === 'recovery') patch = { recoveryState: a.state, recoveryError: a.error ?? null };
         if (!patch) continue;
         await refreshGmDms(await store.updateRoll(a.rollId, patch));

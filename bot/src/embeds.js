@@ -1,3 +1,5 @@
+import { actionEffect, skillAction, conditionName } from './skill-actions.js';
+
 const COLOR_NEUTRAL = 0x5865f2; // Discord blurple
 const COLOR_PENDING = 0x4f545c; // grey: GM hasn't judged yet
 const COLOR_SECRET = 0x9b59b6; // purple
@@ -159,6 +161,12 @@ export function gmDmEmbed(roll, actor, messageUrl, { campaign } = {}) {
   // Up to 25 creatures: too long for a field, so the lines go in the description.
   if (roll.kind === 'spell-save') embed.description = `${embed.description}\n\n**Saves (DC ${roll.save?.dc})**\n${savesText(roll)}`.trim();
   if (roll.targetName) embed.fields.push({ name: 'Target', value: targetText(roll), inline: false });
+  const effect = actionEffect(roll);
+  if (effect) {
+    const note = skillAction(roll.skillAction)?.note;
+    const status = { queued: '\n⏳ Queued for Foundry', applied: '\n✅ Applied in Foundry', failed: `\n⚠️ Couldn't apply: ${roll.conditionError ?? 'unknown error'}` }[roll.conditionState] ?? '';
+    embed.fields.push({ name: 'Effect', value: `${effect.text}${note && roll.degree >= 2 ? ` · ${note}` : ''}${status}`, inline: false });
+  }
   if (roll.recoveryState) {
     const status = { queued: '⏳ Dying change queued for Foundry', applied: '✅ Dying updated in Foundry', failed: `⚠️ Couldn't update dying: ${roll.recoveryError ?? 'unknown error'}` }[roll.recoveryState];
     if (status) embed.fields.push({ name: 'Recovery', value: status, inline: false });
@@ -222,6 +230,13 @@ export function gmButtons(roll) {
     buttons.push(button(`dr:diff:${roll.id}:easy`, 'Easy', 3), button(`dr:diff:${roll.id}:medium`, 'Medium', 1), button(`dr:diff:${roll.id}:hard`, 'Hard', 4));
   }
   if (judged(roll) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcome', 2, '📢'));
+  const effect = actionEffect(roll);
+  const conds = effect?.target ?? effect?.self;
+  const canTarget = effect?.target ? !!(roll.targetTokenId || roll.targetActorId) : !!roll.actorId;
+  if (conds?.length && canTarget && (!roll.conditionState || roll.conditionState === 'failed')) {
+    const who = effect.target ? roll.targetName : 'the roller';
+    buttons.push(button(`dr:cond:${roll.id}`, `Apply ${conds.map(conditionName).join(', ')} to ${who}`.slice(0, 80), 4, '🎯'));
+  }
   if (roll.saves) {
     if (roll.saves.some((s) => s.damage > 0 && (!s.applyState || s.applyState === 'failed'))) buttons.push(button(`dr:applyall:${roll.id}`, 'Apply to all', 4, '🩸'));
     if (roll.saves.some((s) => s.outcome) && !roll.secret && !roll.revealed) buttons.push(button(`dr:reveal:${roll.id}`, 'Reveal outcomes', 2, '📢'));

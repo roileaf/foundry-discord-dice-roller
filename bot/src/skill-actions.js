@@ -1,0 +1,125 @@
+// PF2e skill actions rolled against a creature's DC (10 + its save or Perception modifier).
+// effects[degree]: what happens on critical failure (0) … critical success (3). `target` conditions
+// go on the creature, `self` conditions on the one who rolled.
+
+const prone = [{ slug: 'prone' }];
+const none = { text: 'No effect' };
+
+export const SKILL_ACTIONS = [
+  {
+    slug: 'demoralize',
+    label: 'Demoralize',
+    skill: 'intimidation',
+    vs: 'will',
+    effects: [none, none, { text: 'Frightened 1', target: [{ slug: 'frightened', value: 1 }] }, { text: 'Frightened 2', target: [{ slug: 'frightened', value: 2 }] }],
+    note: 'Then temporarily immune to your Demoralize for 10 minutes',
+  },
+  {
+    slug: 'feint',
+    label: 'Feint',
+    skill: 'deception',
+    vs: 'perception',
+    effects: [
+      { text: "You're off-guard against its melee attacks until the end of your next turn", self: [{ slug: 'off-guard' }] },
+      none,
+      { text: 'Off-guard against your next melee attack this turn', target: [{ slug: 'off-guard' }] },
+      { text: 'Off-guard against your melee attacks until the end of your next turn', target: [{ slug: 'off-guard' }] },
+    ],
+  },
+  {
+    slug: 'trip',
+    label: 'Trip',
+    skill: 'athletics',
+    vs: 'reflex',
+    attack: true,
+    effects: [{ text: 'You fall prone', self: prone }, none, { text: 'Falls prone', target: prone }, { text: 'Falls prone and takes 1d6 bludgeoning damage', target: prone }],
+  },
+  {
+    slug: 'grapple',
+    label: 'Grapple',
+    skill: 'athletics',
+    vs: 'fortitude',
+    attack: true,
+    effects: [
+      { text: 'It can grab you, or you fall prone' },
+      { text: 'No effect (a grab you had ends)' },
+      { text: 'Grabbed', target: [{ slug: 'grabbed' }] },
+      { text: 'Restrained', target: [{ slug: 'restrained' }] },
+    ],
+  },
+  {
+    slug: 'shove',
+    label: 'Shove',
+    skill: 'athletics',
+    vs: 'fortitude',
+    attack: true,
+    effects: [{ text: 'You fall prone', self: prone }, none, { text: 'Pushed back 5 feet (you can follow)' }, { text: 'Pushed back up to 10 feet (you can follow)' }],
+  },
+  {
+    slug: 'reposition',
+    label: 'Reposition',
+    skill: 'athletics',
+    vs: 'fortitude',
+    attack: true,
+    effects: [{ text: 'It can move you up to 5 feet' }, none, { text: 'Moved 5 feet' }, { text: 'Moved up to 10 feet' }],
+  },
+  {
+    slug: 'disarm',
+    label: 'Disarm',
+    skill: 'athletics',
+    vs: 'reflex',
+    attack: true,
+    effects: [
+      { text: "You're off-guard until the start of your next turn", self: [{ slug: 'off-guard' }] },
+      none,
+      { text: '−2 to attacks and checks with the item until the start of your next turn' },
+      { text: 'Drops the item' },
+    ],
+  },
+  {
+    slug: 'tumble-through',
+    label: 'Tumble Through',
+    skill: 'acrobatics',
+    vs: 'reflex',
+    effects: [{ text: 'Movement ends; you may fall prone' }, { text: 'Movement ends' }, { text: 'Move through its space (difficult terrain)' }, { text: 'Move through its space (difficult terrain)' }],
+  },
+];
+
+const BY_SLUG = new Map(SKILL_ACTIONS.map((a) => [a.slug, a]));
+export const skillAction = (slug) => BY_SLUG.get(slug) ?? null;
+
+/** "frightened" + 2 → "Frightened 2" */
+export const conditionName = ({ slug, value }) =>
+  `${slug
+    .split('-')
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join('-')}${value ? ` ${value}` : ''}`;
+
+/** The effect for a judged roll, or null. */
+export function actionEffect(roll) {
+  const action = skillAction(roll.skillAction);
+  if (!action || roll.degree === undefined || roll.degree === null) return null;
+  return action.effects[roll.degree] ?? null;
+}
+
+/** Skill action rollables for a PF2e actor, from its skill checks (attack actions get MAP). */
+export function skillActionRollables(rollables) {
+  const out = [];
+  for (const action of SKILL_ACTIONS) {
+    const skill = rollables.find((r) => r.key === `skill:${action.skill}` && r.rule === 'pf2e-degrees');
+    if (!skill) continue;
+    const mod = Number(skill.mod) || 0;
+    out.push({
+      key: `action:${action.slug}`,
+      label: `${action.label} (${skill.label})`,
+      group: 'Skill Action',
+      dice: 'd20',
+      mod,
+      rule: 'pf2e-degrees',
+      modes: [],
+      ...(action.attack ? { variants: [{ label: 'MAP 2', mod: mod - 5 }, { label: 'MAP 3', mod: mod - 10 }] } : {}),
+      skillAction: action.slug,
+    });
+  }
+  return out;
+}

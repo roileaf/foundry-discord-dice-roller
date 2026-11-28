@@ -1,3 +1,5 @@
+import { skillActionRollables } from './skill-actions.js';
+
 /**
  * Find which PC a Discord user may roll as within one world's snapshot.
  * GMs may pass pcActorId to roll as any synced PC.
@@ -35,10 +37,13 @@ function recoveryRollable(actor) {
   };
 }
 
-/** The actor's synced rolls plus rolls derived from its state (recovery check while dying). */
+/** The actor's synced rolls plus derived ones: PF2e skill actions, recovery check while dying. */
 export function rollablesOf(actor) {
+  const base = actor?.rollables ?? [];
   const extra = recoveryRollable(actor);
-  return [...(actor?.rollables ?? []), ...(extra ? [extra] : [])];
+  const synced = new Set(base.map((r) => r.key));
+  const actions = skillActionRollables(base).filter((r) => !synced.has(r.key));
+  return [...base, ...actions, ...(extra ? [extra] : [])];
 }
 
 const cap100 = (s) => (s.length > 100 ? `${s.slice(0, 99)}…` : s);

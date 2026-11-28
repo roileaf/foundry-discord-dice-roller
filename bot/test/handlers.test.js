@@ -265,7 +265,7 @@ test('/link shows user ID, channel ID and PC in this campaign', async () => {
 test('autocomplete: what, mode, variant, pc', async () => {
   const what = ac('roll', A, { __focused: { name: 'what', value: 'ath' } });
   await h.onAutocomplete(what);
-  assert.deepEqual(what.calls.responds[0], [{ name: 'Skill: Athletics', value: 'skill:athletics' }]);
+  assert.deepEqual(what.calls.responds[0][0], { name: 'Skill: Athletics', value: 'skill:athletics' });
   const mode = ac('roll', A, { what: 'test:might', __focused: { name: 'mode', value: '' } }, { channelId: 'dchan' });
   await h.onAutocomplete(mode);
   assert.deepEqual(mode.calls.responds[0].map((c) => c.value), ['edge', 'bane', 'double-edge', 'double-bane']);
@@ -312,7 +312,7 @@ test('GM without a PC sees every PC\'s rolls and can roll one directly', async (
   assert.deepEqual(a.calls.responds[0].slice(0, 2), [{ name: 'Ezren · Perception: Perception', value: 'ezren::perception' }, { name: 'Ezren · Save: Will', value: 'ezren::save:will' }]);
   const all = ac('roll', GM, { __focused: { name: 'what', value: 'athletics' } });
   await h.onAutocomplete(all);
-  assert.deepEqual(all.calls.responds[0].map((c) => c.value), ['valeros::skill:athletics']);
+  assert.deepEqual(all.calls.responds[0].map((c) => c.value).slice(0, 2), ['valeros::skill:athletics', 'valeros::action:trip']);
   const r = roll(GM, { what: 'ezren::save:will' });
   await h.onCommand(r);
   assert.equal(r.calls.replies[0].embeds[0].author.name, 'Ezren');
@@ -1052,4 +1052,72 @@ test('spell save: non-basic save shows degrees only, no Apply to all', async () 
 test('spell save: basic save damage share by degree', async () => {
   const { basicSaveMultiplier } = await import('../src/rules.js');
   assert.deepEqual([0, 1, 2, 3].map(basicSaveMultiplier), [2, 1, 0.5, 0]);
+});
+
+// ---- Skill actions ----
+
+test('skill actions are derived from PF2e skills (with MAP for attack actions), not for other systems', async () => {
+  const { rollablesOf } = await import('../src/actors.js');
+  const valeros = worlds[0].actors.find((a) => a.actorId === 'valeros');
+  const keys = rollablesOf(valeros).map((r) => r.key);
+  for (const k of ['action:trip', 'action:grapple', 'action:shove', 'action:disarm', 'action:reposition']) assert.ok(keys.includes(k), k);
+  assert.ok(!keys.includes('action:demoralize')); // no Intimidation
+  const trip = rollablesOf(valeros).find((r) => r.key === 'action:trip');
+  assert.equal(trip.label, 'Trip (Athletics)');
+  assert.equal(trip.group, 'Skill Action');
+  assert.equal(trip.mod, 12);
+  assert.deepEqual(trip.variants, [{ label: 'MAP 2', mod: 7 }, { label: 'MAP 3', mod: 2 }]);
+  const korva = worlds[1].actors[0];
+  assert.ok(!rollablesOf(korva).some((r) => r.key.startsWith('action:')));
+});
+
+test('Trip vs a target: judged privately vs its Reflex DC, GM applies Prone in Foundry', async () => {
+  const r = roll(A, { what: 'action:trip', target: 't1' });
+  await h.onCommand(r);
+  const saved = store.getRoll(1);
+  assert.equal(saved.dc, 17); // 10 + Reflex 7
+  assert.equal(saved.outcome, 'Success');
+  assert.equal(saved.skillAction, 'trip');
+  assert.ok(!/Success|17/.test(allText(r.calls.replies[0])));
+  const dm = client.sent.at(-1).payload;
+  assert.match(allText(dm.embeds[0]), /Falls prone/);
+  assert.match(allText(dm.components), /Apply Prone to Goblin Warrior/);
+
+  const notGm = btn('dr:cond:1', A);
+  await h.onButton(notGm);
+  assert.ok(isEphemeral(notGm.calls.replies[0]));
+
+  await h.onButton(btn('dr:cond:1', GM));
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.type, 'condition');
+  assert.equal(action.tokenId, 't1');
+  assert.equal(action.sceneId, 's1');
+  assert.deepEqual(action.conditions, [{ slug: 'prone' }]);
+  assert.ok(!allText(client.edits.at(-1).payload.components).includes('dr:cond'));
+
+  await h.onActionsDone([{ ...action, state: 'applied' }]);
+  assert.match(allText(client.edits.at(-1).payload.embeds[0]), /✅/);
+});
+
+test('Trip MAP variant and a critical failure that knocks the roller prone', async () => {
+  await h.onCommand(roll(A, { what: 'action:trip', target: 't1', variant: '1' }));
+  assert.equal(store.getRoll(1).baseMod, 7);
+  await h.onCommand(roll(A, { what: 'action:trip', target: 't1', modifier: -20 }));
+  assert.equal(store.getRoll(2).degree, 0);
+  assert.match(allText(client.sent.at(-1).payload.components), /Apply Prone to the roller/);
+  await h.onButton(btn('dr:cond:2', GM));
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.actorId, 'valeros');
+  assert.equal(action.tokenId, null);
+});
+
+test('Grapple vs a target without a synced Fortitude: GM sets the DC, then the effect shows', async () => {
+  await h.onCommand(roll(A, { what: 'action:grapple', target: 't1' }));
+  assert.equal(store.getRoll(1).outcome, undefined);
+  assert.match(allText(client.sent.at(-1).payload.components), /dr:setdc:1/);
+  const modal = makeInteraction({ type: 'modal', customId: 'dr:dc:1', userId: GM, channelId: 'dm', fields: { dc: '15' } });
+  await h.onModal(modal);
+  const dm = client.edits.at(-1).payload;
+  assert.match(allText(dm.embeds[0]), /Grabbed/);
+  assert.match(allText(dm.components), /Apply Grabbed to Goblin Warrior/);
 });

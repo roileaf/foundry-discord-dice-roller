@@ -81,6 +81,23 @@ async function applyDamageAction(a) {
   await actor.applyDamage({ damage: roll, token });
 }
 
+/**
+ * Give the target (a scene token or a PC) conditions from a skill action, e.g. Prone or Frightened 2.
+ * A valued condition is raised to the value, never lowered.
+ */
+async function conditionAction(a) {
+  let actor;
+  if (a.actorId) actor = game.actors.get(a.actorId);
+  else actor = (game.scenes.get(a.sceneId) ?? game.scenes.active)?.tokens.get(a.tokenId)?.actor;
+  if (!actor) throw new Error(a.actorId ? 'character not found' : 'target token is no longer on its scene');
+  if (typeof actor.increaseCondition !== 'function') throw new Error('this system cannot apply conditions');
+  for (const { slug, value } of a.conditions ?? []) {
+    const existing = actor.itemTypes?.condition?.find((c) => c.slug === slug && !c.isLocked);
+    if (!existing) await actor.increaseCondition(slug, value ? { value } : {});
+    else if (value && (existing.value ?? 0) < value) await game.pf2e.ConditionManager.updateConditionValue(existing.id, actor, value);
+  }
+}
+
 /** Change the PC's Hero Points: a reroll spends one (no delta), the GM's /hero gives or takes. */
 async function heroPointAction(a) {
   const actor = game.actors.get(a.actorId);
@@ -111,7 +128,7 @@ async function recoveryAction(a) {
   }
 }
 
-const ACTIONS = { applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction };
+const ACTIONS = { applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction };
 
 /** Carry out what Discord queued (apply damage, spend Hero Points) and report back. */
 export async function processActions() {
