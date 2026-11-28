@@ -802,6 +802,23 @@ test('creature save vs a PC uses the PC spell DC; secret:false posts publicly', 
   assert.equal(store.getRoll(1).outcome, 'Failure');
 });
 
+test('/request with a DC on a public check: outcome posted at once, no GM DM', async () => {
+  await h.onCommand(cmd('request', GM, { player: B, what: 'save:will', dc: 20 }));
+  const sentBefore = client.sent.length;
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:req:1', userId: B, channelId: 'kchan' }));
+  const r = store.getRoll(1);
+  assert.ok(r.revealed);
+  assert.equal(r.publicResult, r.outcome);
+  assert.equal(client.sent.length, sentBefore);
+});
+
+test('/request with a DC, secret: GM still gets the DM', async () => {
+  await h.onCommand(cmd('request', GM, { player: B, what: 'save:will', dc: 20, secret: true }));
+  const sentBefore = client.sent.length;
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:req:1', userId: B, channelId: 'kchan' }));
+  assert.ok(client.sent.length > sentBefore);
+});
+
 test('GM dc option judges any roll', async () => {
   await h.onCommand(roll(GM, { npc: 't1', what: 'save:reflex', dc: 15 }));
   assert.equal(store.getRoll(1).dc, 15);

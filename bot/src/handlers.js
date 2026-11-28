@@ -123,6 +123,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
   /** Store a roll, post it (public or secret), DM GMs when relevant. */
   async function postRoll(i, partial, { worldId, actorId, secret = false, components = () => [], dmGms = true } = {}) {
+    // The GM set the DC up front and the roll is public: show the outcome at once (never the DC).
+    const preJudged = !secret && partial.presetDc && partial.outcome !== undefined && partial.outcome !== null;
+    if (preJudged) partial = { ...partial, revealed: true, publicResult: partial.publicResult ?? partial.outcome };
     const roll = await store.addRoll({
       ...partial,
       worldId,
@@ -144,7 +147,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const msg = await i.fetchReply();
       await store.updateRoll(roll.id, { messageId: msg.id, channelId: msg.channelId ?? roll.channelId });
     }
-    if (dmGms || secret) await sendGmDms(store.getRoll(roll.id));
+    // Nothing left for the GM to decide (no buttons) on a pre-judged public roll: no DM.
+    const skipDm = preJudged && !gmButtons(store.getRoll(roll.id)).length;
+    if ((dmGms || secret) && !skipDm) await sendGmDms(store.getRoll(roll.id));
     return store.getRoll(roll.id);
   }
 
@@ -325,7 +330,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     member.rollId = -1; // claim
     await store.updateRequest(request.id, { members: request.members });
     let partial = attempt(() => rollRollable(rollable, { rng }));
-    if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, ...judge(partial, request.dc) };
+    if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, presetDc: true, ...judge(partial, request.dc) };
     let roll;
     try {
       roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, dmGms: false });
@@ -479,7 +484,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         const next = Math.max(0, Math.min(max, dying + recoveryDelta));
         partial = { ...partial, dc: rollable.dc, ...result, needs: null, publicResult: `${result.outcome} — Dying ${dying} → ${next}${next === 0 ? ' (stable)' : next >= max ? ' (dead)' : ''}` };
       }
-      if (gmDc !== null && gmDc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: gmDc, ...judge(partial, gmDc) };
+      if (gmDc !== null && gmDc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: gmDc, presetDc: true, ...judge(partial, gmDc) };
       if (actor.npc) partial = { ...partial, npc: true };
       // Initiative: no DC to set; the total goes to Foundry's combat tracker.
       const isInitiative = rollable.key === 'initiative' || !!i.options.getBoolean('initiative');
@@ -788,7 +793,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       // Same DC/AC/target as before, judged again.
       if (old.outcome && old.needs === 'dc' && old.dc !== undefined && old.dc !== null) {
         partial = { ...partial, dc: old.dc, ...judge(partial, old.dc) };
-        for (const k of ['targetName', 'targetTokenId', 'targetSceneId', 'targetActorId', 'targetOffGuard', 'targetWeaknesses', 'damageChoice']) if (old[k] !== undefined) partial[k] = old[k];
+        for (const k of ['presetDc', 'targetName', 'targetTokenId', 'targetSceneId', 'targetActorId', 'targetOffGuard', 'targetWeaknesses', 'damageChoice']) if (old[k] !== undefined) partial[k] = old[k];
       }
       const roll = await postRoll(i, partial, { worldId: old.worldId, actorId: actor.actorId });
       try {
@@ -932,7 +937,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       let roll;
       try {
         let partial = attempt(() => rollRollable(rollable, { rng }));
-        if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, ...judge(partial, request.dc) };
+        if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, presetDc: true, ...judge(partial, request.dc) };
         roll = await postRoll(i, { ...withDamageFlags(partial, rollable), requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret });
       } catch (err) {
         await store.updateRequest(id, { rolledRollId: null });
