@@ -75,6 +75,7 @@ If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) a
 | `/request what player [dc] [secret]` | GMs | Asks a player to roll, with a hidden DC |
 | `/request what everyone:True [dc]` | GMs | Asks the whole party; one summary DM fills in as they roll |
 | `/target creature [offguard]` | GMs | Sets the creature attacks in this thread (or channel) are against; `clear` removes it |
+| `/hero player [amount]` | GMs | Gives a player Hero Points (default 1; negative takes them away), applied in Foundry |
 | `/link` | anyone | Shows your Discord ID, this channel's ID and your character in this campaign |
 
 - **`mode`** only offers options that fit the roll: advantage/disadvantage (5e, Daggerheart), or edge/bane/double edge/double bane (Draw Steel).

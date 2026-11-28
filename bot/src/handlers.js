@@ -211,10 +211,13 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     const value = actor?.heroPoints?.value;
     if (!Number.isFinite(value)) return null;
     const syncedAt = Date.parse(snapshotOf(worldId)?.syncedAt ?? 0);
-    const spent = store
+    // Each action changes the value by its delta (a reroll spends one: no delta = −1).
+    const change = store
       .actionsFor(worldId, 'heroPoint', actor.actorId)
-      .filter((a) => a.state === 'pending' || (a.state === 'applied' && Date.parse(a.appliedAt) > syncedAt)).length;
-    return Math.max(0, value - spent);
+      .filter((a) => a.state === 'pending' || (a.state === 'applied' && Date.parse(a.appliedAt) > syncedAt))
+      .reduce((sum, a) => sum + (a.delta ?? -1), 0);
+    const max = Number(actor.heroPoints.max) || Infinity;
+    return Math.min(max, Math.max(0, value + change));
   }
 
   /** "Reroll (Hero Point)" under a d20 check/attack card, when the PC has a Hero Point to spend. */
@@ -429,6 +432,32 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const offGuard = !!i.options.getBoolean('offguard');
       await store.setChannelTarget(i.channelId, { worldId, tokenId: token.tokenId, offGuard });
       await i.reply({ content: `🎯 Target: **${token.name}**${offGuard || token.offGuard ? ' (off-guard)' : ''}` });
+    },
+
+    /** GM gives (or takes away) Hero Points; Foundry applies it when the world is open. */
+    async hero(i) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const worldId = worldFor(i);
+      const player = i.options.getUser('player');
+      const res = resolveActor(snapshotOf(worldId), player?.id, { gmIds });
+      if (res.error === 'not-linked') throw new UserError(`<@${player?.id}> isn't linked to a character in this campaign.`);
+      if (res.error) fail(res.error, i);
+      const actor = res.actor;
+      const now = heroPointsLeft(worldId, actor);
+      if (now === null) throw new UserError(`${actor.name} has no Hero Points in this system.`);
+      const max = Number(actor.heroPoints.max) || Infinity;
+      const amount = i.options.getInteger('amount') ?? 1;
+      if (!amount) throw new UserError('Amount must not be 0.');
+      const next = Math.min(max, Math.max(0, now + amount));
+      const cap = Number.isFinite(max) ? `/${max}` : '';
+      if (next === now) throw new UserError(`${actor.name} already has ${now}${cap} Hero Points.`);
+      await store.addAction({ worldId, type: 'heroPoint', actorId: actor.actorId, delta: next - now });
+      const n = Math.abs(next - now);
+      const what = `${n === 1 ? 'a' : n} Hero Point${n === 1 ? '' : 's'}`;
+      await i.reply({
+        content: `🦸 **${actor.name}** ${next > now ? 'gets' : 'loses'} ${what} (${next}${cap})`,
+        allowedMentions: { parse: [] },
+      });
     },
 
     async r(i) {

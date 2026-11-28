@@ -47,5 +47,13 @@ export const commands = [
       { type: BOOLEAN, name: 'offguard', description: 'Treat it as off-guard (flanked, can\'t see the attacker, …)' },
     ],
   },
+  {
+    name: 'hero',
+    description: 'GM only: give a player Hero Points (negative amount takes them away)',
+    options: [
+      { type: USER, name: 'player', description: 'Who gets the Hero Point', required: true },
+      { type: INTEGER, name: 'amount', description: 'How many (default 1; e.g. -1 to take one away)', min_value: -3, max_value: 3 },
+    ],
+  },
   { name: 'link', description: 'Show your Discord ID, this channel ID and your linked character' },
 ];

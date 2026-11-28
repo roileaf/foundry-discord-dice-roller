@@ -690,6 +690,52 @@ test('spent Hero Point is counted until Foundry syncs: no more reroll buttons at
   assert.equal(next.calls.replies[0].components, undefined);
 });
 
+test('/hero: GM gives a player a Hero Point, queued for Foundry and counted before it syncs', async () => {
+  const p = cmd('hero', A, { player: A });
+  await h.onCommand(p);
+  assert.ok(isEphemeral(p.calls.replies[0]));
+  assert.equal(store.pendingActions('kingmaker').length, 0);
+
+  const g = cmd('hero', GM, { player: A });
+  await h.onCommand(g);
+  assert.match(g.calls.replies[0].content, /Valeros.*Hero Point.*2\/3/);
+  const [action] = store.pendingActions('kingmaker');
+  assert.equal(action.type, 'heroPoint');
+  assert.equal(action.actorId, 'valeros');
+  assert.equal(action.delta, 1);
+
+  // Now 2 left: spend one with a reroll, still 1 left for another reroll button.
+  await h.onCommand(roll(A, { what: 'skill:athletics' }));
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: A, channelId: 'kchan' }));
+  const next = roll(A, { what: 'skill:athletics' });
+  await h.onCommand(next);
+  assert.ok(next.calls.replies[0].components?.length);
+});
+
+test('/hero: amount, taking away, and the max cap', async () => {
+  const g = cmd('hero', GM, { player: A, amount: 5 });
+  await h.onCommand(g);
+  assert.match(g.calls.replies[0].content, /3\/3/);
+  assert.equal(store.pendingActions('kingmaker')[0].delta, 2); // capped at max 3
+
+  const full = cmd('hero', GM, { player: A });
+  await h.onCommand(full);
+  assert.ok(isEphemeral(full.calls.replies[0]));
+  assert.match(full.calls.replies[0].content, /already has 3\/3/);
+
+  const take = cmd('hero', GM, { player: A, amount: -1 });
+  await h.onCommand(take);
+  assert.match(take.calls.replies[0].content, /loses.*2\/3/);
+  assert.equal(store.pendingActions('kingmaker')[1].delta, -1);
+});
+
+test('/hero: unlinked player is an error', async () => {
+  const g = cmd('hero', GM, { player: '444444444444444444' });
+  await h.onCommand(g);
+  assert.ok(isEphemeral(g.calls.replies[0]));
+  assert.match(g.calls.replies[0].content, /isn't linked/);
+});
+
 test('reroll of an attack against a target is judged again and asks for damage on a hit', async () => {
   await h.onCommand(cmd('target', GM, { target: 't1' }));
   const rng = [];

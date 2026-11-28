@@ -81,12 +81,14 @@ async function applyDamageAction(a) {
   await actor.applyDamage({ damage: roll, token });
 }
 
-/** Spend one Hero Point on the PC. */
+/** Change the PC's Hero Points: a reroll spends one (no delta), the GM's /hero gives or takes. */
 async function heroPointAction(a) {
   const actor = game.actors.get(a.actorId);
-  const value = actor?.system?.resources?.heroPoints?.value;
-  if (!actor || !Number.isFinite(value)) throw new Error('character has no Hero Points');
-  if (value > 0) await actor.update({ 'system.resources.heroPoints.value': value - 1 });
+  const hp = actor?.system?.resources?.heroPoints;
+  if (!actor || !Number.isFinite(hp?.value)) throw new Error('character has no Hero Points');
+  const max = Number.isFinite(hp.max) ? hp.max : Infinity;
+  const next = Math.min(max, Math.max(0, hp.value + (a.delta ?? -1)));
+  if (next !== hp.value) await actor.update({ 'system.resources.heroPoints.value': next });
 }
 
 /** Put a Discord initiative roll on the matching combatant in the active encounter. */
