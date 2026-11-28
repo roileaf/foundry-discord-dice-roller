@@ -38,6 +38,16 @@ function setAt(obj, parts, value) {
   o[parts[parts.length - 1]] = value;
 }
 
+/** Per-commodity storage limits from a number (all alike), an object (missing ones: the size band) or nothing. */
+function storageLimits(override, size) {
+  const fallback = sizeBand(size ?? 0).storage;
+  const limits = {};
+  for (const c of COMMODITIES) {
+    limits[c] = typeof override === 'number' ? override : num(override?.[c]) || fallback;
+  }
+  return limits;
+}
+
 function applyPath(k, op, notes, storage, ruinThresholds) {
   const { path } = op;
   if (!ALLOWED.has(path)) throw new Error(`path not allowed: ${path}`);
@@ -49,7 +59,7 @@ function applyPath(k, op, notes, storage, ruinThresholds) {
   } else {
     const delta = num(op.delta);
     next = old + delta;
-    if (parts[0] === 'commodities' && delta > 0) next = Math.min(Math.max(storage, old), next);
+    if (parts[0] === 'commodities' && delta > 0) next = Math.min(Math.max(storage[parts[2]] ?? 0, old), next);
     // Kingmaker Tools caps Fame gains at its maximum (a setting, default 3); never lowers what's there.
     if (parts[0] === 'fame' && delta > 0) next = Math.min(Math.max(num(k.settings?.maximumFamePoints ?? 3), old), next);
     next = Math.max(0, next);
@@ -83,7 +93,7 @@ function endTurn(k, storage) {
   const nxt = com.next ?? (com.next = {});
   for (const c of COMMODITIES) {
     const old = num(now[c]);
-    now[c] = Math.min(Math.max(storage, old), old + num(nxt[c]));
+    now[c] = Math.min(Math.max(storage[c], old), old + num(nxt[c]));
     nxt[c] = 0;
   }
   k.modifiers = (k.modifiers ?? [])
@@ -93,12 +103,13 @@ function endTurn(k, storage) {
 
 /**
  * `context` carries what Kingmaker Tools derives rather than stores (computed in Foundry):
- * `ruinThresholds` {corruption, crime, decay, strife} (automateStats) and `storage` (realm size).
+ * `ruinThresholds` {corruption, crime, decay, strife} (automateStats) and `storage`: a number (the limit of
+ * every commodity) or {food, lumber, luxuries, ore, stone} (realm size + settlement structures).
  */
 export function applyKingdomOps(kingdom, ops, { ruinThresholds = null, storage: storageOverride } = {}) {
   const k = clone(kingdom);
   const notes = [];
-  const storage = typeof storageOverride === 'number' ? storageOverride : sizeBand(k.size ?? 0).storage;
+  const storage = storageLimits(storageOverride, k.size);
   for (const op of ops ?? []) {
     if (op.op === 'addModifier') {
       (k.modifiers ??= []).push(clone(op.modifier));

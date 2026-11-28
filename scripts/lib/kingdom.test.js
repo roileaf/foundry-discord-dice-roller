@@ -257,7 +257,6 @@ test('buildKingdom: automateStats off ignores the computed values', () => {
 
 test('buildKingdom: consumption counts consumption modifiers and names what it cannot compute', () => {
   const K = makeK();
-  K.settlements = [{ sceneId: 'a' }, { sceneId: 'b' }];
   K.modifiers.push(
     { name: 'Feast', type: 'untyped', value: 2, selector: 'consumption', enabled: true },
     { name: 'Granary', type: 'untyped', value: -1, selector: 'consumption', enabled: false },
@@ -267,7 +266,6 @@ test('buildKingdom: consumption counts consumption modifiers and names what it c
   // 3 now + 1 armies + 2 Feast - 2 farmlands - 1 food
   assert.equal(b.consumption.modifiers, 2);
   assert.equal(b.consumption.total, 3);
-  assert.ok(b.consumption.unknown.some((u) => /settlement/i.test(u)));
   assert.ok(b.consumption.unknown.some((u) => /Odd/.test(u)));
   // floored at 0
   K.workSites.farmlands = { quantity: 20, resources: 0 };
@@ -290,19 +288,16 @@ test('buildKingdom: realm data from the Kingmaker module replaces sheet worksite
   const b = buildKingdom(K, [], { localize, events: [], realm });
   assert.equal(b.size, 52);
   assert.equal(b.resourceDie, 'd10');
-  assert.equal(b.storage, 16);
+  assert.deepEqual(b.storage, { food: 16, lumber: 16, luxuries: 16, ore: 16, stone: 16 });
   assert.equal(b.worksites.lumber, 5);
   assert.equal(b.consumption.farmlands, 1);
 });
 
-test('buildKingdom: collect names settlement resource dice, unread realm tiles and settlement storage', () => {
+test('buildKingdom: collect still names unread realm tiles', () => {
   const K = makeK();
-  K.settlements = [{ sceneId: 'a' }];
-  K.settings = { ...K.settings, settlementsGenerateRd: true, automateResources: 'tileBased', realmSceneId: 'S' };
+  K.settings = { ...K.settings, automateResources: 'tileBased', realmSceneId: 'S' };
   const b = buildKingdom(K, [], { localize, events: [], realmUnread: true });
-  assert.ok(b.collectUnknown.some((u) => /resource dice/i.test(u)));
   assert.ok(b.collectUnknown.some((u) => /realm/i.test(u)));
-  assert.ok(b.collectUnknown.some((u) => /storage/i.test(u)));
 });
 
 test('kingdomEvents: homebrew events replace built-ins, blacklisted ones are dropped', () => {
@@ -436,7 +431,7 @@ test('buildKingdom: snapshot shape', () => {
   // Kingmaker Tools' calculateConsumption: now + armies (+ settlements + modifiers) - farmlands - food sources
   assert.deepEqual(b.consumption, { armies: 1, now: 3, next: 0, settlements: 0, modifiers: 0, farmlands: 2, food: 1, total: 1, unknown: [] });
   assert.deepEqual(b.commodities, { food: 1, lumber: 2, luxuries: 3, ore: 4, stone: 5 });
-  assert.equal(b.storage, 12);
+  assert.deepEqual(b.storage, { food: 12, lumber: 12, luxuries: 12, ore: 12, stone: 12 });
   // collect income per commodity (worksites + resource hexes); no food
   assert.deepEqual(b.worksites, { lumber: 1, luxuries: 1, ore: 0, stone: 3 });
   assert.deepEqual(b.collectUnknown, []);
@@ -562,4 +557,68 @@ test('a leader supported by a feat or the government is not vacant (Control DC, 
   const t = makeK();
   t.bonusFeats = [{ id: 'civil-service', supportedLeader: 'treasurer' }];
   assert.equal(skillModifiers(t).trade.mod, skillModifiers(makeK()).trade.mod + 1); // no treasurer vacancy −1
+});
+
+// ---------------------------------------------------------------- settlements (v2)
+
+const S = (structures, extra = {}) => ({ name: 'Oakvale', type: 'settlement', level: 1, size: 'village', built: structures, maximumCivicRdLimit: 0, sceneId: 's1', ...extra });
+const withSettlements = (all, current = all[0] ?? null, capital = null) => ({ all, current, capital });
+const tradePlus = { id: 'market', name: 'Market', skillBonusRules: [{ value: 1, skill: 'trade' }] };
+const taxBonus = { id: 'counting-house', name: 'Counting House', activityBonusRules: [{ value: 1, activity: 'collect-taxes' }] };
+const activityWith = (id) => ({ id, title: id, phase: 'region', skills: { trade: 0, politics: 0 }, dc: 'control', outcomes: {} });
+const build = (K, settlements, acts = []) => buildKingdom(K, acts, { localize, events: [], ...(settlements ? { settlements } : {}) });
+
+test('buildKingdom: a structure item bonus raises the skill; an existing item bonus does not stack', () => {
+  const K = makeK();
+  const before = build(K).skills;
+  const after = build(K, withSettlements([S([tradePlus])])).skills;
+  assert.equal(after.trade.mod, before.trade.mod + 1);
+  assert.equal(after.politics.mod, before.politics.mod);
+  const K2 = makeK();
+  K2.modifiers.push({ name: 'Sheet item', type: 'item', value: 1, enabled: true, applyIf: [{ eq: ['@skill', 'trade'] }] });
+  assert.equal(build(K2, withSettlements([S([tradePlus])])).skills.trade.mod, build(K2).skills.trade.mod);
+});
+
+test('buildKingdom: an activity bonus lands in activities[id].mods', () => {
+  const b = build(makeK(), withSettlements([S([taxBonus])]), [activityWith('collect-taxes'), activityWith('other')]);
+  const taxes = b.activities.find((a) => a.id === 'collect-taxes');
+  assert.equal(taxes.mods.trade, 1);
+  assert.equal(taxes.mods.politics, 1);
+  assert.deepEqual(b.activities.find((a) => a.id === 'other').mods, {});
+});
+
+test('buildKingdom: the ruler bonus comes from any settlement and the active settlement is named', () => {
+  const palace = { id: 'palace', name: 'Palace', leadershipActivityRules: [{ value: 3 }] };
+  const a = S([], { sceneId: 'a', name: 'Alpha' });
+  const c = S([palace], { sceneId: 'c', name: 'Cap', type: 'capital' });
+  const b = build(makeK(), withSettlements([a, c], a, c));
+  assert.deepEqual(b.leaderMods, { ruler: 3 });
+  assert.deepEqual(b.settlement, { name: 'Alpha', type: 'settlement' });
+  const none = build(makeK());
+  assert.deepEqual(none.leaderMods, { ruler: 0 });
+  assert.equal(none.settlement, null);
+});
+
+test('buildKingdom: settlements add consumption, resource dice and storage', () => {
+  const K = makeK();
+  K.settings = { ...K.settings, settlementsGenerateRd: true };
+  const base = build(K);
+  const granary = { id: 'granary', name: 'Granary', storage: { food: 2 } };
+  const b = build(K, withSettlements([S([granary], { level: 3, size: 'town', maximumCivicRdLimit: 1 })]));
+  assert.equal(b.consumption.settlements, 2);
+  assert.equal(b.consumption.total, base.consumption.total + 2);
+  assert.equal(b.resourceDiceCount, base.resourceDiceCount + 1);
+  assert.deepEqual(b.storage, { food: 14, lumber: 12, luxuries: 12, ore: 12, stone: 12 });
+  assert.ok(!b.consumption.unknown.some((u) => /settlement/i.test(u)));
+});
+
+test('buildKingdom: no usable settlements gives base storage per commodity and no settlement notes', () => {
+  const K = makeK();
+  K.settlements = [{ sceneId: 'gone' }];
+  K.settings = { ...K.settings, settlementsGenerateRd: true };
+  const b = build(K);
+  assert.deepEqual(b.storage, { food: 12, lumber: 12, luxuries: 12, ore: 12, stone: 12 });
+  assert.equal(b.leaderMods.ruler, 0);
+  assert.ok(!b.collectUnknown.some((u) => /settlement|resource dice|storage/i.test(u)));
+  assert.ok(!b.consumption.unknown.some((u) => /settlement/i.test(u)));
 });

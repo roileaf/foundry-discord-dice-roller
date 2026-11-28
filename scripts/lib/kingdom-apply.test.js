@@ -51,6 +51,25 @@ test('storage clamp on commodity gains', () => {
   assert.equal(up(15, -3), 12);
 });
 
+test('per-commodity storage clamps each commodity separately', () => {
+  const k = makeK({
+    commodities: {
+      now: { food: 5, lumber: 5, luxuries: 0, ore: 0, stone: 0 },
+      next: { food: 5, lumber: 5, luxuries: 0, ore: 0, stone: 0 },
+    },
+  });
+  const storage = { food: 8, lumber: 6, luxuries: 4, ore: 4, stone: 4 };
+  const gain = applyKingdomOps(k, [{ path: 'commodities.now.food', delta: 10 }, { path: 'commodities.now.lumber', delta: 10 }], { storage }).kingdom;
+  assert.equal(gain.commodities.now.food, 8);
+  assert.equal(gain.commodities.now.lumber, 6);
+  const turn = applyKingdomOps(k, [{ op: 'endTurn' }], { storage }).kingdom;
+  assert.equal(turn.commodities.now.food, 8);
+  assert.equal(turn.commodities.now.lumber, 6);
+  // a missing commodity falls back to the size band; a number still applies to all
+  assert.equal(applyKingdomOps(k, [{ path: 'commodities.now.ore', delta: 99 }], { storage: { food: 8 } }).kingdom.commodities.now.ore, 12);
+  assert.equal(applyKingdomOps(k, [{ path: 'commodities.now.ore', delta: 99 }], { storage: 7 }).kingdom.commodities.now.ore, 7);
+});
+
 test('ruin overflow', () => {
   const r = applyKingdomOps(makeK(), [{ path: 'ruin.crime.value', delta: 4 }]);
   assert.equal(r.kingdom.ruin.crime.value, 0);

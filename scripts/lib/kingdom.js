@@ -1,6 +1,13 @@
 // Pure kingdom-sheet math for the PF2e Kingmaker Tools flag (v6.4.x).
 // No Foundry globals: `localize`, `events`, Kingmaker Tools' dist data (`kmt`) and realm data are injected.
 import { kingdomStats, sheetRealm } from './kingdom-stats.js';
+import {
+  structureBonuses,
+  rulerBonus,
+  settlementConsumption,
+  settlementResourceDice,
+  settlementStorage,
+} from './kingdom-settlements.js';
 
 export const SKILLS = [
   'agriculture', 'arts', 'boating', 'defense', 'engineering', 'exploration', 'folklore', 'industry',
@@ -76,6 +83,12 @@ const isLeaderVacant = (kingdom, leader) => {
 export function sizeBand(size) {
   const b = SIZE_BANDS.find((x) => size >= x.from);
   return { die: b.die, storage: b.storage, sizeMod: b.sizeMod };
+}
+
+/** Storage per commodity: the realm size's base plus what each settlement's structures add. */
+export function commodityStorage(base, settlements) {
+  const extra = settlementStorage(settlements ?? []);
+  return Object.fromEntries(['food', 'lumber', 'luxuries', 'ore', 'stone'].map((c) => [c, base + (extra[c] ?? 0)]));
 }
 
 export function controlDC(kingdom) {
@@ -446,14 +459,11 @@ const CONSUMPTION_SELECTOR = 'consumption';
 /**
  * Kingmaker Tools' calculateConsumption with what the flag holds:
  * now + settlements + armies + consumption modifiers - farmlands - food sources, floored at 0.
- * Settlement consumption comes from the structures on each settlement's scene: with settlements
- * it is not counted and named in `unknown`.
+ * `settlements` is the settlements' own consumption (from the structures on their scenes).
  */
-function consumptionOf(kingdom, realm) {
+function consumptionOf(kingdom, realm, settlements = 0) {
   const c = kingdom.consumption ?? {};
   const unknown = [];
-  const settlements = kingdom.settlements ?? [];
-  if (settlements.length) unknown.push(`Settlement consumption (${settlements.length} settlement${settlements.length === 1 ? '' : 's'}, from their structures)`);
 
   const mods = [];
   for (const m of (kingdom.modifiers ?? []).filter((x) => x.enabled !== false && x.selector === CONSUMPTION_SELECTOR)) {
@@ -473,11 +483,11 @@ function consumptionOf(kingdom, realm) {
     armies,
     now,
     next: c.next ?? 0,
-    settlements: 0,
+    settlements,
     modifiers,
     farmlands,
     food,
-    total: Math.max(0, now + armies + modifiers - farmlands - food),
+    total: Math.max(0, now + settlements + armies + modifiers - farmlands - food),
     unknown,
   };
 }
@@ -487,26 +497,40 @@ function holderOf(uuid, leaderActor) {
   return { actorId: holder?.actorId ?? null, name: holder?.name ?? null };
 }
 
-export function buildKingdom(kingdom, activities, { localize = (k) => k, events = [], kmt = null, realm = null, realmUnread = false, leaderActor = () => null } = {}) {
+/**
+ * `settlements` is {all, current, capital}: settlementsOf's entries, the active one and the capital
+ * (kingdom-settlements.js). Without it the kingdom has no settlements.
+ */
+export function buildKingdom(kingdom, activities, { localize = (k) => k, events = [], kmt = null, realm = null, realmUnread = false, leaderActor = () => null, settlements = null } = {}) {
   const settings = kingdom.settings ?? {};
   const stats = kingdomStats(kingdom, kmt);
   const realmData = realm ?? sheetRealm(kingdom);
-  // what Kingmaker Tools rolls with: derived stats (automateStats) and the realm's size
-  const view = { ...kingdom, size: realmData.size, abilityScores: stats.abilityScores, skillRanks: stats.skillRanks };
+  const all = settlements?.all ?? [];
+  const current = settlements?.current ?? null;
+  // structure bonuses are item modifiers like any other: they stack (highest item bonus wins) with the sheet's
+  const structureMods = structureBonuses(current, settlements?.capital ?? null, kingdom);
+  // what Kingmaker Tools rolls with: derived stats (automateStats), the realm's size and the structures' bonuses
+  const view = {
+    ...kingdom,
+    size: realmData.size,
+    abilityScores: stats.abilityScores,
+    skillRanks: stats.skillRanks,
+    modifiers: [...(kingdom.modifiers ?? []), ...structureMods],
+  };
   const band = sizeBand(realmData.size ?? 0);
   const ctrl = controlDC(view);
-  const { base, scoped } = classifyModifiers(kingdom);
+  const { base, scoped } = classifyModifiers(view);
 
   const homebrew = kingdom.homebrewActivities ?? [];
   const homebrewIds = new Set(homebrew.map((a) => a.id));
   const blacklist = new Set(kingdom.activityBlacklist ?? []);
-  const all = [
+  const candidates = [
     ...(activities ?? []).filter((a) => !homebrewIds.has(a.id)).map((a) => ({ a, builtin: true })),
     ...homebrew.map((a) => ({ a, builtin: false })),
   ].filter(({ a }) => !blacklist.has(a.id));
 
   const built = [];
-  for (const { a, builtin } of all) {
+  for (const { a, builtin } of candidates) {
     const dc = resolveDc(a, kingdom, ctrl);
     if (dc === null) continue;
     built.push({
@@ -531,10 +555,8 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
   const income = (w) => w.quantity + w.resources;
   const luxuries = income(ws.luxurySources);
   const collectUnknown = [];
-  const settlements = kingdom.settlements ?? [];
-  if (settings.settlementsGenerateRd && settlements.length) collectUnknown.push('Resource dice from settlements (settlementsGenerateRd)');
   if (realmUnread) collectUnknown.push("Worksites and size from the realm scene's tiles (the sheet's numbers are used)");
-  if (settlements.length) collectUnknown.push(`Settlement storage (Warehouses etc.): gains stop at the base storage of ${band.storage}`);
+  const storage = commodityStorage(band.storage, all);
 
   const now = kingdom.commodities?.now ?? {};
   const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k] ?? 0]));
@@ -550,11 +572,13 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
     resourcePoints: { now: kingdom.resourcePoints?.now ?? 0, next: kingdom.resourcePoints?.next ?? 0 },
     resourceDice: { now: kingdom.resourceDice?.now ?? 0, next: kingdom.resourceDice?.next ?? 0 },
     resourceDie: band.die,
-    // Kingmaker Tools' getResourceDiceAmount (settlement resource dice: see collectUnknown)
-    resourceDiceCount: 4 + (kingdom.level ?? 1) + stats.featResourceDice + (kingdom.resourceDice?.now ?? 0),
-    consumption: consumptionOf(kingdom, realmData),
+    // Kingmaker Tools' getResourceDiceAmount
+    resourceDiceCount: 4 + (kingdom.level ?? 1) + stats.featResourceDice + settlementResourceDice(all, kingdom) + (kingdom.resourceDice?.now ?? 0),
+    consumption: consumptionOf(kingdom, realmData, settlementConsumption(all).total),
     commodities: pick(now, ['food', 'lumber', 'luxuries', 'ore', 'stone']),
-    storage: band.storage,
+    storage,
+    settlement: current ? { name: current.name, type: current.type } : null,
+    leaderMods: { ruler: rulerBonus(all) },
     worksites: {
       lumber: income(ws.lumberCamps),
       luxuries: luxuries > 0 ? luxuries + stats.increaseGainedLuxuries : luxuries,
@@ -572,8 +596,7 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
         ...holderOf(kingdom.leaders?.[l]?.uuid, leaderActor),
       }]),
     ),
-    skills: skillModifiers(view),
-    skipped,
+    skills: skillModifiers(view),    skipped,
     groups: (kingdom.groups ?? []).map((g) => ({ name: g.name, negotiationDC: g.negotiationDC })),
     eventDC: Math.max(1, (settings.eventDc ?? 16) - (kingdom.turnsWithoutEvent ?? 0) * (settings.eventDcStep ?? 5)),
     unrestIncrease: unrestIncrease(kingdom),
