@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- **Kingdom turns in Discord** (PF2e Kingmaker). `/kingdom status`, `/kingdom roll`, and the GM steps `collect`, `upkeep`, `event` and `endturn`. Needs PF2e Kingmaker Tools and the new setting **Sync the Kingmaker kingdom to Discord**.
+- Activity rolls use the kingdom's modifiers and are judged at once. The GM DM has Apply buttons for Unrest, Fame, Resource Points and Dice, commodities, ruin and the outcome's modifiers, and a **Reroll (Fame)** button.
+- Not included yet: structure and feat bonuses in the modifier (use the `modifier` option), and ongoing events, XP, "pick an amount" effects, building and claiming. Do those in Foundry.
+
 ## 0.3.4
 
 - Rolls made from a `/request` button (single or group) now offer the Hero Point / Inspiration reroll, like `/roll`. In a group check, the GM's summary follows the reroll.

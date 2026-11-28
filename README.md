@@ -25,6 +25,7 @@ Works with **Pathfinder 2e, Starfinder 2e, D&D 5e, Draw Steel and Daggerheart**,
   - skill actions (Trip, Grapple, Demoralize…), critical specialization and damage situations (PF2e);
   - Hero Point / Inspiration rerolls, initiative into the combat tracker, recovery checks and death saves;
   - GMs roll as creatures against PCs.
+- **Kingmaker kingdom turns** (PF2e, with PF2e Kingmaker Tools): `/kingdom` shows the kingdom, rolls activities with its real modifiers, and runs the turn steps, with Apply buttons for the GM.
 - **Everything ends up in Foundry.** Discord rolls are imported into chat. Approved changes are applied as soon as a GM has the world open.
 
 ## Install
