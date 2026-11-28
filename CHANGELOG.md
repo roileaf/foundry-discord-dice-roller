@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- **Structure bonuses** from the active settlement (and the capital, if Kingmaker Tools' include-capital setting is on) count in kingdom checks. Only built structures count. The Ruler gets the ruler bonus. The GM DM names the settlement.
+- Settlement consumption, settlement resource dice and settlement storage now count in upkeep, collect and storage. `/kingdom status` shows storage per commodity.
+- **Event checks:** `/kingdom event` names the event. The GM DM has **Ping** the leader and **Add as ongoing event**. New `/kingdom eventroll` rolls the check with event, leader and structure bonuses, with **Next stage** and **Resolve** buttons.
+- Activity costs (Claim Hex, Establish Work Site and others) appear as **Cost** buttons in the GM DM. Apply all never applies them.
+- "Choose one" outcomes show **Option** buttons. When the text can't be split, each alternative gets a button and a note. Apply all skips choices.
+- **Turn tracker:** one message per turn, updated as steps happen. `/kingdom turn` reposts it. Secret rolls show 🤫.
+- Leaders covered by a feat no longer count as vacant. Fame gains are capped at Kingmaker Tools' maximum.
+
 ## 0.4.1
 
 - Kingdom rolls name the leader who rolled ("Ruler: Valeros"). `/kingdom roll` has a `leader` option; by default it's the role your character holds. The GM DM flags a leader's second kingdom roll in a turn.
