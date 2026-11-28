@@ -3,7 +3,9 @@
 ## 0.4.0
 
 - **Kingdom turns in Discord** (PF2e Kingmaker). `/kingdom status`, `/kingdom roll`, and the GM steps `collect`, `upkeep`, `event` and `endturn`. Needs PF2e Kingmaker Tools and the new setting **Sync the Kingmaker kingdom to Discord**.
-- Activity rolls use the kingdom's modifiers and are judged at once. The GM DM has Apply buttons for Unrest, Fame, Resource Points and Dice, commodities, ruin and the outcome's modifiers, and a **Reroll (Fame)** button.
+- Activity rolls use the kingdom's modifiers and are judged at once. With **Automate Stats** on (the Kingmaker Tools default), ability scores, skill ranks and ruin thresholds are worked out the way Kingmaker Tools does. The GM DM has Apply buttons for Unrest, Fame, Resource Points and Dice, commodities, ruin and the outcome's modifiers. The public card has a **Reroll (Fame)** button.
+- Collect and upkeep follow Kingmaker Tools: collect gains Resource Points, lumber, luxuries, ore and stone (no food); consumption is lowered by farmlands and food sources. What Discord can't count (settlement consumption, for example) is named on the card.
+- `/kingdom status` lists what Discord doesn't apply.
 - Not included yet: structure and feat bonuses in the modifier (use the `modifier` option), and ongoing events, XP, "pick an amount" effects, building and claiming. Do those in Foundry.
 
 ## 0.3.4

@@ -71,6 +71,8 @@ Computed in the module from the flag, following Kingmaker Tools' rules:
 - `kingdom.modifiers` whose `applyIf` only uses `@skill`, `@ability` and `@phase`;
 - stacking: highest bonus and lowest penalty per type, untyped all stack.
 
+With `settings.automateStats` on (Kingmaker Tools' default), ability scores, skill ranks and ruin thresholds are computed as Kingmaker Tools does (`parseAbilityScores`, `parseSkillRanks`, `parseRuins`) from its charters, heartlands, governments, features and feats JSON; the module passes the computed ruin thresholds to the apply step.
+
 **Left out of v1, and shown as such in `/kingdom`:** structure bonuses, feat and feature modifiers, leadership-modifier mode, army penalties and activity-specific modifiers. Each roll also takes a `modifier:` option (as `/roll` does), so the table can add a missing bonus by hand.
 
 ### Discord commands
@@ -89,7 +91,7 @@ Computed in the module from the flag, following Kingmaker Tools' rules:
 
 ### Apply (bot → module)
 
-A new action type `kingdom` with `ops`: a list of `{path, delta}` or `{op: 'addModifier', modifier}` or `{op: 'endTurn'}` / `{op: 'collect', rp, commodities}`.
+A new action type `kingdom` with `ops`: a list of `{path, delta}`, `{path, set}`, `{op: 'addModifier', modifier}` or `{op: 'endTurn'}`.
 
 The module:
 1. reads a fresh `deepClone` of the flag;
@@ -112,7 +114,8 @@ The module:
 
 1. **Effects outside the whitelist.**
    - The whitelist also gets `creativeSolutions`, `supernaturalSolutions` and `turnsWithoutEvent` (plain integers).
-   - `@…RolledResourceDice` maps to `resourceDice.now`, or `.next` when the token has `NextTurn`.
+   - `@…RolledResourceDice` rolls that many resource dice (the kingdom's die) and adds the total to `resourcePoints.now`, or `.next` when the token has `NextTurn`.
+   - The turn steps queue plain path ops (`{path, delta}` / `{path, set}`) and `{op: 'endTurn'}`; there is no `{op: 'collect'}`.
    - Ongoing-event tokens and XP are shown as **"apply in Foundry"** notes in the GM DM, with no button. We never write into arrays except `modifiers`.
 2. **`@gainMultiple…` tokens** (scaled by an amount the player chooses): v1 shows them as "apply in Foundry" notes.
 3. **Upkeep.**
