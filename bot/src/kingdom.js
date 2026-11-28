@@ -1,0 +1,225 @@
+// Pure kingdom-turn logic for the PF2e Kingmaker Tools snapshot (see scripts/lib/kingdom.js).
+import { rollFormula } from './dice.js';
+import { judge, penalty } from './rules.js';
+
+export const DEGREE_KEYS = ['criticalFailure', 'failure', 'success', 'criticalSuccess'];
+
+const both = (path) => ({ now: path, next: path });
+const commodity = (name) => ({ now: `commodities.now.${name}`, next: `commodities.next.${name}` });
+const ruin = (name) => both(`ruin.${name}.value`);
+
+/** Kingmaker token resource -> flag path to change this turn (now) or next turn (next). */
+export const RESOURCE_PATHS = {
+  Unrest: both('unrest'),
+  Decay: ruin('decay'),
+  Corruption: ruin('corruption'),
+  Crime: ruin('crime'),
+  Strife: ruin('strife'),
+  ResourcePoints: { now: 'resourcePoints.now', next: 'resourcePoints.next' },
+  ResourceDice: { now: 'resourceDice.now', next: 'resourceDice.next' },
+  Fame: { now: 'fame.now', next: 'fame.next' },
+  Infamy: { now: 'fame.now', next: 'fame.next' },
+  Food: commodity('food'),
+  Lumber: commodity('lumber'),
+  Luxuries: commodity('luxuries'),
+  Ore: commodity('ore'),
+  Stone: commodity('stone'),
+  CreativeSolution: both('creativeSolutions'),
+  CreativeSolutions: both('creativeSolutions'),
+  SupernaturalSolution: both('supernaturalSolutions'),
+  SupernaturalSolutions: both('supernaturalSolutions'),
+};
+
+const SHORT = { ResourcePoints: 'RP', ResourceDice: 'RD', CreativeSolution: 'Creative Solution', SupernaturalSolution: 'Supernatural Solution' };
+const words = (s) => s.replace(/([a-z])([A-Z])/g, '$1 $2');
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const resourceName = (r) => SHORT[r] ?? words(r);
+const num = (value) => ({ type: 'number', value: Math.abs(value), sign: value < 0 ? -1 : 1 });
+const find = (kingdom, id) => (kingdom.activities ?? []).find((a) => a.id === id);
+
+export function activityChoices(kingdom, query = '') {
+  const q = String(query ?? '').trim().toLowerCase();
+  return (kingdom.activities ?? [])
+    .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
+    .slice(0, 25)
+    .map((a) => ({ name: a.title, value: a.id }));
+}
+
+export function skillChoices(kingdom, activityId) {
+  const act = find(kingdom, activityId);
+  if (!act) return [];
+  return Object.entries(act.skills ?? {})
+    .filter(([skill, min]) => kingdom.skills?.[skill] && kingdom.skills[skill].rank >= min)
+    .map(([skill]) => ({ name: `${cap(skill)} (${penalty(kingdom.skills[skill].mod)})`, value: skill }));
+}
+
+function resolveDc(act, kingdom, groupIndex) {
+  if (typeof act.dc === 'number') return act.dc;
+  const adjust = act.dcAdjustment ?? 0;
+  if (act.dc === 'negotiation' || act.dc === 'negotiationOrControl') {
+    const group = groupIndex === null || groupIndex === undefined ? null : kingdom.groups?.[groupIndex];
+    if (!group) return null;
+    const base = act.dc === 'negotiation' ? group.negotiationDC : Math.max(kingdom.controlDC ?? 0, group.negotiationDC);
+    return base + adjust;
+  }
+  return null;
+}
+
+export function kingdomRoll(kingdom, activityId, skill, { modifier = 0, groupIndex = null, rng = Math.random } = {}) {
+  const act = find(kingdom, activityId);
+  if (!act) throw new Error('bad-activity');
+  const sk = kingdom.skills?.[skill];
+  if (!sk && !(skill in (act.skills ?? {}))) throw new Error('bad-skill');
+  const extra = Number(modifier) || 0;
+  const mod = (sk?.mod ?? 0) + (act.mods?.[skill] ?? 0) + extra;
+  const d20 = rollFormula('1d20', rng);
+  const natural = d20.terms[0].results[0];
+  const partial = {
+    kind: 'kingdom',
+    rule: 'pf2e-degrees',
+    key: `kingdom:${act.id}:${skill}`,
+    label: `${act.title} (${cap(skill)})`,
+    activityId: act.id,
+    skill,
+    mod,
+    natural,
+    total: natural + mod,
+    formula: `1d20${mod ? (mod < 0 ? `-${Math.abs(mod)}` : `+${mod}`) : ''}`,
+    terms: [d20.terms[0], num(mod)],
+    modifier: extra,
+    fortune: Boolean(act.fortune),
+    oncePerRound: Boolean(act.oncePerRound),
+    outcomes: act.outcomes,
+    needs: 'dc',
+  };
+  if (natural === 20) partial.publicResult = 'Natural 20!';
+  else if (natural === 1) partial.publicResult = 'Natural 1!';
+  const dc = resolveDc(act, kingdom, groupIndex);
+  if (dc !== null) {
+    Object.assign(partial, { dc, presetDc: true, needs: null }, judge(partial, dc));
+  }
+  return partial;
+}
+
+/** The effects an outcome applies: its parsed token effects, then its modifiers as addModifier ops. */
+export function effectsOf(roll) {
+  if (roll.effects) return roll.effects;
+  const outcome = roll.outcomes?.[DEGREE_KEYS[roll.degree]];
+  if (!outcome) return [];
+  return [
+    ...(outcome.effects ?? []),
+    ...(outcome.modifiers ?? []).map(({ modifier, label }) => ({ label, ops: [{ op: 'addModifier', modifier }] })),
+  ];
+}
+
+const rollAmount = (amount, rng) => (typeof amount === 'number' ? amount : rollFormula(String(amount), rng).total);
+
+/** Turn an effect into concrete ops (rolling dice amounts) and a display label. */
+export function effectOps(effect, kingdom, rng = Math.random) {
+  if (effect.manual) throw new Error('manual-effect');
+  if (effect.ops) return { ops: effect.ops, label: effect.label };
+  const sign = effect.sign === -1 ? -1 : 1;
+  const verb = sign > 0 ? 'gain' : 'lose';
+  const when = effect.nextTurn ? 'next' : 'now';
+
+  if (effect.resource === 'RolledResourceDice') {
+    const count = rollAmount(effect.amount, rng);
+    const roll = rollFormula(`${count}${kingdom.resourceDie}`, rng);
+    return {
+      ops: [{ path: `resourcePoints.${when}`, delta: sign * roll.total }],
+      label: `${verb} ${count} resource ${count === 1 ? 'die' : 'dice'} → ${roll.total} RP`,
+    };
+  }
+  const paths = RESOURCE_PATHS[effect.resource];
+  if (!paths) throw new Error('manual-effect');
+  const total = rollAmount(effect.amount, rng);
+  const dice = typeof effect.amount !== 'number';
+  const label = `${verb} ${effect.amount} ${resourceName(effect.resource)}${effect.nextTurn ? ' next turn' : ''}${dice ? ` → ${total}` : ''}`;
+  return { ops: [{ path: paths[when], delta: sign * total }], label };
+}
+
+export function statusLines(kingdom) {
+  const rd = kingdom.resourceDice ?? {};
+  const c = kingdom.commodities ?? {};
+  const consumption = (kingdom.consumption?.now ?? 0) + (kingdom.consumption?.armies ?? 0);
+  return [
+    `${kingdom.name ?? 'Kingdom'} · level ${kingdom.level} · size ${kingdom.size ?? 0} · Control DC ${kingdom.controlDC}`,
+    `Unrest ${kingdom.unrest} · Fame ${kingdom.fame?.now ?? 0}`,
+    `Resource Points ${kingdom.resourcePoints?.now ?? 0} (next ${kingdom.resourcePoints?.next ?? 0}) · Resource Dice ${rd.now ?? 0} (next ${rd.next ?? 0})`,
+    `Food ${c.food ?? 0} / ${consumption} consumed · Lumber ${c.lumber ?? 0} · Luxuries ${c.luxuries ?? 0} · Ore ${c.ore ?? 0} · Stone ${c.stone ?? 0}`,
+    `Ruin: Corruption ${kingdom.ruin?.corruption?.value ?? 0}, Crime ${kingdom.ruin?.crime?.value ?? 0}, Decay ${kingdom.ruin?.decay?.value ?? 0}, Strife ${kingdom.ruin?.strife?.value ?? 0}`,
+  ];
+}
+
+const WORKSITE_ORDER = ['food', 'lumber', 'luxuries', 'ore', 'stone'];
+
+export function collectPartial(kingdom, rng = Math.random) {
+  const count = kingdom.resourceDiceCount ?? 0;
+  const roll = rollFormula(`${count}${kingdom.resourceDie}`, rng);
+  const ops = [{ path: 'resourcePoints.now', delta: roll.total }];
+  const gained = [];
+  for (const name of WORKSITE_ORDER) {
+    const qty = kingdom.worksites?.[name] ?? 0;
+    if (qty > 0) {
+      ops.push({ path: `commodities.now.${name}`, delta: qty });
+      gained.push(`${qty} ${name}`);
+    }
+  }
+  ops.push({ path: 'resourceDice.now', set: 0 });
+  return {
+    kind: 'kingdom-collect',
+    rule: 'total',
+    key: 'kingdom:collect',
+    label: 'Collect Resources',
+    formula: `${count}${kingdom.resourceDie}`,
+    terms: roll.terms,
+    total: roll.total,
+    needs: null,
+    effects: [{ label: `gain ${roll.total} RP${gained.length ? `, ${gained.join(', ')}` : ''}`, ops }],
+  };
+}
+
+export function upkeepPartial(kingdom) {
+  const effects = [];
+  const increase = kingdom.unrestIncrease?.total ?? 0;
+  if (increase > 0) effects.push({ resource: 'Unrest', amount: increase, sign: 1, nextTurn: false, label: `gain ${increase} Unrest (unrest increase)` });
+  const food = kingdom.commodities?.food ?? 0;
+  const needed = (kingdom.consumption?.now ?? 0) + (kingdom.consumption?.armies ?? 0);
+  const pay = Math.min(food, needed);
+  if (pay > 0) effects.push({ label: `pay ${pay} Food`, ops: [{ path: 'commodities.now.food', delta: -pay }] });
+  if (needed > food) effects.push({ resource: 'Unrest', amount: '1d4', sign: 1, nextTurn: false, label: 'food shortfall: gain 1d4 Unrest' });
+  return { kind: 'kingdom-upkeep', rule: 'info', key: 'kingdom:upkeep', label: 'Pay Consumption', needs: null, effects };
+}
+
+export function eventPartial(kingdom, rng = Math.random) {
+  const d20 = rollFormula('1d20', rng);
+  const natural = d20.terms[0].results[0];
+  const dc = kingdom.eventDC;
+  const base = {
+    kind: 'kingdom-event',
+    rule: 'flat',
+    key: 'kingdom:event',
+    label: 'Kingdom Event',
+    natural,
+    total: natural,
+    dc,
+    formula: '1d20',
+    terms: d20.terms,
+    needs: null,
+  };
+  if (natural < dc) {
+    return { ...base, publicResult: `No event (${natural} vs DC ${dc})`, effects: [{ label: 'no event', ops: [{ path: 'turnsWithoutEvent', delta: 1 }] }] };
+  }
+  const events = kingdom.events ?? [];
+  const event = events.length ? events[Math.floor(rng() * events.length)] : null;
+  return {
+    ...base,
+    publicResult: `Event! (${natural} vs DC ${dc})`,
+    ...(event ? { event } : {}),
+    effects: [{ label: event ? `event: ${event.name ?? event.title ?? ''}`.trim() : 'event', ops: [{ path: 'turnsWithoutEvent', set: 0 }] }],
+  };
+}
+
+export function endTurnPartial() {
+  return { kind: 'kingdom-endturn', rule: 'info', key: 'kingdom:endturn', label: 'End Turn', needs: null, effects: [{ label: 'End the turn', ops: [{ op: 'endTurn' }] }] };
+}

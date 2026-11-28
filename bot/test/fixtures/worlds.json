@@ -300,7 +300,263 @@
         "sceneId": "s1",
         "rollables": []
       }
-    ]
+    ],
+    "kingdom": {
+      "name": "Testland",
+      "level": 5,
+      "controlDC": 22,
+      "size": 10,
+      "unrest": 2,
+      "fame": {
+        "now": 1,
+        "next": 0,
+        "type": "famous"
+      },
+      "resourcePoints": {
+        "now": 3,
+        "next": 0
+      },
+      "resourceDice": {
+        "now": 0,
+        "next": 0
+      },
+      "resourceDie": "d8",
+      "resourceDiceCount": 9,
+      "consumption": {
+        "armies": 0,
+        "now": 3,
+        "next": 0
+      },
+      "commodities": {
+        "food": 2,
+        "lumber": 0,
+        "luxuries": 0,
+        "ore": 0,
+        "stone": 0
+      },
+      "storage": 8,
+      "worksites": {
+        "food": 1,
+        "lumber": 0,
+        "luxuries": 0,
+        "ore": 0,
+        "stone": 0
+      },
+      "ruin": {
+        "corruption": {
+          "value": 0,
+          "threshold": 10,
+          "penalty": 0
+        },
+        "crime": {
+          "value": 0,
+          "threshold": 10,
+          "penalty": 0
+        },
+        "decay": {
+          "value": 0,
+          "threshold": 10,
+          "penalty": 0
+        },
+        "strife": {
+          "value": 0,
+          "threshold": 10,
+          "penalty": 0
+        }
+      },
+      "leaders": {},
+      "skills": {
+        "trade": {
+          "mod": 5,
+          "rank": 1,
+          "ability": "economy",
+          "breakdown": []
+        },
+        "politics": {
+          "mod": -2,
+          "rank": 0,
+          "ability": "loyalty",
+          "breakdown": []
+        }
+      },
+      "skipped": [],
+      "groups": [
+        {
+          "name": "Pitax",
+          "negotiationDC": 25
+        }
+      ],
+      "eventDC": 16,
+      "unrestIncrease": {
+        "total": 1,
+        "parts": [
+          {
+            "label": "At war",
+            "value": 1
+          }
+        ],
+        "unknown": []
+      },
+      "creativeSolutions": 0,
+      "supernaturalSolutions": 0,
+      "turnsWithoutEvent": 0,
+      "activities": [
+        {
+          "id": "collect-taxes",
+          "title": "Collect Taxes",
+          "phase": "commerce",
+          "fortune": false,
+          "oncePerRound": false,
+          "skills": {
+            "trade": 1
+          },
+          "dc": 22,
+          "dcAdjustment": 0,
+          "mods": {},
+          "outcomes": {
+            "criticalSuccess": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "success": {
+              "text": "Unrest decreases by 1.",
+              "effects": [
+                {
+                  "resource": "Unrest",
+                  "amount": 1,
+                  "sign": -1,
+                  "nextTurn": false,
+                  "label": "lose 1 Unrest"
+                }
+              ],
+              "modifiers": []
+            },
+            "failure": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "criticalFailure": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            }
+          }
+        },
+        {
+          "id": "request-foreign-aid",
+          "title": "Request Foreign Aid",
+          "phase": "leadership",
+          "fortune": false,
+          "oncePerRound": false,
+          "skills": {
+            "statecraft": 1
+          },
+          "dc": "negotiation",
+          "dcAdjustment": 0,
+          "mods": {},
+          "outcomes": {
+            "criticalSuccess": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "success": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "failure": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "criticalFailure": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            }
+          }
+        },
+        {
+          "id": "celebrate-holiday",
+          "title": "Celebrate Holiday",
+          "phase": "civic",
+          "fortune": true,
+          "oncePerRound": false,
+          "skills": {
+            "folklore": 0
+          },
+          "dc": "custom",
+          "dcAdjustment": 0,
+          "mods": {},
+          "outcomes": {
+            "criticalSuccess": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "success": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "failure": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "criticalFailure": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            }
+          }
+        },
+        {
+          "id": "diplomatic-overture",
+          "title": "Diplomatic Overture",
+          "phase": "leadership",
+          "fortune": false,
+          "oncePerRound": false,
+          "skills": {
+            "politics": 0
+          },
+          "dc": "negotiationOrControl",
+          "dcAdjustment": 2,
+          "mods": {},
+          "outcomes": {
+            "criticalSuccess": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "success": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "failure": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            },
+            "criticalFailure": {
+              "text": "",
+              "effects": [],
+              "modifiers": []
+            }
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "Bandit Activity",
+          "text": "Bandits raid the roads."
+        }
+      ]
+    }
   },
   {
     "version": 2,
