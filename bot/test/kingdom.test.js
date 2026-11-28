@@ -244,3 +244,26 @@ test("eventRoll refuses a skill the stage doesn't allow, an unknown event or sta
   assert.throws(() => eventRoll(K, 'nope', 'trade', { rng }), /bad-event/);
   assert.throws(() => eventRoll(K, 'bandit-activity', 'trade', { stage: 5, rng }), /bad-stage/);
 });
+
+test('kingdomRoll carries the activity costs; effectsOf lists them first, tagged cost', () => {
+  const cost = { resource: 'ResourcePoints', amount: 1, sign: -1, nextTurn: false, label: 'lose 1 RP' };
+  const k = { ...K, activities: [{ ...K.activities[0], costs: [cost] }] };
+  const r = kingdomRoll(k, 'collect-taxes', 'trade', { modifier: 7, rng });
+  assert.deepEqual(r.costs, [cost]);
+  assert.deepEqual(effectsOf(r).map((e) => [e.label, !!e.cost]), [['lose 1 RP', true], ['lose 1 Unrest', false]]);
+  // costs come first whatever the degree, so their indices never move
+  assert.deepEqual(effectsOf({ ...r, degree: undefined }).map((e) => e.label), ['lose 1 RP']);
+  assert.equal(kingdomRoll(K, 'collect-taxes', 'trade', { rng }).costs, undefined);
+});
+
+test('effectOps: a rolled RD gain that also raises Crime by as much', () => {
+  const done = effectOps({ resource: 'RolledResourceDice', amount: 1, sign: 1, nextTurn: false, also: 'Crime', label: 'x' }, K, rng);
+  assert.deepEqual(done.ops, [{ path: 'resourcePoints.now', delta: 5 }, { path: 'ruin.crime.value', delta: 5 }]);
+  assert.equal(done.label, 'gain 1 resource die → 5 RP and 5 Crime');
+});
+
+test('effectsOf: an event check keeps the choice groups of its stage outcome', () => {
+  const effects = [{ resource: 'Crime', amount: 1, sign: 1, label: 'a', choice: { group: 1, option: 1 } }, { resource: 'Unrest', amount: 1, sign: 1, label: 'b', choice: { group: 1, option: 2 } }];
+  const roll = { kind: 'kingdom-eventcheck', degree: 1, outcomes: { failure: { effects, modifiers: [] } } };
+  assert.deepEqual(effectsOf(roll).map((e) => e.choice.option), [1, 2]);
+});

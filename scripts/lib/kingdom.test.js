@@ -595,7 +595,7 @@ test('buildKingdom: the ruler bonus comes from any settlement and the active set
   const c = S([palace], { sceneId: 'c', name: 'Cap', type: 'capital' });
   const b = build(makeK(), withSettlements([a, c], a, c));
   assert.deepEqual(b.leaderMods, { ruler: 3 });
-  assert.deepEqual(b.settlement, { name: 'Alpha', type: 'settlement' });
+  assert.deepEqual(b.settlement, { name: 'Alpha', type: 'settlement', sceneId: 'a' });
   const none = build(makeK());
   assert.deepEqual(none.leaderMods, { ruler: 0 });
   assert.equal(none.settlement, null);
@@ -720,4 +720,78 @@ test('buildKingdom: an ongoing plague globalModifiers affect the skill mods of c
   const K = { ...makeK(), unrest: 0, modifiers: [], ongoingEvents: [{ id: 'plague', stage: 0, settlementSceneId: 'A' }] };
   const other = buildKingdom(K, [activity('x', { phase: 'commerce' })], { localize, events: kingdomEvents(K, REAL_EVENTS, localize), settlements: at });
   assert.equal(other.activities[0].mods.trade ?? 0, base.trade ?? 0);
+});
+
+// ---------------------------------------------------------------- costs and choose-one options (v2)
+
+// real Kingmaker Tools en.json strings
+const CAPITAL_INVESTMENT_CRIT_FAIL = '<p>Your investment is embezzled, lost, or otherwise misappropriated. Choose one of the following: either @gain1RolledResourceDice and also increase your Crime by an equal amount, or gain 0 RP and @gain1Crime</p>';
+const WORK_SITE_DESCRIPTION = '<p>Your hire a crew of workers to travel to a hex that contains Lumber, Ore, or Stone to be harvested. Spend RP as determined by the hex’s most inhospitable terrain:</p>\n<ul>\n <li><b>Mountains</b>: @lose12ResourcePoints</li>\n <li><b>Swamps</b>: @lose8ResourcePoints</li>\n <li><b>Forests</b>: @lose4ResourcePoints</li>\n <li><b>Hills</b>: @lose2ResourcePoints</li>\n <li><b>Plains</b>: @lose1ResourcePoints</li>\n</ul>\n<p>Then attempt a basic check. Lumber camps can be established in any hex that contains a significant amount of forest terrain. Mines and quarries can be established in any hex that contains a significant amount of hill or mountain terrain.</p>';
+const CLAIM_HEX_DESCRIPTION = '<p>Your surveyors fully explore the hex and attempt to add it into your kingdom’s domain. @lose1ResourcePoints and then attempt a basic Exploration, Intrigue, Magic, or Wilderness check.</p>';
+const QUELL_UNREST_CRIT_FAIL = '<p>You not only fail to reduce Unrest, but actually incite further anger among the citizenry. Choose one of the following: @gain1d4Unrest or increase two Ruins of your choice by 1</p>\n<ul>\n <li>@gain1Corruption</li>\n <li>@gain1Crime</li>\n <li>@gain1Decay</li>\n <li>@gain1Strife</li>\n</ul>';
+const COLLECT_TAXES_CRIT_FAIL = "<p>Your tax collectors encounter resistance from the citizens and their attempts to gather taxes are rebuffed. While the tax collectors still manage to gather enough taxes to support essential government, they have angered the kingdom's citizens and encouraged rebellious acts. @gain2Unrest, and choose one Ruin to increase by 1</p>\n<ul>\n <li>@gain1Corruption</li>\n <li>@gain1Crime</li>\n <li>@gain1Decay</li>\n <li>@gain1Strife</li>\n</ul>";
+// abridged: the real text has a longer first part
+const DECADENT_FEASTS_DESCRIPTION = '<p>In order to distract the populace, you arrange for decadent feasts for the people. @lose1d8Food and @lose1Luxuries, then attempt a basic Agriculture or Trade check to determine how effective the feasts are.</p>';
+const COLLECT_TAXES_DESCRIPTION = '<p>Tax collectors travel through the lands to collect funds for the betterment of the kingdom. Attempt a basic check. If you don’t attempt to Collect Taxes, you can instead attempt a @Check[dc:11|type:flat]; on a success, @lose1Unrest.</p>';
+
+test('parseEffects: Capital Investment critical failure splits into two options', () => {
+  const r = parseEffects(CAPITAL_INVESTMENT_CRIT_FAIL);
+  assert.deepEqual(r.effects, [
+    { resource: 'RolledResourceDice', amount: 1, sign: 1, nextTurn: false, also: 'Crime', label: 'gain 1 rolled RD and as much Crime', choice: { group: 1, option: 1 } },
+    { resource: 'Crime', amount: 1, sign: 1, nextTurn: false, label: 'gain 1 Crime', choice: { group: 1, option: 2 } },
+  ]);
+  assert.equal(r.possibleChoice, undefined);
+});
+
+test('parseEffects: a "choose one" that does not split cleanly is a possible choice, effects stay independent', () => {
+  const r = parseEffects(QUELL_UNREST_CRIT_FAIL);
+  assert.equal(r.possibleChoice, true);
+  assert.deepEqual(r.effects.map((e) => e.label), ['gain 1d4 Unrest', 'gain 1 Corruption', 'gain 1 Crime', 'gain 1 Decay', 'gain 1 Strife']);
+  assert.ok(r.effects.every((e) => !e.choice));
+  const taxes = parseEffects(COLLECT_TAXES_CRIT_FAIL);
+  assert.equal(taxes.possibleChoice, true);
+  assert.ok(taxes.effects.every((e) => !e.choice));
+  // "choose one" with no effect after it: nothing to warn about
+  assert.equal(parseEffects('@gain2Unrest, and choose one Ruin to increase by 1').possibleChoice, undefined);
+});
+
+test('buildKingdom: Establish Work Site costs are one choice group, one option per terrain', () => {
+  const loc = (k) => (k === 'activities.establish-work-site-mine.description' ? WORK_SITE_DESCRIPTION : `L:${k}`);
+  const act = activity('establish-work-site-mine', { description: 'activities.establish-work-site-mine.description' });
+  const costs = buildKingdom(makeK(), [act], { localize: loc, events: [] }).activities[0].costs;
+  const terrains = ['Mountains', 'Swamps', 'Forests', 'Hills', 'Plains'];
+  assert.deepEqual(costs, [12, 8, 4, 2, 1].map((amount, n) => ({
+    resource: 'ResourcePoints', amount, sign: -1, nextTurn: false, label: `lose ${amount} RP`, situation: terrains[n], choice: { group: 0, option: n + 1 },
+  })));
+});
+
+test('buildKingdom: Claim Hex has a single cost and no group; no description, no costs', () => {
+  const loc = (k) => (k === 'activities.claim-hex.description' ? CLAIM_HEX_DESCRIPTION : `L:${k}`);
+  const b = buildKingdom(makeK(), [activity('claim-hex', { description: 'activities.claim-hex.description' }), activity('plain')], { localize: loc, events: [] });
+  assert.deepEqual(b.activities[0].costs, [{ resource: 'ResourcePoints', amount: 1, sign: -1, nextTurn: false, label: 'lose 1 RP' }]);
+  assert.deepEqual(b.activities[1].costs, []);
+});
+
+test('buildKingdom: costs joined by "and" are paid together; "on a success" tokens are not costs; homebrew text is used as is', () => {
+  const K = makeK();
+  K.homebrewActivities = [activity('feasts', { title: 'Feasts', description: DECADENT_FEASTS_DESCRIPTION }), activity('taxes', { title: 'Taxes', description: COLLECT_TAXES_DESCRIPTION })];
+  const b = buildKingdom(K, [], { localize, events: [] });
+  const feasts = b.activities.find((a) => a.id === 'feasts').costs;
+  assert.deepEqual(feasts.map((c) => [c.label, c.choice]), [['lose 1d8 Food', undefined], ['lose 1 Luxuries', undefined]]);
+  assert.deepEqual(b.activities.find((a) => a.id === 'taxes').costs, []);
+});
+
+test('buildKingdom: outcomes carry possibleChoice; event stages get choice groups too', () => {
+  const loc = (k) => (k === 'activities.q.criticalFailure.msg' ? QUELL_UNREST_CRIT_FAIL : `L:${k}`);
+  const o = buildKingdom(makeK(), [activity('q', { criticalFailure: { msg: 'activities.q.criticalFailure.msg' } })], { localize: loc, events: [] }).activities[0].outcomes;
+  assert.equal(o.criticalFailure.possibleChoice, true);
+  assert.equal(o.success.possibleChoice, undefined);
+  const K = { homebrewKingdomEvents: [{ id: 'h', name: 'H', description: 'd', stages: [{ skills: ['trade'], failure: { msg: CAPITAL_INVESTMENT_CRIT_FAIL } }] }] };
+  const fx = kingdomEvents(K, [], localize)[0].stages[0].outcomes.failure.effects;
+  assert.deepEqual(fx.map((e) => e.choice), [{ group: 1, option: 1 }, { group: 1, option: 2 }]);
+});
+
+test('buildKingdom: the settlement carries its scene id', () => {
+  const a = S([], { sceneId: 'scene-a', name: 'Alpha' });
+  assert.deepEqual(build(makeK(), withSettlements([a], a)).settlement, { name: 'Alpha', type: 'settlement', sceneId: 'scene-a' });
 });

@@ -784,7 +784,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   const buttonHandlers = {
-    ...kingdom.buttons, // kapply, kapplyall, kfame, kevadd, kevping, kevstage, kevresolve
+    ...kingdom.buttons, // kapply, kapplyall, kopt, kfame, kevadd, kevping, kevstage, kevresolve
 
     // Optional 3rd part: a pre-picked damage situation ("base" or a variant index) from a target.
     dmg: (i, id, choice) => rollDamage(i, id, false, parseChoice(choice)),

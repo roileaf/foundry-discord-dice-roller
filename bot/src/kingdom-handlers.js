@@ -1,10 +1,10 @@
-// /kingdom command, its GM buttons (Apply effects, Fame reroll, event ping / ongoing / stage / resolve) and Foundry acks for kingdom actions.
-import { activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps, statusLines, notAppliedText, collectPartial, upkeepPartial, eventPartial, endTurnPartial, eventRoll, eventSkillChoices, eventTitle, eventCheckSteps } from './kingdom.js';
+// /kingdom command, its GM buttons (Apply effects, choose an option, Fame reroll, event ping / ongoing / stage / resolve) and Foundry acks for kingdom actions.
+import { activityChoices, skillChoices, kingdomRoll, effectsOf, effectOps, statusLines, notAppliedText, collectPartial, upkeepPartial, eventPartial, endTurnPartial, eventRoll, eventSkillChoices, eventTitle, eventCheckSteps, manualEffect, chosenOption, applicableEffects } from './kingdom.js';
 import { judge } from './rules.js';
-import { manualEffect } from './embeds.js';
 
 const NO_KINGDOM = 'No kingdom synced for this campaign. The GM needs Kingmaker Tools active and **Sync the Kingmaker kingdom** on, then open the world.';
 const STALE_EVENT = "That event isn't ongoing anymore.";
+const ANOTHER_OPTION = 'Another option was chosen.';
 const QUEUED = 'Queued — Foundry applies it within a minute while the world is open in your GM browser.';
 const TURN_STEPS = { collect: collectPartial, upkeep: upkeepPartial, event: eventPartial, endturn: endTurnPartial };
 
@@ -231,11 +231,14 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     return roll;
   }
 
-  /** Queue the effects at `indices` for Foundry and mark them queued with their rolled labels. */
-  async function queueEffects(i, roll, indices) {
+  /**
+   * Queue the effects at `indices` for Foundry and mark them queued with their rolled labels;
+   * `marks` sets other effects' states (an option's "notChosen" / "chosen").
+   */
+  async function queueEffects(i, roll, indices, marks = {}) {
     const kingdom = kingdomOf(roll.worldId);
     const effects = effectsOf(roll);
-    const states = effects.map((_, idx) => roll.effectStates?.[idx] ?? null);
+    const states = effects.map((_, idx) => marks[idx] ?? roll.effectStates?.[idx] ?? null);
     for (const idx of indices) {
       let done;
       try {
@@ -248,7 +251,8 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
       states[idx] = { state: 'queued', label: done.label };
     }
     const updated = await store.updateRoll(roll.id, { effectStates: states });
-    await i.reply({ content: indices.length > 1 ? `${indices.length} effects queued — Foundry applies them within a minute while the world is open in your GM browser.` : QUEUED, flags: ephemeral });
+    const content = !indices.length ? 'Option chosen — apply it in Foundry.' : indices.length > 1 ? `${indices.length} effects queued — Foundry applies them within a minute while the world is open in your GM browser.` : QUEUED;
+    await i.reply({ content, flags: ephemeral });
     await refreshGmDms(updated);
   }
 
@@ -282,8 +286,14 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
       if (!isGm(i.user.id)) fail('not-gm');
       const roll = kingdomRollOf(id);
       const idx = Number(extra);
-      const effect = effectsOf(roll)[idx];
+      const effects = effectsOf(roll);
+      const effect = effects[idx];
       if (!effect) throw new UserError('That effect no longer exists.');
+      if (effect.choice) {
+        const chosen = chosenOption(effects, roll.effectStates, effect.choice.group);
+        if (chosen === null) throw new UserError('Pick one of the options.');
+        if (chosen !== effect.choice.option) throw new UserError(ANOTHER_OPTION);
+      }
       if (manualEffect(effect)) throw new UserError('That effect has to be applied in Foundry.');
       if (sentToFoundry(roll.effectStates?.[idx])) throw new UserError('Already sent to Foundry.');
       await queueEffects(i, roll, [idx]);
@@ -292,12 +302,33 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     async kapplyall(i, id) {
       if (!isGm(i.user.id)) fail('not-gm');
       const roll = kingdomRollOf(id);
-      const todo = effectsOf(roll)
-        .map((effect, idx) => ({ effect, idx }))
-        .filter(({ effect, idx }) => !manualEffect(effect) && !sentToFoundry(roll.effectStates?.[idx]))
-        .map(({ idx }) => idx);
+      // choice groups are left to their option buttons
+      const todo = applicableEffects(effectsOf(roll), roll.effectStates);
       if (!todo.length) throw new UserError('Nothing left to apply.');
       await queueEffects(i, roll, todo);
+    },
+
+    /**
+     * Pick option `<group>.<option>` of a choice group: queue its effects, mark the other options not chosen.
+     * Once one is picked, the others are refused.
+     */
+    async kopt(i, id, extra) {
+      if (!isGm(i.user.id)) fail('not-gm');
+      const roll = kingdomRollOf(id);
+      const [group, option] = String(extra ?? '').split('.').map(Number);
+      const effects = effectsOf(roll);
+      const members = effects.map((effect, idx) => ({ effect, idx })).filter(({ effect }) => effect.choice && effect.choice.group === group);
+      if (!members.some(({ effect }) => effect.choice.option === option)) throw new UserError('That option no longer exists.');
+      const chosen = chosenOption(effects, roll.effectStates, group);
+      if (chosen !== null) throw new UserError(chosen === option ? 'Already sent to Foundry.' : ANOTHER_OPTION);
+      const marks = {};
+      const todo = [];
+      for (const { effect, idx } of members) {
+        if (effect.choice.option !== option) marks[idx] = { state: 'notChosen', label: effect.label };
+        else if (manualEffect(effect)) marks[idx] = { state: 'chosen', label: effect.label };
+        else todo.push(idx);
+      }
+      await queueEffects(i, roll, todo, marks);
     },
 
     /** Add the event /kingdom event rolled to the ongoing events (continuous and settlement events). */
@@ -359,7 +390,9 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
       if (old.fortune) throw new UserError(`${old.label} is a fortune activity, so it can't be rerolled.`);
       if (old.rerollOf) throw new UserError("A reroll can't be rerolled.");
       if (old.rerolled) throw new UserError('This roll was already rerolled.');
-      if ((old.effectStates ?? []).some(sentToFoundry)) throw new UserError('Its effects were already sent to Foundry, so it can no longer be rerolled.');
+      // the activity's costs (the first effects) don't count: they stay paid on the new roll
+      const costCount = (old.costs ?? []).length;
+      if ((old.effectStates ?? []).slice(costCount).some(sentToFoundry)) throw new UserError('Its effects were already sent to Foundry, so it can no longer be rerolled.');
       const kingdom = kingdomOf(old.worldId);
       if (!(kingdom.activities ?? []).some((a) => a.id === old.activityId)) throw new UserError("That activity isn't synced anymore.");
       if (!(fameLeft(old.worldId, kingdom) > 0)) throw new UserError('The kingdom has no Fame left.');
@@ -373,7 +406,9 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
         old.dc === null || old.dc === undefined
           ? { ...base, needs: 'dc' }
           : { ...base, dc: old.dc, needs: null, ...(old.presetDc ? { presetDc: true } : {}), ...judge(base, old.dc) };
-      await postRoll(i, { ...partial, rerollOf: id, rerollLabel: 'Fame', ...(old.repeat ? { repeat: true } : {}) },{ worldId: old.worldId, actorId: old.actorId ?? null });
+      const paid = (old.effectStates ?? []).slice(0, costCount);
+      const carry = paid.some(Boolean) && (partial.costs ?? []).length === costCount ? { effectStates: paid } : {};
+      await postRoll(i, { ...partial, rerollOf: id, rerollLabel: 'Fame', ...(old.repeat ? { repeat: true } : {}), ...carry }, { worldId: old.worldId, actorId: old.actorId ?? null });
       try {
         await i.message?.edit({ components: [] });
       } catch (err) {
@@ -416,9 +451,17 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
       if (a.effectIndex === undefined || a.effectIndex === null) return; // e.g. a Fame spend
       const roll = store.getRoll(a.rollId);
       if (!roll) return;
-      const states = [...(roll.effectStates ?? [])];
-      states[a.effectIndex] = { ...(states[a.effectIndex] ?? {}), state: a.state, error: a.error ?? null };
-      await refreshGmDms(await store.updateRoll(a.rollId, { effectStates: states }));
+      const mark = async (r) => {
+        const states = [...(r.effectStates ?? [])];
+        states[a.effectIndex] = { ...(states[a.effectIndex] ?? {}), state: a.state, error: a.error ?? null };
+        await refreshGmDms(await store.updateRoll(r.id, { effectStates: states }));
+      };
+      await mark(roll);
+      // a cost paid before a Fame reroll shows on the reroll too (kfame carried its state over)
+      if (roll.rerolled && a.effectIndex < (roll.costs ?? []).length) {
+        const reroll = store.rollsFor(roll.worldId).find((r) => r.rerollOf === roll.id);
+        if (reroll?.effectStates?.[a.effectIndex]) await mark(reroll);
+      }
     },
   };
 }

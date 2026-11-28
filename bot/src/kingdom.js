@@ -93,6 +93,7 @@ export function kingdomRoll(kingdom, activityId, skill, { modifier = 0, groupInd
     fortune: Boolean(act.fortune),
     oncePerRound: Boolean(act.oncePerRound),
     outcomes: act.outcomes,
+    ...(act.costs?.length ? { costs: act.costs } : {}),
     needs: 'dc',
   };
   if (natural === 20) partial.publicResult = 'Natural 20!';
@@ -104,15 +105,73 @@ export function kingdomRoll(kingdom, activityId, skill, { modifier = 0, groupInd
   return partial;
 }
 
-/** The effects an outcome applies: its parsed token effects, then its modifiers as addModifier ops. */
+/**
+ * The effects of a roll: the activity's costs first (tagged cost, whatever the degree, so their indices
+ * never move), then the outcome's parsed token effects, then its modifiers as addModifier ops.
+ */
 export function effectsOf(roll) {
   if (roll.effects) return roll.effects;
+  const costs = (roll.costs ?? []).map((c) => ({ ...c, cost: true }));
   const outcome = roll.outcomes?.[DEGREE_KEYS[roll.degree]];
-  if (!outcome) return [];
+  if (!outcome) return costs;
   return [
+    ...costs,
     ...(outcome.effects ?? []),
     ...(outcome.modifiers ?? []).map(({ modifier, label }) => ({ label, ops: [{ op: 'addModifier', modifier }] })),
   ];
+}
+
+/** Does the judged outcome say "choose one" without splitting into options? */
+export const possibleChoiceOf = (roll) => !roll.effects && !!roll.outcomes?.[DEGREE_KEYS[roll.degree]]?.possibleChoice;
+
+/** A kingdom effect the bot can't turn into ops: the GM applies it in Foundry. */
+export function manualEffect(effect) {
+  return !!effect.manual || (!effect.ops && effect.resource !== 'RolledResourceDice' && !RESOURCE_PATHS[effect.resource]);
+}
+
+const SENT = ['queued', 'applied'];
+// states that mean an option was picked (a failed effect was still sent; 'chosen' marks a manual one)
+const PICKED = ['queued', 'applied', 'failed', 'chosen'];
+
+/** The choice groups of a roll's effects, in order: [{group, options: [{option, idxs}]}]. */
+export function choiceGroups(effects) {
+  const groups = [];
+  effects.forEach((e, idx) => {
+    if (!e.choice) return;
+    let g = groups.find((x) => x.group === e.choice.group);
+    if (!g) groups.push((g = { group: e.choice.group, options: [] }));
+    let o = g.options.find((x) => x.option === e.choice.option);
+    if (!o) g.options.push((o = { option: e.choice.option, idxs: [] }));
+    o.idxs.push(idx);
+  });
+  return groups;
+}
+
+/** The option picked in a choice group, or null while it is undecided. */
+export function chosenOption(effects, states, group) {
+  const idx = effects.findIndex((e, n) => e.choice?.group === group && PICKED.includes(states?.[n]?.state));
+  return idx < 0 ? null : effects[idx].choice.option;
+}
+
+/**
+ * Indices of the effects Apply / Apply all may queue: not manual, not sent yet, and outside choice groups
+ * (an effect of the picked option only to retry a failed one).
+ */
+export function applicableEffects(effects, states) {
+  return effects
+    .map((effect, idx) => ({ effect, idx, state: states?.[idx]?.state }))
+    .filter(({ effect, state }) => !manualEffect(effect) && !SENT.includes(state) && state !== 'notChosen')
+    .filter(({ effect, state }) => !effect.choice || (state === 'failed' && chosenOption(effects, states, effect.choice.group) === effect.choice.option))
+    .map(({ idx }) => idx);
+}
+
+/** "Cost", "Cost (Mountains)", "Cost option 2", "Option 1" or '' : what an effect line and its button start with. */
+export function effectTag(effect) {
+  const parts = [];
+  if (effect.cost) parts.push('Cost');
+  if (effect.choice && !effect.situation) parts.push(`option ${effect.choice.option}`);
+  if (effect.situation) parts.push(`(${effect.situation})`);
+  return cap(parts.join(' '));
 }
 
 const rollAmount = (amount, rng) => (typeof amount === 'number' ? amount : rollFormula(String(amount), rng).total);
@@ -128,9 +187,11 @@ export function effectOps(effect, kingdom, rng = Math.random) {
   if (effect.resource === 'RolledResourceDice') {
     const count = rollAmount(effect.amount, rng);
     const roll = rollFormula(`${count}${kingdom.resourceDie}`, rng);
+    // "… and also increase your Crime by an equal amount"
+    const also = effect.also ? RESOURCE_PATHS[effect.also] : null;
     return {
-      ops: [{ path: `resourcePoints.${when}`, delta: sign * roll.total }],
-      label: `${verb} ${count} resource ${count === 1 ? 'die' : 'dice'} → ${roll.total} RP`,
+      ops: [{ path: `resourcePoints.${when}`, delta: sign * roll.total }, ...(also ? [{ path: also[when], delta: roll.total }] : [])],
+      label: `${verb} ${count} resource ${count === 1 ? 'die' : 'dice'} → ${roll.total} RP${also ? ` and ${roll.total} ${effect.also}` : ''}`,
     };
   }
   const paths = RESOURCE_PATHS[effect.resource];

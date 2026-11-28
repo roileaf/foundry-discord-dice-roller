@@ -134,7 +134,7 @@ test('settlement scene feeds structure bonuses, consumption, storage and the act
   setup();
   const plain = await (await load()).kingdomSnapshot();
   assert.equal(k.skills.trade.mod, plain.skills.trade.mod + 1);
-  assert.deepEqual(k.settlement, { name: 'Oakvale', type: 'capital' });
+  assert.deepEqual(k.settlement, { name: 'Oakvale', type: 'capital', sceneId: 'S1' });
   assert.equal(k.consumption.settlements, 1);
   assert.equal(k.storage.food, plain.storage.food + 2);
   settle({ scenes: { S1: scene('Oakvale', [tok(market, 0, 0)], [block(0, 0)]) } });
@@ -165,7 +165,7 @@ test('settlement level counts occupied blocks: empty, slowed, unpaid, hidden and
   const k = await kingdomSnapshot();
   // two occupied blocks: level 2 = a town, 2 consumption, minus the two Mills (non-stacking: one counts)
   assert.equal(k.consumption.settlements, 1);
-  assert.deepEqual(k.settlement, { name: 'Town', type: 'settlement' });
+  assert.deepEqual(k.settlement, { name: 'Town', type: 'settlement', sceneId: 'S1' });
 });
 
 test('manual settlement level (or autoCalculate off) uses the stored lots', async () => {

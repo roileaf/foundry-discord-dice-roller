@@ -563,3 +563,160 @@ test('autocomplete: events are the current one plus the ongoing ones; skills fol
   assert.deepEqual(s.calls.responds[0].map((c) => c.value), ['trade', 'politics']);
   assert.match(s.calls.responds[0][0].name, /^Trade \(\+5\)$/);
 });
+
+// --- activity costs and choose-one options ---
+
+const none = { text: '', effects: [], modifiers: [] };
+const fx = (resource, amount, sign, extra = {}) => ({ resource, amount, sign, nextTurn: false, label: `${sign > 0 ? 'gain' : 'lose'} ${amount} ${resource === 'ResourcePoints' ? 'RP' : resource}`, ...extra });
+const critFail = (outcome) => ({ criticalSuccess: none, success: none, failure: none, criticalFailure: { modifiers: [], ...outcome } });
+const act = (id, title, extra) => ({ id, title, phase: 'region', fortune: false, oncePerRound: false, skills: { trade: 0 }, dc: 22, dcAdjustment: 0, mods: {}, costs: [], outcomes: critFail({ text: '', effects: [] }), ...extra });
+const TERRAINS = ['Mountains', 'Swamps', 'Forests', 'Hills', 'Plains'];
+const withChoices = (k) => {
+  k.activities.push(
+    act('capital-investment', 'Capital Investment', {
+      outcomes: critFail({
+        text: 'Choose one of the following: either gain 1 rolled RD and also increase your Crime by an equal amount, or gain 0 RP and gain 1 Crime',
+        effects: [
+          { ...fx('RolledResourceDice', 1, 1), also: 'Crime', label: 'gain 1 rolled RD and as much Crime', choice: { group: 1, option: 1 } },
+          fx('Crime', 1, 1, { choice: { group: 1, option: 2 } }),
+          fx('Unrest', 1, 1),
+        ],
+      }),
+    }),
+    act('establish-work-site-mine', 'Establish Work Site: Mine', {
+      costs: [12, 8, 4, 2, 1].map((n, idx) => fx('ResourcePoints', n, -1, { situation: TERRAINS[idx], choice: { group: 0, option: idx + 1 } })),
+      outcomes: critFail({ text: 'gain 1 Unrest', effects: [fx('Unrest', 1, 1)] }),
+    }),
+    act('claim-hex', 'Claim Hex', { costs: [fx('ResourcePoints', 1, -1)], outcomes: { ...critFail({ effects: [] }), success: { text: 'claimed', effects: [], modifiers: [] } } }),
+    act('quell-unrest', 'Quell Unrest', {
+      outcomes: critFail({ text: 'Choose one of the following: gain 1d4 Unrest or increase two Ruins', effects: [fx('Unrest', '1d4', 1), fx('Corruption', 1, 1)], possibleChoice: true }),
+    }),
+  );
+};
+/** A critical failure (11 + 0 - 20 vs DC 22) of `activity`, rolled by Valeros. */
+const rollCritFail = (activity) => h.onCommand(kingdom(A, 'roll', { activity, skill: 'trade', modifier: -20 }));
+const lastDm = () => dmsTo(GM).at(-1).payload;
+const latest = () => client.edits.at(-1).payload;
+const buttonsOf = (payload) => (payload.components ?? []).flatMap((r) => r.components);
+const effectsField = (payload) => payload.embeds[0].fields.find((f) => f.name === 'Effects').value;
+
+test('a choose-one outcome: one button per option, Apply for the other effects', async () => {
+  await setup({ tweak: withChoices });
+  await rollCritFail('capital-investment');
+  const ids = customIds(lastDm());
+  assert.ok(ids.includes('dr:kopt:1:1.1') && ids.includes('dr:kopt:1:1.2'));
+  assert.ok(ids.includes('dr:kapply:1:2') && ids.includes('dr:kapplyall:1'));
+  assert.ok(!ids.includes('dr:kapply:1:0') && !ids.includes('dr:kapply:1:1'));
+  const labels = buttonsOf(lastDm()).map((b) => b.label);
+  assert.ok(labels.includes('Option 1: gain 1 rolled RD and as much Crime'));
+  assert.ok(labels.includes('Option 2: gain 1 Crime'));
+  assert.match(effectsField(lastDm()), /Option 1: gain 1 rolled RD/);
+});
+
+test('choosing option 2 queues its effects and marks option 1 not chosen; option 1 afterwards is refused', async () => {
+  await setup({ tweak: withChoices });
+  await rollCritFail('capital-investment');
+  const b = btn('dr:kopt:1:1.2', GM);
+  await h.onButton(b);
+  assert.ok(isEphemeral(b.calls.replies[0]));
+  assert.deepEqual(store.pendingActions('kingmaker').map((a) => [a.effectIndex, a.ops]), [[1, [{ path: 'ruin.crime.value', delta: 1 }]]]);
+  const states = store.getRoll(1).effectStates;
+  assert.equal(states[0].state, 'notChosen');
+  assert.equal(states[1].state, 'queued');
+  assert.equal(states[2], null);
+  assert.match(effectsField(latest()), /not chosen/);
+  assert.ok(!customIds(latest()).some((id) => id.startsWith('dr:kopt:')));
+
+  for (const id of ['dr:kopt:1:1.1', 'dr:kapply:1:0']) {
+    const other = btn(id, GM);
+    await h.onButton(other);
+    assert.ok(isEphemeral(other.calls.replies[0]));
+    assert.match(other.calls.replies[0].content, /Another option was chosen/);
+  }
+  const same = btn('dr:kopt:1:1.2', GM);
+  await h.onButton(same);
+  assert.match(same.calls.replies[0].content, /Already sent/);
+  assert.equal(store.pendingActions('kingmaker').length, 1);
+});
+
+test('option 1 rolls the resource die and raises Crime by as much; options are GM only', async () => {
+  await setup({ tweak: withChoices });
+  await rollCritFail('capital-investment');
+  const p = btn('dr:kopt:1:1.1', A);
+  await h.onButton(p);
+  assert.match(p.calls.replies[0].content, /Only GMs/);
+  await h.onButton(btn('dr:kopt:1:1.1', GM));
+  assert.deepEqual(store.pendingActions('kingmaker')[0].ops, [{ path: 'resourcePoints.now', delta: 5 }, { path: 'ruin.crime.value', delta: 5 }]);
+  const bad = btn('dr:kopt:1:1.9', GM);
+  await h.onButton(bad);
+  assert.match(bad.calls.replies[0].content, /no longer exists/);
+});
+
+test('Apply all skips choice groups; Apply on an undecided option asks to pick one', async () => {
+  await setup({ tweak: withChoices });
+  await rollCritFail('capital-investment');
+  const pick = btn('dr:kapply:1:0', GM);
+  await h.onButton(pick);
+  assert.match(pick.calls.replies[0].content, /Pick one of the options/);
+  await h.onButton(btn('dr:kapplyall:1', GM));
+  assert.deepEqual(store.pendingActions('kingmaker').map((a) => a.effectIndex), [2]);
+  const ids = customIds(latest());
+  assert.ok(ids.includes('dr:kopt:1:1.1') && ids.includes('dr:kopt:1:1.2'));
+  assert.ok(!ids.includes('dr:kapplyall:1'));
+  const again = btn('dr:kapplyall:1', GM);
+  await h.onButton(again);
+  assert.match(again.calls.replies[0].content, /Nothing left/);
+});
+
+test('an outcome that may be a choice shows the note and keeps independent Apply buttons', async () => {
+  await setup({ tweak: withChoices });
+  await rollCritFail('quell-unrest');
+  assert.match(effectsField(lastDm()), /check the outcome text: it may be a choice/);
+  const ids = customIds(lastDm());
+  assert.ok(ids.includes('dr:kapply:1:0') && ids.includes('dr:kapply:1:1'));
+  // no note on a clean outcome
+  await rollCritFail('capital-investment');
+  assert.doesNotMatch(effectsField(lastDm()), /may be a choice/);
+});
+
+test('Establish Work Site: one cost button per terrain, within Discord limits; choosing one pays it', async () => {
+  await setup({ tweak: withChoices });
+  await rollCritFail('establish-work-site-mine');
+  const dm = lastDm();
+  assert.deepEqual(customIds(dm).filter((id) => id.startsWith('dr:kopt:')), [1, 2, 3, 4, 5].map((n) => `dr:kopt:1:0.${n}`));
+  assert.ok(buttonsOf(dm).some((b) => b.label === 'Cost (Mountains): lose 12 RP'));
+  assert.ok(customIds(dm).includes('dr:kapply:1:5'));
+  assert.ok(dm.components.length <= 5);
+  for (const r of dm.components) assert.ok(r.components.length <= 5);
+  for (const b of buttonsOf(dm)) {
+    assert.ok(b.label.length <= 80);
+    assert.ok(b.custom_id.length <= 100);
+  }
+  await h.onButton(btn('dr:kopt:1:0.3', GM));
+  assert.deepEqual(store.pendingActions('kingmaker').map((a) => [a.effectIndex, a.ops]), [[2, [{ path: 'resourcePoints.now', delta: -4 }]]]);
+  assert.match(effectsField(latest()), /Cost \(Forests\): lose 4 RP/);
+});
+
+test('Claim Hex: its single cost is a plain Apply; a Fame reroll after paying keeps it paid', async () => {
+  await setup({ tweak: withChoices });
+  await h.onCommand(kingdom(A, 'roll', { activity: 'claim-hex', skill: 'trade', modifier: 20 }));
+  const dm = lastDm();
+  assert.ok(buttonsOf(dm).some((b) => b.custom_id === 'dr:kapply:1:0' && b.label === 'Apply: Cost: lose 1 RP'));
+  await h.onButton(btn('dr:kapply:1:0', GM));
+  const re = btn('dr:kfame:1', A);
+  await h.onButton(re);
+  assert.equal(store.getRoll(2).rerollOf, 1);
+  assert.equal(store.getRoll(2).effectStates[0].state, 'queued');
+  assert.ok(!gmButtons(store.getRoll(2)).flatMap((r) => r.components.map((c) => c.custom_id)).includes('dr:kapply:2:0'));
+  assert.equal(store.pendingActions('kingmaker').filter((a) => a.ops.some((o) => o.path === 'resourcePoints.now')).length, 1);
+  // Foundry's ack of the cost (on the original roll) shows on the reroll too
+  await h.onActionsDone([{ rollId: 1, type: 'kingdom', effectIndex: 0, state: 'applied' }]);
+  assert.equal(store.getRoll(2).effectStates[0].state, 'applied');
+});
+
+test('an event check with a choose-one outcome gets option buttons too', () => {
+  const effects = [fx('Crime', 1, 1, { choice: { group: 1, option: 1 } }), fx('Unrest', 1, 1, { choice: { group: 1, option: 2 } })];
+  const roll = { id: 9, kind: 'kingdom-eventcheck', rule: 'pf2e-degrees', label: 'E', degree: 1, dc: 20, stage: 0, stageCount: 1, outcomes: { failure: { text: '', effects, modifiers: [] } } };
+  const ids = gmButtons(roll).flatMap((r) => r.components.map((c) => c.custom_id));
+  assert.ok(ids.includes('dr:kopt:9:1.1') && ids.includes('dr:kopt:9:1.2'));
+});

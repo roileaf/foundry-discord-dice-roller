@@ -1,5 +1,7 @@
 import { actionEffect, skillAction, conditionName } from './skill-actions.js';
-import { DEGREE_KEYS, RESOURCE_PATHS, effectsOf, eventCheckSteps } from './kingdom.js';
+import { DEGREE_KEYS, effectsOf, eventCheckSteps, manualEffect, possibleChoiceOf, choiceGroups, chosenOption, applicableEffects, effectTag } from './kingdom.js';
+
+export { manualEffect };
 
 const COLOR_NEUTRAL = 0x5865f2; // Discord blurple
 const COLOR_PENDING = 0x4f545c; // grey: GM hasn't judged yet
@@ -164,19 +166,22 @@ export function publicRollEmbed(roll, actor, ageDays, { userName } = {}) {
 
 const isKingdom = (roll) => String(roll.kind ?? '').startsWith('kingdom');
 
-/** A kingdom effect the bot can't turn into ops: the GM applies it in Foundry. */
-export function manualEffect(effect) {
-  return !!effect.manual || (!effect.ops && effect.resource !== 'RolledResourceDice' && !RESOURCE_PATHS[effect.resource]);
-}
-
 const EFFECT_ICONS = { queued: '⏳', applied: '✅', failed: '⚠️' };
+const POSSIBLE_CHOICE = '⚠️ Not split into options — check the outcome text: it may be a choice.';
+
+/** "Cost (Mountains): lose 12 RP": the effect's tag, then its label. */
+const tagged = (effect, label) => {
+  const tag = effectTag(effect);
+  return `${tag ? `${tag}: ` : ''}${label}`;
+};
 
 /** "⏳ lose 1 Unrest" per effect; the rolled label once queued. */
 function effectLine(effect, state) {
-  if (manualEffect(effect)) return `✋ ${effect.label ?? 'effect'} — apply in Foundry`;
+  if (state?.state === 'notChosen') return `✖️ ~~${tagged(effect, effect.label ?? 'effect')}~~ (not chosen)`;
+  if (manualEffect(effect)) return `✋ ${tagged(effect, effect.label ?? 'effect')} — apply in Foundry`;
   const label = state?.label ?? effect.label ?? 'effect';
   const error = state?.state === 'failed' ? `: ${state.error ?? 'failed'}` : '';
-  return `${EFFECT_ICONS[state?.state] ?? '▫️'} ${label}${error}`;
+  return `${EFFECT_ICONS[state?.state] ?? '▫️'} ${tagged(effect, label)}${error}`;
 }
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -222,7 +227,12 @@ function kingdomFields(roll) {
     fields.push({ name: '🏘️ Settlement', value: `${roll.settlement}: structure bonuses included${bonus}.`.slice(0, 1024), inline: false });
   }
   const effects = effectsOf(roll);
-  if (effects.length) fields.push({ name: 'Effects', value: effects.map((e, idx) => effectLine(e, roll.effectStates?.[idx])).join('\n').slice(0, 1024), inline: false });
+  if (effects.length) {
+    const lines = effects.map((e, idx) => effectLine(e, roll.effectStates?.[idx]));
+    // the note goes first so the 1024 cap never cuts it
+    if (possibleChoiceOf(roll)) lines.unshift(POSSIBLE_CHOICE);
+    fields.push({ name: 'Effects', value: lines.join('\n').slice(0, 1024), inline: false });
+  }
   if (roll.repeat) fields.push({ name: '⚠️ Repeat', value: 'This activity was already done this turn.', inline: false });
   if (roll.leaderRoll > 1) {
     const who = `${roll.leader.charAt(0).toUpperCase()}${roll.leader.slice(1)}${roll.leaderName ? ` (${roll.leaderName})` : ''}`;
@@ -231,17 +241,30 @@ function kingdomFields(roll) {
   return fields;
 }
 
-/** Apply buttons for a kingdom roll's pending effects (at most 4), plus Apply all. */
+/**
+ * Kingdom button rows: one per undecided choice group (a button per option, at most 5; costs are group 0,
+ * an outcome's "choose one" group 1), then Apply for the other pending effects (at most 4) plus Apply all.
+ */
 function kingdomButtons(roll) {
   if (!isKingdom(roll)) return [];
-  const pending = effectsOf(roll)
-    .map((effect, idx) => ({ effect, idx }))
-    .filter(({ effect, idx }) => !manualEffect(effect) && !['queued', 'applied'].includes(roll.effectStates?.[idx]?.state));
-  if (!pending.length) return [];
-  return [
-    ...pending.slice(0, 4).map(({ effect, idx }) => button(`dr:kapply:${roll.id}:${idx}`, `Apply: ${effect.label ?? 'effect'}`.slice(0, 80), 3, '👑')),
-    button(`dr:kapplyall:${roll.id}`, 'Apply all', 4, '👑'),
-  ];
+  const effects = effectsOf(roll);
+  const states = roll.effectStates ?? [];
+  const rows = [];
+  for (const { group, options } of choiceGroups(effects)) {
+    if (chosenOption(effects, states, group) !== null) continue;
+    rows.push(options.slice(0, 5).map(({ option, idxs }) => {
+      const label = tagged(effects[idxs[0]], idxs.map((n) => effects[n].label ?? 'effect').join(' + '));
+      return button(`dr:kopt:${roll.id}:${group}.${option}`, label.slice(0, 80), 1, '🔀');
+    }));
+  }
+  const pending = applicableEffects(effects, states);
+  if (pending.length) {
+    rows.push([
+      ...pending.slice(0, 4).map((idx) => button(`dr:kapply:${roll.id}:${idx}`, `Apply: ${tagged(effects[idx], effects[idx].label ?? 'effect')}`.slice(0, 80), 3, '👑')),
+      button(`dr:kapplyall:${roll.id}`, 'Apply all', 4, '👑'),
+    ]);
+  }
+  return rows;
 }
 
 const stepSent = (state) => ['queued', 'applied'].includes(state?.state);
@@ -395,9 +418,9 @@ export function gmButtons(roll) {
       );
     }
   }
-  // Kingdom effects get their own row: up to 5 buttons on top of a possible Reveal.
-  const kingdom = kingdomButtons(roll);
-  return [buttons, kingdom, eventButtons(roll)].filter((b) => b.length).map((b) => row(...b));
+  // Kingdom effects get their own rows (choice groups, then Apply): at most 3, so with the first row and
+  // the event row a message stays within Discord's 5 rows.
+  return [buttons, ...kingdomButtons(roll), eventButtons(roll)].filter((b) => b.length).slice(0, 5).map((b) => row(...b));
 }
 
 export function revealText(roll) {

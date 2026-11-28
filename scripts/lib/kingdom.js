@@ -379,21 +379,94 @@ function stripMarkup(text) {
     .join('\n');
 }
 
-export function parseEffects(text) {
-  const effects = [];
-  const replaced = String(text ?? '').replace(TOKEN, (_, mode, multiple, value, resource, next) => {
-    const isEvent = resource.endsWith('Event');
-    const amount = isEvent ? 1 : /^\d+$/.test(value) ? Number(value) : value;
-    const name = isEvent ? words(resource) : (RESOURCE_LABEL[resource] ?? words(resource));
-    const label = `${mode} ${amount} ${name}${multiple ? ' (multiple)' : ''}${next ? ' next turn' : ''}`;
-    if (isEvent || multiple || resource === 'Xp') {
-      effects.push({ manual: true, label });
-    } else {
-      effects.push({ resource, amount, sign: mode === 'gain' ? 1 : -1, nextTurn: Boolean(next), label });
+// Ruin and Unrest values an "increase your X by an equal amount" can follow a rolled RD gain with.
+const EQUAL_TO = ['Crime', 'Corruption', 'Decay', 'Strife', 'Unrest'];
+const ALSO_EQUAL = /^\s*and also increase your ([A-Za-z]+) by an equal amount/i;
+
+/** One Kingmaker token as an effect (or a manual note), with the label that replaces it in the text. */
+function tokenEffect([, mode, multiple, value, resource, next]) {
+  const isEvent = resource.endsWith('Event');
+  const amount = isEvent ? 1 : /^\d+$/.test(value) ? Number(value) : value;
+  const name = isEvent ? words(resource) : (RESOURCE_LABEL[resource] ?? words(resource));
+  const label = `${mode} ${amount} ${name}${multiple ? ' (multiple)' : ''}${next ? ' next turn' : ''}`;
+  if (isEvent || multiple || resource === 'Xp') return { label, effect: { manual: true, label } };
+  return { label, effect: { resource, amount, sign: mode === 'gain' ? 1 : -1, nextTurn: Boolean(next), label } };
+}
+
+/** The tokens of a raw (HTML) text with their positions. */
+function tokensOf(raw) {
+  return [...raw.matchAll(TOKEN)].map((m) => {
+    const { label, effect } = tokenEffect(m);
+    if (effect.resource === 'RolledResourceDice') {
+      const also = ALSO_EQUAL.exec(raw.slice(m.index + m[0].length))?.[1];
+      const known = EQUAL_TO.find((r) => r.toLowerCase() === also?.toLowerCase());
+      if (known) Object.assign(effect, { also: known, label: `${effect.label} and as much ${known}` });
     }
-    return label;
+    return { index: m.index, end: m.index + m[0].length, label, effect };
   });
-  return { text: stripMarkup(replaced), effects };
+}
+
+/** "either … or …" after "choose one": where each option's text starts and the choice's sentence ends. */
+function eitherOr(raw, from) {
+  const either = /\beither\b/i.exec(raw.slice(from));
+  if (!either) return null;
+  const a = from + either.index + either[0].length;
+  const or = /\bor\b/i.exec(raw.slice(a));
+  if (!or) return null;
+  const b = a + or.index + or[0].length;
+  const stop = /\.(?=\s|<|$)/.exec(raw.slice(b));
+  return { a, b, end: stop ? b + stop.index : raw.length };
+}
+
+// outcome texts number their choice groups from 1; an activity's costs are group 0
+const OUTCOME_GROUP = 1;
+const COST_GROUP = 0;
+
+/**
+ * An outcome text's effects. "Choose one … either A or B" tags the effects of A and B with
+ * choice {group, option}; a "choose one" with effects after it that doesn't split that way sets possibleChoice.
+ */
+export function parseEffects(text) {
+  const raw = String(text ?? '');
+  const tokens = tokensOf(raw);
+  let at = 0;
+  const replaced = raw.replace(TOKEN, () => tokens[at++].label);
+  const result = { text: stripMarkup(replaced), effects: tokens.map((t) => t.effect) };
+  const choose = /choose one/i.exec(raw);
+  const after = choose ? tokens.filter((t) => t.index > choose.index) : [];
+  if (!after.length) return result;
+  const split = eitherOr(raw, choose.index);
+  const first = split ? after.filter((t) => t.index > split.a && t.end <= split.b) : [];
+  const second = split ? after.filter((t) => t.index > split.b && t.end <= split.end) : [];
+  if (!first.length || !second.length) return { ...result, possibleChoice: true };
+  first.forEach((t) => { t.effect.choice = { group: OUTCOME_GROUP, option: 1 }; });
+  second.forEach((t) => { t.effect.choice = { group: OUTCOME_GROUP, option: 2 }; });
+  return result;
+}
+
+const OUTCOME_CLAUSE = /\bon a (?:critical )?(?:success|failure)\b/i;
+
+/**
+ * What an activity's description says it costs: its @lose/@gain tokens, except those of an
+ * "on a success" clause. Tokens joined by "and" are paid together; more than one way to pay makes
+ * them one choice group (group 0), one option each. A list item "<b>Mountains</b>: …" names the option.
+ */
+export function activityCosts(html) {
+  const raw = String(html ?? '');
+  const costs = [];
+  let option = 0;
+  let prev = null;
+  for (const t of tokensOf(raw)) {
+    const before = raw.slice(0, t.index);
+    if (OUTCOME_CLAUSE.test(before.slice(before.lastIndexOf('.') + 1))) continue;
+    if (!prev || !/^\s*and\s*$/i.test(raw.slice(prev.end, t.index))) option += 1;
+    prev = t;
+    const li = before.lastIndexOf('<li');
+    const item = li > before.lastIndexOf('</li') ? /^([^:\n]{1,40}):$/.exec(before.slice(li).replace(/<[^>]*>/g, '').trim())?.[1] : null;
+    costs.push({ ...t.effect, ...(item ? { situation: item.trim() } : {}), option });
+  }
+  const many = option > 1;
+  return costs.map(({ option: n, ...c }) => (many ? { ...c, choice: { group: COST_GROUP, option: n } } : c));
 }
 
 export function outcomeModifiers(mods, localize = (k) => k) {
@@ -421,8 +494,8 @@ const OUTCOMES = ['criticalSuccess', 'success', 'failure', 'criticalFailure'];
 function buildOutcome(result, localize, builtin) {
   if (!result) return { text: '', effects: [], modifiers: [] };
   const raw = result.msg ? (builtin ? localize(result.msg) : result.msg) : '';
-  const { text, effects } = parseEffects(raw);
-  return { text, effects, modifiers: outcomeModifiers(result.modifiers, builtin ? localize : undefined) };
+  const { text, effects, possibleChoice } = parseEffects(raw);
+  return { text, effects, modifiers: outcomeModifiers(result.modifiers, builtin ? localize : undefined), ...(possibleChoice ? { possibleChoice: true } : {}) };
 }
 
 /** Plain text of a localized HTML string, capped for Discord. */
@@ -615,6 +688,7 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
       dcAdjustment: a.dcAdjustment ?? 0,
       mods: activityMods(view, a, base, scoped, env),
       outcomes: Object.fromEntries(OUTCOMES.map((o) => [o, buildOutcome(a[o], localize, builtin)])),
+      costs: a.description ? activityCosts(builtin ? localize(a.description) : a.description) : [],
     });
   }
 
@@ -654,7 +728,7 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
     consumption: consumptionOf(kingdom, realmData, settlementConsumption(all).total),
     commodities: pick(now, ['food', 'lumber', 'luxuries', 'ore', 'stone']),
     storage,
-    settlement: current ? { name: current.name, type: current.type } : null,
+    settlement: current ? { name: current.name, type: current.type, sceneId: current.sceneId ?? null } : null,
     leaderMods: { ruler: rulerBonus(all) },
     worksites: {
       lumber: income(ws.lumberCamps),
