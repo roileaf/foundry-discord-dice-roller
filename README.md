@@ -21,10 +21,10 @@ Works with **Pathfinder 2e, Starfinder 2e, D&D 5e, Draw Steel and Daggerheart**,
 
 ## Install
 
-In Foundry's **Add-on Modules → Install Module**, paste the manifest URL (0.3.0 prerelease):
+In Foundry's **Add-on Modules → Install Module**, paste the manifest URL (0.3.1 prerelease):
 
 ```
-https://github.com/roileaf/foundry-discord-dice-roller/releases/download/v0.3.0/module.json
+https://github.com/roileaf/foundry-discord-dice-roller/releases/download/v0.3.1/module.json
 ```
 
 Then set up the bot, which you host yourself: **[Installation](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Installation) → [Bot Setup](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Bot-Setup) → [Foundry Setup](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Foundry-Setup)**.
@@ -35,7 +35,7 @@ Then set up the bot, which you host yourself: **[Installation](https://github.co
 
 ## Status
 
-0.3.0 is a **prerelease**. PF2e has been played live. SF2e, D&D 5e, Draw Steel and Daggerheart have only been tested against sample data so far. [Issues and feedback welcome](https://github.com/roileaf/foundry-discord-dice-roller/issues).
+0.3.1 is a **prerelease**. PF2e has been played live. SF2e, D&D 5e, Draw Steel and Daggerheart have only been tested against sample data so far. [Issues and feedback welcome](https://github.com/roileaf/foundry-discord-dice-roller/issues).
 
 ## Development
 
