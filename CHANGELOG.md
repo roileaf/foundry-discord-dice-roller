@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Public rolls with a DC the GM set up front (`/roll dc:`, `/request dc:`) show the outcome in the thread right away (never the DC) and no longer DM the GM, unless there is still something to act on (damage, conditions). Secret rolls still go to the GM.
+
 ## 0.3.2
 
 - Release pipeline matching the other modules: GitHub Actions runs the tests, builds `module.zip`, attaches it to the release, and publishes full releases to Foundry.
