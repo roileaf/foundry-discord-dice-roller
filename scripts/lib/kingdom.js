@@ -1,5 +1,6 @@
 // Pure kingdom-sheet math for the PF2e Kingmaker Tools flag (v6.4.x).
-// No Foundry globals: `localize` and `events` are injected into buildKingdom.
+// No Foundry globals: `localize`, `events`, Kingmaker Tools' dist data (`kmt`) and realm data are injected.
+import { kingdomStats, sheetRealm } from './kingdom-stats.js';
 
 export const SKILLS = [
   'agriculture', 'arts', 'boating', 'defense', 'engineering', 'exploration', 'folklore', 'industry',
@@ -399,11 +400,89 @@ function buildOutcome(result, localize, builtin) {
   return { text, effects, modifiers: outcomeModifiers(result.modifiers, builtin ? localize : undefined) };
 }
 
-export function buildKingdom(kingdom, activities, { localize = (k) => k, events = [] } = {}) {
-  const band = sizeBand(kingdom.size ?? 0);
-  const ctrl = controlDC(kingdom);
-  const { base, scoped } = classifyModifiers(kingdom);
+/** Plain text of a localized HTML string, capped for Discord. */
+export function plainText(html, cap = 500) {
+  const text = String(html ?? '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > cap ? `${text.slice(0, cap - 1)}…` : text;
+}
+
+/**
+ * Kingmaker Tools' getEvents: homebrew events, built-ins they don't override, minus the blacklist.
+ * Built-in names and descriptions are i18n keys; homebrew ones are plain text.
+ */
+export function kingdomEvents(kingdom, builtin, localize = (k) => k) {
+  const homebrew = kingdom.homebrewKingdomEvents ?? [];
+  const overrides = new Set(homebrew.map((e) => e.id));
+  const blacklist = new Set(kingdom.kingdomEventBlacklist ?? []);
+  return [
+    ...homebrew.map((e) => ({ e, builtin: false })),
+    ...(builtin ?? []).filter((e) => !overrides.has(e.id)).map((e) => ({ e, builtin: true })),
+  ]
+    .filter(({ e }) => !blacklist.has(e.id))
+    .map(({ e, builtin: b }) => ({
+      id: e.id,
+      title: b ? localize(e.name) : e.name,
+      text: plainText(b ? localize(e.description) : e.description),
+    }));
+}
+
+const CONSUMPTION_SELECTOR = 'consumption';
+
+/**
+ * Kingmaker Tools' calculateConsumption with what the flag holds:
+ * now + settlements + armies + consumption modifiers - farmlands - food sources, floored at 0.
+ * Settlement consumption comes from the structures on each settlement's scene: with settlements
+ * it is not counted and named in `unknown`.
+ */
+function consumptionOf(kingdom, realm) {
+  const c = kingdom.consumption ?? {};
+  const unknown = [];
+  const settlements = kingdom.settlements ?? [];
+  if (settlements.length) unknown.push(`Settlement consumption (${settlements.length} settlement${settlements.length === 1 ? '' : 's'}, from their structures)`);
+
+  const mods = [];
+  for (const m of (kingdom.modifiers ?? []).filter((x) => x.enabled !== false && x.selector === CONSUMPTION_SELECTOR)) {
+    const keys = [...expressionKeys(m.applyIf ?? [])];
+    if (m.valueExpression || keys.some((k) => !SUPPORTED_KEYS.has(k))) {
+      unknown.push(`Consumption modifier "${m.name}"`);
+    } else if (evalApplyIf(m.applyIf, {}) === true) {
+      mods.push({ label: m.name, value: m.value, type: m.type ?? 'untyped' });
+    }
+  }
+  const modifiers = stack(mods);
+  const farmlands = realm.worksites.farmlands.quantity;
+  const food = realm.worksites.farmlands.resources;
+  const now = c.now ?? 0;
+  const armies = c.armies ?? 0;
+  return {
+    armies,
+    now,
+    next: c.next ?? 0,
+    settlements: 0,
+    modifiers,
+    farmlands,
+    food,
+    total: Math.max(0, now + armies + modifiers - farmlands - food),
+    unknown,
+  };
+}
+
+export function buildKingdom(kingdom, activities, { localize = (k) => k, events = [], kmt = null, realm = null, realmUnread = false } = {}) {
   const settings = kingdom.settings ?? {};
+  const stats = kingdomStats(kingdom, kmt);
+  const realmData = realm ?? sheetRealm(kingdom);
+  // what Kingmaker Tools rolls with: derived stats (automateStats) and the realm's size
+  const view = { ...kingdom, size: realmData.size, abilityScores: stats.abilityScores, skillRanks: stats.skillRanks };
+  const band = sizeBand(realmData.size ?? 0);
+  const ctrl = controlDC(view);
+  const { base, scoped } = classifyModifiers(kingdom);
 
   const homebrew = kingdom.homebrewActivities ?? [];
   const homebrewIds = new Set(homebrew.map((a) => a.id));
@@ -426,50 +505,51 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
       skills: { ...(a.skills ?? {}) },
       dc,
       dcAdjustment: a.dcAdjustment ?? 0,
-      mods: activityMods(kingdom, a, base, scoped),
+      mods: activityMods(view, a, base, scoped),
       outcomes: Object.fromEntries(OUTCOMES.map((o) => [o, buildOutcome(a[o], localize, builtin)])),
     });
   }
 
   const skipped = skippedModifiers(kingdom);
-  if (settings.automateStats === true) skipped.push('Ability scores and skill ranks: ability scores taken as stored');
+  if (stats.dataMissing) skipped.push('Ability scores, skill ranks and ruin thresholds taken as stored (Kingmaker Tools data not loaded)');
 
-  const ws = kingdom.workSites ?? {};
+  // Kingmaker Tools' calculateIncome: worksites + resource hexes; luxuries get the feat bonus when > 0
+  const ws = realmData.worksites;
+  const income = (w) => w.quantity + w.resources;
+  const luxuries = income(ws.luxurySources);
+  const collectUnknown = [];
+  const settlements = kingdom.settlements ?? [];
+  if (settings.settlementsGenerateRd && settlements.length) collectUnknown.push('Resource dice from settlements (settlementsGenerateRd)');
+  if (realmUnread) collectUnknown.push("Worksites and size from the realm scene's tiles (the sheet's numbers are used)");
+  if (settlements.length) collectUnknown.push(`Settlement storage (Warehouses etc.): gains stop at the base storage of ${band.storage}`);
+
   const now = kingdom.commodities?.now ?? {};
   const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k] ?? 0]));
-  const rv = (r) => ({ value: r?.value ?? 0, threshold: r?.threshold ?? 10, penalty: r?.penalty ?? 0 });
+  const rv = (r, name) => ({ value: r?.value ?? 0, threshold: stats.ruinThresholds[name], penalty: r?.penalty ?? 0 });
 
   return {
     name: kingdom.name,
     level: kingdom.level,
     controlDC: ctrl,
-    size: kingdom.size,
+    size: realmData.size,
     unrest: kingdom.unrest ?? 0,
     fame: { now: kingdom.fame?.now ?? 0, next: kingdom.fame?.next ?? 0, type: kingdom.fame?.type ?? 'famous' },
     resourcePoints: { now: kingdom.resourcePoints?.now ?? 0, next: kingdom.resourcePoints?.next ?? 0 },
     resourceDice: { now: kingdom.resourceDice?.now ?? 0, next: kingdom.resourceDice?.next ?? 0 },
     resourceDie: band.die,
-    resourceDiceCount: 4 + (kingdom.level ?? 1) + (kingdom.resourceDice?.now ?? 0),
-    consumption: {
-      armies: kingdom.consumption?.armies ?? 0,
-      now: kingdom.consumption?.now ?? 0,
-      next: kingdom.consumption?.next ?? 0,
-    },
+    // Kingmaker Tools' getResourceDiceAmount (settlement resource dice: see collectUnknown)
+    resourceDiceCount: 4 + (kingdom.level ?? 1) + stats.featResourceDice + (kingdom.resourceDice?.now ?? 0),
+    consumption: consumptionOf(kingdom, realmData),
     commodities: pick(now, ['food', 'lumber', 'luxuries', 'ore', 'stone']),
     storage: band.storage,
     worksites: {
-      food: ws.farmlands?.quantity ?? 0,
-      lumber: ws.lumberCamps?.quantity ?? 0,
-      luxuries: ws.luxurySources?.quantity ?? 0,
-      ore: ws.mines?.quantity ?? 0,
-      stone: ws.quarries?.quantity ?? 0,
+      lumber: income(ws.lumberCamps),
+      luxuries: luxuries > 0 ? luxuries + stats.increaseGainedLuxuries : luxuries,
+      ore: income(ws.mines),
+      stone: income(ws.quarries),
     },
-    ruin: {
-      corruption: rv(kingdom.ruin?.corruption),
-      crime: rv(kingdom.ruin?.crime),
-      decay: rv(kingdom.ruin?.decay),
-      strife: rv(kingdom.ruin?.strife),
-    },
+    collectUnknown,
+    ruin: Object.fromEntries(['corruption', 'crime', 'decay', 'strife'].map((r) => [r, rv(kingdom.ruin?.[r], r)])),
     leaders: Object.fromEntries(
       LEADERS.map((l) => [l, {
         vacant: isLeaderVacant(kingdom, l),
@@ -477,7 +557,7 @@ export function buildKingdom(kingdom, activities, { localize = (k) => k, events 
         uuid: kingdom.leaders?.[l]?.uuid ?? null,
       }]),
     ),
-    skills: skillModifiers(kingdom),
+    skills: skillModifiers(view),
     skipped,
     groups: (kingdom.groups ?? []).map((g) => ({ name: g.name, negotiationDC: g.negotiationDC })),
     eventDC: Math.max(1, (settings.eventDc ?? 16) - (kingdom.turnsWithoutEvent ?? 0) * (settings.eventDcStep ?? 5)),

@@ -38,7 +38,7 @@ function setAt(obj, parts, value) {
   o[parts[parts.length - 1]] = value;
 }
 
-function applyPath(k, op, notes, storage) {
+function applyPath(k, op, notes, storage, ruinThresholds) {
   const { path } = op;
   if (!ALLOWED.has(path)) throw new Error(`path not allowed: ${path}`);
   const parts = path.split('.');
@@ -54,7 +54,7 @@ function applyPath(k, op, notes, storage) {
   }
   if (parts[0] === 'ruin' && op.delta !== undefined && num(op.delta) > 0) {
     const ruin = k.ruin?.[parts[1]];
-    const threshold = num(ruin?.threshold);
+    const threshold = num(ruinThresholds?.[parts[1]] ?? ruin?.threshold);
     if (ruin && threshold > 0 && next > threshold && num(ruin.penalty) < MAX_PENALTY) {
       const name = parts[1][0].toUpperCase() + parts[1].slice(1);
       ruin.penalty = num(ruin.penalty) + 1;
@@ -66,6 +66,8 @@ function applyPath(k, op, notes, storage) {
 }
 
 function endTurn(k, storage) {
+  k.supernaturalSolutions = 0;
+  k.creativeSolutions = 0;
   for (const key of ['resourcePoints', 'resourceDice', 'consumption']) {
     const e = k[key] ?? (k[key] = {});
     e.now = num(e.next);
@@ -87,17 +89,21 @@ function endTurn(k, storage) {
     .map((m) => (typeof m.turns === 'number' && m.turns > 1 ? { ...m, turns: m.turns - 1 } : m));
 }
 
-export function applyKingdomOps(kingdom, ops) {
+/**
+ * `context` carries what Kingmaker Tools derives rather than stores (computed in Foundry):
+ * `ruinThresholds` {corruption, crime, decay, strife} (automateStats) and `storage` (realm size).
+ */
+export function applyKingdomOps(kingdom, ops, { ruinThresholds = null, storage: storageOverride } = {}) {
   const k = clone(kingdom);
   const notes = [];
-  const storage = sizeBand(k.size ?? 0).storage;
+  const storage = typeof storageOverride === 'number' ? storageOverride : sizeBand(k.size ?? 0).storage;
   for (const op of ops ?? []) {
     if (op.op === 'addModifier') {
       (k.modifiers ??= []).push(clone(op.modifier));
     } else if (op.op === 'endTurn') {
       endTurn(k, storage);
     } else {
-      applyPath(k, op, notes, storage);
+      applyPath(k, op, notes, storage, ruinThresholds);
     }
   }
   return { kingdom: k, notes };

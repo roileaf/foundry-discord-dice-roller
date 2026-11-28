@@ -14,7 +14,9 @@ import {
   outcomeModifiers,
   unrestIncrease,
   buildKingdom,
+  kingdomEvents,
 } from './kingdom.js';
+import { KMT, automatedKingdom } from './fixtures/kingdom-kmt.js';
 
 const leader = (extra = {}) => ({ uuid: 'Actor.x', vacant: false, invested: false, type: 'pc', ...extra });
 
@@ -207,8 +209,113 @@ test('skippedModifiers lists unsupported conditions and automateStats', () => {
 
   K.settings.automateStats = true;
   const b = buildKingdom(K, [], { localize, events: [] });
-  assert.ok(b.skipped.some((s) => /ability scores taken as stored/i.test(s)));
+  assert.ok(b.skipped.some((s) => /taken as stored/i.test(s)));
   assert.ok(b.skipped.some((s) => /Leader thing/.test(s)));
+});
+
+// A full kingdom (leaders, resources) whose stats Kingmaker Tools automates.
+function automatedFull(extra = {}) {
+  const base = makeK();
+  return { ...base, ...automatedKingdom(), unrest: 0, ruin: automatedKingdom().ruin, modifiers: [], leaders: base.leaders, ...extra };
+}
+
+test('buildKingdom: automateStats uses the computed scores, ranks and ruin thresholds', () => {
+  const K = automatedFull();
+  K.leaders.treasurer = leader(); // nothing vacant
+  K.leaders.counselor = leader();
+  const b = buildKingdom(K, [], { localize, events: [], kmt: KMT });
+  // economy 14 (+2), trade rank 3 at level 5 (+11)
+  assert.equal(b.skills.trade.rank, 3);
+  assert.equal(b.skills.trade.mod, 13);
+  assert.deepEqual(b.skills.trade.breakdown.find((p) => p.type === 'ability'), { label: 'Economy', value: 2, type: 'ability' });
+  // culture 12 (+1), magic trained by a feat (+7)
+  assert.equal(b.skills.magic.mod, 8);
+  // stored stats would give an untrained, +0 warfare: loyalty 14 still counts
+  assert.equal(b.skills.warfare.mod, 2);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(b.ruin).map(([r, v]) => [r, v.threshold])),
+    { corruption: 10, crime: 12, decay: 13, strife: 11 },
+  );
+  assert.ok(!b.skipped.some((s) => /taken as stored/i.test(s)));
+  // 4 + level 5 + 1 from the oligarchy's Insider Trading feat + 4 resource dice now
+  assert.equal(b.resourceDiceCount, 14);
+});
+
+test('buildKingdom: automateStats without Kingmaker Tools data keeps stored stats and says so', () => {
+  const b = buildKingdom(automatedFull(), [], { localize, events: [] });
+  assert.equal(b.skills.trade.rank, 0);
+  assert.ok(b.skipped.some((s) => /taken as stored/i.test(s)));
+});
+
+test('buildKingdom: automateStats off ignores the computed values', () => {
+  const K = automatedFull({ skillRanks: { trade: 2 } });
+  K.settings = { ...K.settings, automateStats: false };
+  const b = buildKingdom(K, [], { localize, events: [], kmt: KMT });
+  assert.equal(b.skills.trade.rank, 2);
+  assert.equal(b.ruin.crime.threshold, 10);
+});
+
+test('buildKingdom: consumption counts consumption modifiers and names what it cannot compute', () => {
+  const K = makeK();
+  K.settlements = [{ sceneId: 'a' }, { sceneId: 'b' }];
+  K.modifiers.push(
+    { name: 'Feast', type: 'untyped', value: 2, selector: 'consumption', enabled: true },
+    { name: 'Granary', type: 'untyped', value: -1, selector: 'consumption', enabled: false },
+    { name: 'Odd', type: 'untyped', value: 1, selector: 'consumption', enabled: true, applyIf: [{ eq: ['@leader', 'ruler'] }] },
+  );
+  const b = buildKingdom(K, [], { localize, events: [] });
+  // 3 now + 1 armies + 2 Feast - 2 farmlands - 1 food
+  assert.equal(b.consumption.modifiers, 2);
+  assert.equal(b.consumption.total, 3);
+  assert.ok(b.consumption.unknown.some((u) => /settlement/i.test(u)));
+  assert.ok(b.consumption.unknown.some((u) => /Odd/.test(u)));
+  // floored at 0
+  K.workSites.farmlands = { quantity: 20, resources: 0 };
+  assert.equal(buildKingdom(K, [], { localize, events: [] }).consumption.total, 0);
+});
+
+test('buildKingdom: worksite income adds resource hexes and the luxury feat bonus', () => {
+  const K = makeK();
+  K.workSites.mines = { quantity: 2, resources: 1 };
+  K.workSites.luxurySources = { quantity: 1, resources: 1 };
+  const b = buildKingdom(K, [], { localize, events: [] });
+  assert.deepEqual(b.worksites, { lumber: 1, luxuries: 2, ore: 3, stone: 3 });
+  const L = automatedFull({ workSites: K.workSites, bonusFeats: [{ id: 'quality-of-life', ruinThresholdIncreases: [] }] });
+  assert.equal(buildKingdom(L, [], { localize, events: [], kmt: KMT }).worksites.luxuries, 3);
+});
+
+test('buildKingdom: realm data from the Kingmaker module replaces sheet worksites and size', () => {
+  const K = makeK();
+  const realm = { size: 52, worksites: { farmlands: { quantity: 1, resources: 0 }, lumberCamps: { quantity: 4, resources: 1 }, mines: { quantity: 0, resources: 0 }, quarries: { quantity: 0, resources: 0 }, luxurySources: { quantity: 0, resources: 0 } } };
+  const b = buildKingdom(K, [], { localize, events: [], realm });
+  assert.equal(b.size, 52);
+  assert.equal(b.resourceDie, 'd10');
+  assert.equal(b.storage, 16);
+  assert.equal(b.worksites.lumber, 5);
+  assert.equal(b.consumption.farmlands, 1);
+});
+
+test('buildKingdom: collect names settlement resource dice, unread realm tiles and settlement storage', () => {
+  const K = makeK();
+  K.settlements = [{ sceneId: 'a' }];
+  K.settings = { ...K.settings, settlementsGenerateRd: true, automateResources: 'tileBased', realmSceneId: 'S' };
+  const b = buildKingdom(K, [], { localize, events: [], realmUnread: true });
+  assert.ok(b.collectUnknown.some((u) => /resource dice/i.test(u)));
+  assert.ok(b.collectUnknown.some((u) => /realm/i.test(u)));
+  assert.ok(b.collectUnknown.some((u) => /storage/i.test(u)));
+});
+
+test('kingdomEvents: homebrew events replace built-ins, blacklisted ones are dropped', () => {
+  const builtin = [
+    { id: 'a', name: 'events.a.name', description: 'events.a.desc' },
+    { id: 'b', name: 'events.b.name', description: 'events.b.desc' },
+    { id: 'c', name: 'events.c.name', description: 'events.c.desc' },
+  ];
+  const K = { homebrewKingdomEvents: [{ id: 'b', name: 'My B', description: '<p>Home</p>' }, { id: 'h', name: 'New', description: 'x' }], kingdomEventBlacklist: ['c', 'h'] };
+  const events = kingdomEvents(K, builtin, localize);
+  assert.deepEqual(events.map((e) => e.id).sort(), ['a', 'b']);
+  assert.deepEqual(events.find((e) => e.id === 'b'), { id: 'b', title: 'My B', text: 'Home' });
+  assert.deepEqual(events.find((e) => e.id === 'a'), { id: 'a', title: 'L:events.a.name', text: 'L:events.a.desc' });
 });
 
 test('resolveDc', () => {
@@ -326,10 +433,13 @@ test('buildKingdom: snapshot shape', () => {
   assert.deepEqual(b.resourceDice, { now: 4, next: 1 });
   assert.equal(b.resourceDie, 'd8');
   assert.equal(b.resourceDiceCount, 13);
-  assert.deepEqual(b.consumption, { armies: 1, now: 3, next: 0 });
+  // Kingmaker Tools' calculateConsumption: now + armies (+ settlements + modifiers) - farmlands - food sources
+  assert.deepEqual(b.consumption, { armies: 1, now: 3, next: 0, settlements: 0, modifiers: 0, farmlands: 2, food: 1, total: 1, unknown: [] });
   assert.deepEqual(b.commodities, { food: 1, lumber: 2, luxuries: 3, ore: 4, stone: 5 });
   assert.equal(b.storage, 12);
-  assert.deepEqual(b.worksites, { food: 2, lumber: 1, luxuries: 1, ore: 0, stone: 3 });
+  // collect income per commodity (worksites + resource hexes); no food
+  assert.deepEqual(b.worksites, { lumber: 1, luxuries: 1, ore: 0, stone: 3 });
+  assert.deepEqual(b.collectUnknown, []);
   assert.deepEqual(b.ruin.crime, { value: 3, threshold: 10, penalty: 1 });
   assert.deepEqual(Object.keys(b.ruin).sort(), ['corruption', 'crime', 'decay', 'strife']);
   assert.deepEqual(b.leaders.treasurer, { vacant: true, invested: false, uuid: null });

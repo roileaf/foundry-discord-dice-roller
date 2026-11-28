@@ -107,3 +107,27 @@ test('ruin exactly at threshold does not overflow', () => {
   assert.equal(r.kingdom.ruin.crime.penalty, 1);
   assert.equal(r.notes.length, 0);
 });
+
+test('ruin overflow uses the computed thresholds Kingmaker Tools uses (automateStats)', () => {
+  // stored threshold 10, computed 13: 9 + 3 = 12 stays below it
+  const ctx = { ruinThresholds: { corruption: 10, crime: 13, decay: 10, strife: 10 } };
+  const r = applyKingdomOps(makeK(), [{ path: 'ruin.crime.value', delta: 3 }], ctx);
+  assert.equal(r.kingdom.ruin.crime.value, 12);
+  assert.equal(r.kingdom.ruin.crime.penalty, 1);
+  assert.equal(r.notes.length, 0);
+  // and a lower computed threshold overflows where the stored one would not
+  const low = applyKingdomOps(makeK(), [{ path: 'ruin.crime.value', delta: 1 }], { ruinThresholds: { crime: 8 } });
+  assert.equal(low.kingdom.ruin.crime.penalty, 2);
+  assert.equal(low.kingdom.ruin.crime.value, 0);
+});
+
+test('storage from the context (realm size) replaces the flag size', () => {
+  const r = applyKingdomOps(makeK(), [{ path: 'commodities.now.lumber', delta: 9 }], { storage: 16 });
+  assert.equal(r.kingdom.commodities.now.lumber, 16);
+});
+
+test('endTurn resets creative and supernatural solutions like Kingmaker Tools', () => {
+  const r = applyKingdomOps(makeK({ creativeSolutions: 2, supernaturalSolutions: 1 }), [{ op: 'endTurn' }]).kingdom;
+  assert.equal(r.creativeSolutions, 0);
+  assert.equal(r.supernaturalSolutions, 0);
+});

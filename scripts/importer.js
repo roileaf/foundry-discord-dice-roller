@@ -1,7 +1,7 @@
 import { MODULE_ID, getSetting, setSetting, isPrimaryGM } from './settings.js';
 import { botRequest, notifyOnce } from './api.js';
 import { rollChatData, findExisting, outcomeHtml, rollFlags } from './lib/chat.js';
-import { kingdomActor, kingdomFlag, KINGDOM_MODULE, KINGDOM_FLAG } from './adapters/pf2e-kingdom.js';
+import { kingdomActor, kingdomFlag, kingdomApplyContext, KINGDOM_MODULE, KINGDOM_FLAG } from './adapters/pf2e-kingdom.js';
 import { applyKingdomOps } from './lib/kingdom-apply.js';
 import { scaleParts, damageRollFormula, dnd5eDamages, deathSaveUpdates } from './lib/actions.js';
 
@@ -161,10 +161,17 @@ async function recoveryAction(a) {
 async function kingdomAction(a) {
   const actor = kingdomActor();
   if (!actor) throw new Error('no kingdom found in Foundry');
-  const { kingdom, notes } = applyKingdomOps(foundry.utils.deepClone(kingdomFlag(actor)), a.ops ?? []);
+  const flag = foundry.utils.deepClone(kingdomFlag(actor));
+  // ruin thresholds (automateStats) and storage (realm size) as Kingmaker Tools derives them
+  const { kingdom, notes } = applyKingdomOps(flag, a.ops ?? [], await kingdomApplyContext(flag));
   await actor.setFlag(KINGDOM_MODULE, KINGDOM_FLAG, kingdom);
-  const whisper = ChatMessage.getWhisperRecipients('GM').map((u) => u.id);
-  for (const note of notes) await ChatMessage.create({ content: note, whisper, speaker: { alias: 'Kingdom' } });
+  // The write is done: a failing chat note must not report the action as failed.
+  try {
+    const whisper = ChatMessage.getWhisperRecipients('GM').map((u) => u.id);
+    for (const note of notes) await ChatMessage.create({ content: note, whisper, speaker: { alias: 'Kingdom' } });
+  } catch (err) {
+    console.warn('[discord-roller] kingdom ruin note not posted:', err?.message ?? err);
+  }
 }
 
 const ACTIONS = { kingdom: kingdomAction, applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction, deathSave: deathSaveAction };
