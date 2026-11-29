@@ -1,4 +1,4 @@
-import { pf2eRollables, extraDamage, situationLabel, pf2eTarget, critSpecText } from './pf2e-build.js';
+import { pf2eRollables, extraDamage, situationLabel, pf2eTarget, critSpecText, actionFeats } from './pf2e-build.js';
 
 /**
  * Creatures on the active scene that attacks can target: NPC tokens with their AC (which already
@@ -206,6 +206,7 @@ export function actorExtras(actor) {
   if (dcs.length) out.defenseDC = Math.max(...dcs);
   out.dying = Number(actor.attributes?.dying?.value ?? actor.system?.attributes?.dying?.value ?? 0) || 0;
   out.dyingMax = Number(actor.attributes?.dying?.max ?? actor.system?.attributes?.dying?.max ?? 4) || 4;
+  out.feats = actionFeats(actor.items.filter((i) => i.type === 'feat').map((i) => i.slug));
   return out;
 }
 

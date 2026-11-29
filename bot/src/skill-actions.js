@@ -83,7 +83,67 @@ export const SKILL_ACTIONS = [
     vs: 'reflex',
     effects: [{ text: 'Movement ends; you may fall prone' }, { text: 'Movement ends' }, { text: 'Move through its space (difficult terrain)' }, { text: 'Move through its space (difficult terrain)' }],
   },
+  {
+    slug: 'create-a-diversion',
+    label: 'Create a Diversion',
+    skill: 'deception',
+    vs: 'perception',
+    effects: [
+      none,
+      { text: "No effect; it's aware you tried to trick it" },
+      { text: "Hidden from it until the end of your turn (or until you do something other than Step, Hide or Sneak); it's off-guard against your next attack" },
+      { text: "Hidden from it until the end of your turn (or until you do something other than Step, Hide or Sneak); it's off-guard against your next attack" },
+    ],
+    note: 'Either way, it gets +4 against your Create a Diversion for 1 minute',
+  },
+  {
+    slug: 'steal',
+    label: 'Steal',
+    skill: 'thievery',
+    vs: 'perception',
+    effects: [{ text: 'You fail and it notices' }, { text: 'You fail and it notices' }, { text: 'You take the item unnoticed' }, { text: 'You take the item unnoticed' }],
+    note: 'The GM decides whether a creature in combat or on guard can be stolen from',
+  },
+  ...['athletics', 'acrobatics'].map((skill) => ({
+    slug: `escape-${skill}`,
+    label: 'Escape',
+    skill,
+    vs: 'athletics', // the grabber's Athletics DC (or the effect's escape DC: the GM sets it)
+    attack: true,
+    effects: [
+      { text: "You don't get free and can't try to Escape again until your next turn" },
+      { text: 'You stay grabbed or restrained' },
+      { text: 'Free of grabbed, immobilized and restrained from that creature' },
+      { text: 'Free of grabbed, immobilized and restrained from that creature, and you may Stride 5 feet' },
+    ],
+  })),
+  {
+    slug: 'make-an-impression',
+    label: 'Make an Impression',
+    skill: 'diplomacy',
+    vs: 'will',
+    effects: [{ text: 'Its attitude worsens one step' }, none, { text: 'Its attitude improves one step' }, { text: 'Its attitude improves two steps' }],
+    note: 'Takes at least 1 minute of conversation',
+  },
+  {
+    slug: 'bon-mot',
+    label: 'Bon Mot',
+    skill: 'diplomacy',
+    vs: 'will',
+    feat: 'bon-mot',
+    effects: [
+      { text: 'You take a −2 status penalty to Perception and Will saves for 1 minute' },
+      none,
+      { text: 'It takes a −2 status penalty to Perception and Will saves for 1 minute' },
+      { text: 'It takes a −3 status penalty to Perception and Will saves for 1 minute' },
+    ],
+    note: 'It can end the penalty early with a retort (Diplomacy vs your Will DC)',
+  },
 ];
+
+const SAVES = new Set(['fortitude', 'reflex', 'will']);
+/** The target's rollable whose DC (10 + mod) the action is rolled against. */
+export const defenseKey = (action) => (action.vs === 'perception' ? 'perception' : SAVES.has(action.vs) ? `save:${action.vs}` : `skill:${action.vs}`);
 
 const BY_SLUG = new Map(SKILL_ACTIONS.map((a) => [a.slug, a]));
 export const skillAction = (slug) => BY_SLUG.get(slug) ?? null;
@@ -102,10 +162,12 @@ export function actionEffect(roll) {
   return action.effects[roll.degree] ?? null;
 }
 
-/** Skill action rollables for a PF2e actor, from its skill checks (attack actions get MAP). */
-export function skillActionRollables(rollables) {
+/** Skill action rollables for a PF2e actor, from its skill checks (attack actions get MAP; feat actions need the feat). */
+export function skillActionRollables(rollables, actor = {}) {
   const out = [];
+  const feats = new Set(actor?.feats ?? []);
   for (const action of SKILL_ACTIONS) {
+    if (action.feat && !feats.has(action.feat)) continue;
     const skill = rollables.find((r) => r.key === `skill:${action.skill}` && r.rule === 'pf2e-degrees');
     if (!skill) continue;
     const mod = Number(skill.mod) || 0;

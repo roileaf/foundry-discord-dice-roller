@@ -42,7 +42,7 @@ export function rollablesOf(actor) {
   const base = actor?.rollables ?? [];
   const extra = recoveryRollable(actor);
   const synced = new Set(base.map((r) => r.key));
-  const actions = skillActionRollables(base).filter((r) => !synced.has(r.key));
+  const actions = skillActionRollables(base, actor).filter((r) => !synced.has(r.key));
   return [...base, ...actions, ...(extra ? [extra] : [])];
 }
 

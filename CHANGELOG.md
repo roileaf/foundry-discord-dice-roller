@@ -9,6 +9,8 @@
 - "Choose one" outcomes show **Option** buttons. When the text can't be split, each alternative gets a button and a note. Apply all skips choices.
 - **Turn tracker:** one message per turn, updated as steps happen. `/kingdom turn` reposts it. Secret rolls show 🤫.
 - Leaders covered by a feat no longer count as vacant. Fame gains are capped at Kingmaker Tools' maximum.
+- New PF2e skill actions: **Create a Diversion**, **Steal**, **Escape** (Athletics or Acrobatics, against the grabber's Athletics DC), **Make an Impression** and **Bon Mot** (only for characters with the feat).
+- `/roll` autocomplete shows every kind of roll, skill actions included, before you type.
 
 ## 0.4.1
 

@@ -14,6 +14,10 @@ const termsOf = (formula) =>
     .filter(Boolean);
 
 /** Terms a situation's damage adds over the normal damage, e.g. "1d4" (simple "a + b" formulas). */
+/** Feats that unlock a skill action in Discord (the bot shows e.g. Bon Mot only to those who have it). */
+const ACTION_FEATS = ['bon-mot'];
+export const actionFeats = (slugs) => ACTION_FEATS.filter((f) => slugs.includes(f));
+
 export function extraDamage(base, variant) {
   const remaining = termsOf(base);
   const extra = [];

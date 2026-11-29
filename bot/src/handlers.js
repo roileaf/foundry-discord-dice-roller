@@ -1,7 +1,7 @@
 import { DiceError, rollFormula } from './dice.js';
 import { resolveActor, findRollable, listRollables, previewChoices, rollablesOf, snapshotAgeDays } from './actors.js';
 import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './rules.js';
-import { skillAction, actionEffect } from './skill-actions.js';
+import { skillAction, actionEffect, defenseKey } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 import { createKingdomHandlers } from './kingdom-handlers.js';
 
@@ -188,7 +188,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     if (action) {
       const who = target.token;
       const where = target.isPc ? { targetActorId: who.actorId } : { targetTokenId: who.tokenId, targetSceneId: who.sceneId ?? null };
-      const stat = findRollable(who, action.vs === 'perception' ? 'perception' : `save:${action.vs}`);
+      const stat = findRollable(who, defenseKey(action));
       const out = { ...partial, targetName: who.name, ...where };
       if (!stat) return out; // no synced defense: the GM sets the DC
       const dc = 10 + (Number(stat.mod) || 0);

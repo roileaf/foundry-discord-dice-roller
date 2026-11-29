@@ -1186,6 +1186,13 @@ test('Trip MAP variant and a critical failure that knocks the roller prone', asy
   assert.equal(action.tokenId, null);
 });
 
+test('Escape vs a target without a synced Athletics: the GM sets the DC', async () => {
+  await h.onCommand(roll(A, { what: 'action:escape-athletics', target: 't1' }));
+  assert.equal(store.getRoll(1).dc, undefined);
+  assert.equal(store.getRoll(1).skillAction, 'escape-athletics');
+  assert.match(allText(client.sent.at(-1).payload.components), /dr:setdc:1/);
+});
+
 test('Grapple vs a target without a synced Fortitude: GM sets the DC, then the effect shows', async () => {
   await h.onCommand(roll(A, { what: 'action:grapple', target: 't1' }));
   assert.equal(store.getRoll(1).outcome, undefined);

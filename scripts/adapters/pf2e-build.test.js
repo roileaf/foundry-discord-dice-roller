@@ -221,3 +221,9 @@ test('spell outcomes: "As failure, but …" inherits that degree\'s conditions',
   const out = spellOutcomes('<p><strong>Failure</strong> The target is sickened 1.</p><p><strong>Critical Failure</strong> As failure, but the duration is 1 minute.</p>');
   assert.deepEqual(out[0].conditions, [{ slug: 'sickened', value: 1 }]);
 });
+
+test('actionFeats: the feats that unlock a skill action in Discord', async () => {
+  const { actionFeats } = await import('./pf2e-build.js');
+  assert.deepEqual(actionFeats(['bon-mot', 'power-attack', undefined]), ['bon-mot']);
+  assert.deepEqual(actionFeats([]), []);
+});
