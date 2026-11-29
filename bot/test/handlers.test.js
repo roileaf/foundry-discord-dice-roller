@@ -1270,3 +1270,18 @@ test('5e creature attack vs a PC is judged against the PC AC', async () => {
   assert.equal(r.dc, 16);
   assert.equal(r.outcome, 'Miss'); // 11 + 4 = 15
 });
+
+test('autocomplete with nothing typed shows every kind of roll, including skill actions, within 25', async () => {
+  const snap = structuredClone(worlds[0]);
+  const valeros = snap.actors.find((a) => a.actorId === 'valeros');
+  for (let k = 0; k < 30; k++) valeros.rollables.push({ key: `skill:lore-${k}`, group: 'Skill', label: `Lore ${k}`, rule: 'pf2e-degrees', mod: 1 });
+  await store.setSnapshot({ ...snap, syncedAt: new Date().toISOString() });
+  const empty = ac('roll', A, { __focused: { name: 'what', value: '' } });
+  await h.onAutocomplete(empty);
+  const choices = empty.calls.responds[0];
+  assert.equal(choices.length, 25);
+  assert.ok(choices.some((c) => c.value.startsWith('action:')), 'a skill action is listed');
+  const typed = ac('roll', A, { __focused: { name: 'what', value: 'lore' } });
+  await h.onAutocomplete(typed);
+  assert.ok(typed.calls.responds[0].every((c) => /lore/i.test(c.name)), 'typing still filters normally');
+});

@@ -45,3 +45,17 @@ test('autocomplete names are capped at 100 characters', () => {
   assert.equal(choice.name.length, 100);
   assert.ok(choice.name.endsWith('…'));
 });
+
+test('previewChoices: with no query, every group is represented within 25, in list order', async () => {
+  const { previewChoices } = await import('../src/actors.js');
+  const group = (g, n) => Array.from({ length: n }, (_, k) => ({ name: `${g}: ${g}${k}`, value: `${g}${k}` }));
+  const choices = [...group('Skill', 16), ...group('Save', 3), ...group('Strike', 6), ...group('Spell', 8), ...group('Skill Action', 8)];
+  const out = previewChoices(choices, 25);
+  assert.equal(out.length, 25);
+  for (const g of ['Skill', 'Save', 'Strike', 'Spell', 'Skill Action']) assert.ok(out.some((c) => c.name.startsWith(`${g}:`)), g);
+  // the list keeps its original order
+  const idx = out.map((c) => choices.indexOf(c));
+  assert.deepEqual(idx, [...idx].sort((a, b) => a - b));
+  // short lists are returned untouched
+  assert.deepEqual(previewChoices(choices.slice(0, 10), 25), choices.slice(0, 10));
+});

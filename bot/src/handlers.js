@@ -1,5 +1,5 @@
 import { DiceError, rollFormula } from './dice.js';
-import { resolveActor, findRollable, listRollables, rollablesOf, snapshotAgeDays } from './actors.js';
+import { resolveActor, findRollable, listRollables, previewChoices, rollablesOf, snapshotAgeDays } from './actors.js';
 import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './rules.js';
 import { skillAction, actionEffect } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
@@ -1192,7 +1192,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
             }
           }
         }
-        await i.respond(choices.filter((c) => c.name.toLowerCase().includes(query)).slice(0, 25));
+        const matches = choices.filter((c) => c.name.toLowerCase().includes(query));
+        // Nothing typed yet: show some of every kind of roll, not just the first 25.
+        await i.respond((query ? matches : previewChoices(matches)).slice(0, 25));
       } catch (err) {
         log.error?.('[discord-roller] autocomplete failed', err);
         try {
