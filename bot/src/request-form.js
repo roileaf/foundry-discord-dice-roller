@@ -3,14 +3,19 @@
 
 export const MAX_ROLLS = 4;
 
-export function newDraft({ id, worldId, gmId, playerId = null, everyone = false }) {
-  return { id, worldId, gmId, playerId: everyone ? '*' : playerId, keys: [], dcs: {}, labels: {}, group: null, targetTokenId: null, pickOne: false, secret: false };
+/** `here`: Discord ids of the players in this thread/channel (null: unknown, list everyone). */
+export function newDraft({ id, worldId, gmId, playerId = null, everyone = false, here = null }) {
+  return { id, worldId, gmId, here: here?.length ? here : null, showAll: false, playerId: everyone ? '*' : playerId, keys: [], dcs: {}, labels: {}, group: null, targetTokenId: null, pickOne: false, secret: false };
 }
 
 const button = (custom_id, label, style, { disabled = false, emoji } = {}) => ({ type: 2, style, label, custom_id, disabled, ...(emoji ? { emoji: { name: emoji } } : {}) });
 const row = (...components) => ({ type: 1, components });
 const select = (custom_id, placeholder, options, extra = {}) => ({ type: 3, custom_id, placeholder, options, ...extra });
 const cut = (s, n = 100) => String(s).slice(0, n);
+
+/** Listing only the players in this thread/channel (some are known and "Show all" is off). */
+export const isFiltered = (draft) => !!draft.here && !draft.showAll;
+export const playersShown = (draft, players) => (isFiltered(draft) ? players.filter((p) => draft.here.includes(p.discordId)) : players);
 
 /** Groups ("Skill", "Save", …) in the order the rolls list them. */
 export const groupsOf = (rollables) => [...new Set(rollables.map((r) => r.group ?? 'Other'))];
@@ -25,7 +30,9 @@ export function formPayload(draft, { players, rollables, targets }) {
   const rollText = draft.keys.length
     ? draft.keys.map((k) => `${label(k)}${draft.dcs[k] !== undefined ? ` (DC ${draft.dcs[k]})` : ''}`).join(' · ')
     : '—';
-  const who = draft.playerId === '*' ? 'Everyone' : players.find((p) => p.discordId === draft.playerId)?.name ?? '—';
+  const filtered = isFiltered(draft);
+  const everyone = filtered ? 'Everyone here' : 'Everyone';
+  const who = draft.playerId === '*' ? everyone : players.find((p) => p.discordId === draft.playerId)?.name ?? '—';
   const target = targets.find((t) => t.tokenId === draft.targetTokenId)?.name;
   const lines = [
     '**🎲 New roll request**',
@@ -40,7 +47,11 @@ export function formPayload(draft, { players, rollables, targets }) {
       select(
         `${id}:player`,
         'Who rolls?',
-        [{ label: 'Everyone', value: '*' }, ...players.slice(0, 24).map((p) => ({ label: cut(p.name), value: p.discordId }))].map((o) => ({ ...o, ...(o.value === draft.playerId ? { default: true } : {}) })),
+        [
+          { label: everyone, value: '*' },
+          ...playersShown(draft, players).slice(0, 23).map((p) => ({ label: cut(p.name), value: p.discordId })),
+          ...(draft.here ? [filtered ? { label: 'Show all players…', value: '+all' } : { label: 'Only players here', value: '+here' }] : []),
+        ].map((o) => ({ ...o, ...(o.value === draft.playerId ? { default: true } : {}) })),
       ),
     ),
   ];

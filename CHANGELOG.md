@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (bot only)
+
+- The request form lists the players in this thread or channel: who has rolled there, plus the thread's members (or who can see the channel). **Everyone here** asks only them; **Show all players…** lists the rest.
+
 ## 0.5.1
 
 All changes are in the bot: update it and run `npm run register` (`/request` has new options). The Foundry module is unchanged.

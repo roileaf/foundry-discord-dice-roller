@@ -161,3 +161,59 @@ test('form: switching player drops rolls they lack; cancel and expired forms', a
   await h.onButton(gone);
   assert.match(gone.calls.replies[0].content, /expired/);
 });
+
+// ---- Only the players in this thread/channel ----
+
+const roll = (userId, what) => makeInteraction({ commandName: 'roll', userId, values: { what }, channelId: 'kchan' });
+
+test('form lists the players who rolled here first; "Show all players" brings back the rest', async () => {
+  await h.onCommand(roll(A, 'skill:athletics'));
+  const form = await openForm();
+  const opts = byId(form, 'player').options;
+  assert.deepEqual(opts.map((o) => o.value), ['*', A, '+all']);
+  assert.equal(opts[0].label, 'Everyone here');
+
+  const all = sel('dr:rqf:1:player', ['+all']);
+  await h.onSelect(all);
+  assert.deepEqual(byId(last(all), 'player').options.map((o) => o.value), ['*', A, B, '333333333333333333', '+here']);
+  assert.equal(byId(last(all), 'player').options[0].label, 'Everyone');
+
+  const back = sel('dr:rqf:1:player', ['+here']);
+  await h.onSelect(back);
+  assert.deepEqual(byId(last(back), 'player').options.map((o) => o.value), ['*', A, '+all']);
+});
+
+test('"Everyone here" only asks the players here', async () => {
+  await h.onCommand(roll(A, 'skill:athletics'));
+  await openForm();
+  await h.onSelect(sel('dr:rqf:1:player', ['*']));
+  await h.onSelect(sel('dr:rqf:1:group', ['Perception']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['perception']));
+  await h.onButton(btn('dr:rqf:1:send'));
+  assert.deepEqual(store.getRequest(1).members.map((m) => m.actorId), ['valeros']);
+});
+
+test('in a thread, its Discord members count as here', async () => {
+  const i = cmd(GM);
+  i.channel = {
+    id: 'kchan',
+    isThread: () => true,
+    members: { fetch: async ({ member }) => (member === B ? { id: B } : Promise.reject(new Error('Unknown Member'))) },
+  };
+  await h.onCommand(i);
+  assert.deepEqual(byId(i.calls.replies[0], 'player').options.map((o) => o.value), ['*', B, '+all']);
+});
+
+test('nobody known here: every player is listed', async () => {
+  const form = await openForm();
+  assert.deepEqual(byId(form, 'player').options.map((o) => o.value), ['*', A, B, '333333333333333333']);
+  assert.equal(byId(form, 'player').options[0].label, 'Everyone');
+});
+
+test('everyone is here: no filter and no "Show all" option', async () => {
+  const i = cmd(GM);
+  i.channel = { id: 'kchan', isThread: () => true, members: { fetch: async ({ member }) => ({ id: member }) } };
+  await h.onCommand(i);
+  const form = i.calls.replies[0];
+  assert.deepEqual(byId(form, 'player').options.map((o) => o.value), ['*', A, B, '333333333333333333']);
+});

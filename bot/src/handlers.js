@@ -4,7 +4,7 @@ import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './r
 import { skillAction, actionEffect, defenseKey } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 import { createKingdomHandlers } from './kingdom-handlers.js';
-import { newDraft, formPayload, pickRolls, dcModal, readDcs } from './request-form.js';
+import { newDraft, formPayload, pickRolls, dcModal, readDcs, isFiltered } from './request-form.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 
@@ -453,7 +453,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       channelId: i.channelId,
     };
     if (spec.everyone) {
-      const actors = (snapshotOf(worldId)?.actors ?? []).filter((a) => a.ownerDiscordId && keys.some((k) => findRollable(a, k)));
+      const actors = (snapshotOf(worldId)?.actors ?? []).filter(
+        (a) => a.ownerDiscordId && (!spec.onlyIds || spec.onlyIds.includes(a.ownerDiscordId)) && keys.some((k) => findRollable(a, k)),
+      );
       if (!actors.length) throw new UserError(keys.length > 1 ? 'Nobody in this campaign has any of those rolls.' : 'Nobody in this campaign has that roll.');
       const labels = keys.map((k) => actors.map((a) => findRollable(a, k)).find(Boolean)?.label ?? k);
       const request = await store.addRequest({
@@ -504,11 +506,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   function formData(draft) {
     const snap = snapshotOf(draft.worldId);
     const linked = (snap?.actors ?? []).filter((a) => a.ownerDiscordId);
+    const pool = isFiltered(draft) ? linked.filter((a) => draft.here.includes(a.ownerDiscordId)) : linked;
     const usable = (a) => rollablesOf(a).filter((r) => r.rule !== 'info' && String(r.key).length <= 100);
     let rollables = [];
     if (draft.playerId === '*') {
       const seen = new Map();
-      for (const a of linked) for (const r of usable(a)) if (!seen.has(r.key)) seen.set(r.key, r);
+      for (const a of pool) for (const r of usable(a)) if (!seen.has(r.key)) seen.set(r.key, r);
       rollables = [...seen.values()];
     } else if (draft.playerId) {
       const actor = linked.find((a) => a.ownerDiscordId === draft.playerId);
@@ -519,8 +522,37 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
   const renderForm = (draft) => formPayload(draft, formData(draft));
 
+  /**
+   * Discord ids of the linked players in this thread/channel: who rolled here, plus a thread's members
+   * (or, in a channel, who can see it). Lookups Discord refuses are skipped.
+   */
+  async function playersHere(i, worldId) {
+    const linked = (snapshotOf(worldId)?.actors ?? []).filter((a) => a.ownerDiscordId);
+    const here = new Set();
+    const rolledHere = new Set(store.rollsFor(worldId).filter((r) => r.channelId === i.channelId && r.actorId).map((r) => r.actorId));
+    for (const a of linked) if (rolledHere.has(a.actorId)) here.add(a.ownerDiscordId);
+    const ch = i.channel;
+    await Promise.all(
+      linked.map(async (a) => {
+        try {
+          if (ch?.isThread?.()) {
+            if (await ch.members.fetch({ member: a.ownerDiscordId })) here.add(a.ownerDiscordId);
+          } else if (ch?.permissionsFor && i.guild?.members) {
+            const member = await i.guild.members.fetch(a.ownerDiscordId);
+            if (ch.permissionsFor(member)?.has?.('ViewChannel')) here.add(a.ownerDiscordId);
+          }
+        } catch {
+          // not a member of the thread, or Discord won't say: leave it to the roll history
+        }
+      }),
+    );
+    const ids = linked.map((a) => a.ownerDiscordId).filter((id) => here.has(id));
+    return ids.length < linked.length ? ids : null; // everyone is here: no need to filter
+  }
+
   async function openRequestForm(i, worldId) {
-    const draft = newDraft({ id: nextDraftId++, worldId, gmId: i.user.id, playerId: i.options.getUser('player')?.id ?? null, everyone: !!i.options.getBoolean('everyone') });
+    const here = await playersHere(i, worldId);
+    const draft = newDraft({ id: nextDraftId++, worldId, gmId: i.user.id, here, playerId: i.options.getUser('player')?.id ?? null, everyone: !!i.options.getBoolean('everyone') });
     drafts.set(draft.id, draft);
     if (drafts.size > 50) drafts.delete(drafts.keys().next().value);
     await i.reply({ ...renderForm(draft), flags: EPHEMERAL });
@@ -529,7 +561,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   async function onFormSelect(i, id, field) {
     const draft = draftFor(i, id);
     const value = i.values?.[0];
-    if (field === 'player') {
+    if (field === 'player' && (value === '+all' || value === '+here')) {
+      draft.showAll = value === '+all';
+    } else if (field === 'player') {
       draft.playerId = value ?? null;
       // Keep only the rolls this player has.
       const { rollables } = formData(draft);
@@ -572,6 +606,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     const spec = {
       everyone: draft.playerId === '*',
       playerId: draft.playerId === '*' ? null : draft.playerId,
+      onlyIds: draft.playerId === '*' && isFiltered(draft) ? draft.here : null,
       slots: draft.keys.map((k) => ({ key: k, dc: draft.dcs[k] ?? null })),
       dc: null,
       pickOne: draft.pickOne && draft.keys.length > 1,
