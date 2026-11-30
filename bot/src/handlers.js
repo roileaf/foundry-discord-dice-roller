@@ -4,6 +4,7 @@ import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './r
 import { skillAction, actionEffect, defenseKey } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 import { createKingdomHandlers } from './kingdom-handlers.js';
+import { newDraft, formPayload, pickRolls, dcModal, readDcs } from './request-form.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 
@@ -419,42 +420,177 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return rollable;
   }
 
-  /** /request everyone:True — every linked PC that has (one of) the roll(s) gets pinged; one roll each. */
-  async function groupRequest(i, worldId) {
-    const slots = requestSlots(i);
-    const keys = slots.map((s) => s.key);
-    const key = keys[0];
-    const pickOne = !!i.options.getBoolean('pickone');
-    const actors = (snapshotOf(worldId)?.actors ?? []).filter((a) => a.ownerDiscordId && keys.some((k) => findRollable(a, k)));
-    if (!actors.length) throw new UserError(keys.length > 1 ? 'Nobody in this campaign has any of those rolls.' : 'Nobody in this campaign has that roll.');
-    const labels = keys.map((k) => actors.map((a) => findRollable(a, k)).find(Boolean)?.label ?? k);
-    const rollable = { label: labels.join(pickOne ? ' or ' : ' and ') };
-    const request = await store.addRequest({
-      worldId,
-      group: true,
-      gmDiscordId: i.user.id,
-      members: actors.map((a) => ({ discordId: a.ownerDiscordId, actorId: a.actorId, rolls: {} })),
-      key,
-      keys,
-      labels,
-      pickOne,
-      label: rollable.label,
+  /** What a /request asks for, from the command's options (the form builds the same). */
+  function requestSpec(i, worldId) {
+    return {
+      everyone: !!i.options.getBoolean('everyone'),
+      playerId: i.options.getUser('player')?.id ?? null,
+      slots: requestSlots(i),
       dc: i.options.getInteger('dc') ?? null,
-      dcs: slots.map((s) => s.dc),
-      targetTokenId: requestTarget(i, worldId),
+      pickOne: !!i.options.getBoolean('pickone'),
       secret: !!i.options.getBoolean('secret'),
+      targetTokenId: requestTarget(i, worldId),
+    };
+  }
+
+  /**
+   * Store and post a request. `post(payload)` posts the public message and returns it. Everyone: every
+   * linked PC that has (one of) the roll(s) is pinged, and the GMs get a summary DM.
+   */
+  async function sendRequest(i, worldId, spec, post) {
+    const keys = spec.slots.map((sl) => sl.key);
+    const base = {
+      worldId,
+      gmDiscordId: i.user.id,
+      key: keys[0],
+      keys,
+      pickOne: spec.pickOne,
+      dc: spec.dc ?? null,
+      dcs: spec.slots.map((sl) => sl.dc ?? null),
+      targetTokenId: spec.targetTokenId ?? null,
+      secret: !!spec.secret,
       guildId: i.guildId,
       channelId: i.channelId,
-    });
-    const mentions = actors.map((a) => `<@${a.ownerDiscordId}>`).join(' ');
-    await i.reply({
-      content: `🎲 ${mentions} — everyone roll ${rollList(labels, pickOne)}`,
+    };
+    if (spec.everyone) {
+      const actors = (snapshotOf(worldId)?.actors ?? []).filter((a) => a.ownerDiscordId && keys.some((k) => findRollable(a, k)));
+      if (!actors.length) throw new UserError(keys.length > 1 ? 'Nobody in this campaign has any of those rolls.' : 'Nobody in this campaign has that roll.');
+      const labels = keys.map((k) => actors.map((a) => findRollable(a, k)).find(Boolean)?.label ?? k);
+      const request = await store.addRequest({
+        ...base,
+        group: true,
+        members: actors.map((a) => ({ discordId: a.ownerDiscordId, actorId: a.actorId, rolls: {} })),
+        labels,
+        label: labels.join(spec.pickOne ? ' or ' : ' and '),
+      });
+      const msg = await post({
+        content: `🎲 ${actors.map((a) => `<@${a.ownerDiscordId}>`).join(' ')} — everyone roll ${rollList(labels, spec.pickOne)}`,
+        components: requestButtons(request.id, labels),
+        allowedMentions: { users: actors.map((a) => a.ownerDiscordId) },
+      });
+      await store.updateRequest(request.id, { messageId: msg?.id });
+      await sendGroupSummary(store.getRequest(request.id));
+      return;
+    }
+    if (!spec.playerId) throw new UserError('Pick a player, or use everyone:True for the whole party.');
+    const res = resolveActor(snapshotOf(worldId), spec.playerId, { gmIds });
+    if (res.error === 'not-linked') throw new UserError(`<@${spec.playerId}> isn't linked to a character in this campaign.`);
+    if (res.error) fail(res.error, i);
+    const rollables = keys.map((k) => findRollable(res.actor, k));
+    if (rollables.some((r) => !r || r.rule === 'info')) throw new UserError(`${res.actor.name} doesn't have ${rollables.length > 1 ? 'all of those rolls' : 'that roll'}.`);
+    const labels = rollables.map((r) => r.label);
+    const request = await store.addRequest({ ...base, targetDiscordId: spec.playerId, actorId: res.actor.actorId, labels, rolls: {} });
+    const msg = await post({
+      content: `🎲 <@${spec.playerId}>, roll ${rollList(labels, spec.pickOne)}`,
       components: requestButtons(request.id, labels),
-      allowedMentions: { users: actors.map((a) => a.ownerDiscordId) },
+      allowedMentions: { users: [spec.playerId] },
     });
-    const msg = await i.fetchReply();
-    await store.updateRequest(request.id, { messageId: msg.id });
-    await sendGroupSummary(store.getRequest(request.id));
+    await store.updateRequest(request.id, { messageId: msg?.id });
+  }
+
+  // ---- The /request form ----
+
+  const drafts = new Map(); // id -> draft (in memory: a form outlives no restart)
+  let nextDraftId = 1;
+
+  function draftFor(i, id) {
+    if (!isGm(i.user.id)) fail('not-gm');
+    const draft = drafts.get(id);
+    if (!draft) throw new UserError('This form expired. Run /request again.');
+    return draft;
+  }
+
+  /** The form's lists: linked PCs, the picked player's rolls (or everyone's), the scene's creatures. */
+  function formData(draft) {
+    const snap = snapshotOf(draft.worldId);
+    const linked = (snap?.actors ?? []).filter((a) => a.ownerDiscordId);
+    const usable = (a) => rollablesOf(a).filter((r) => r.rule !== 'info' && String(r.key).length <= 100);
+    let rollables = [];
+    if (draft.playerId === '*') {
+      const seen = new Map();
+      for (const a of linked) for (const r of usable(a)) if (!seen.has(r.key)) seen.set(r.key, r);
+      rollables = [...seen.values()];
+    } else if (draft.playerId) {
+      const actor = linked.find((a) => a.ownerDiscordId === draft.playerId);
+      rollables = actor ? usable(actor) : [];
+    }
+    return { players: linked.map((a) => ({ discordId: a.ownerDiscordId, name: a.name })), rollables, targets: snap?.targets ?? [] };
+  }
+
+  const renderForm = (draft) => formPayload(draft, formData(draft));
+
+  async function openRequestForm(i, worldId) {
+    const draft = newDraft({ id: nextDraftId++, worldId, gmId: i.user.id, playerId: i.options.getUser('player')?.id ?? null, everyone: !!i.options.getBoolean('everyone') });
+    drafts.set(draft.id, draft);
+    if (drafts.size > 50) drafts.delete(drafts.keys().next().value);
+    await i.reply({ ...renderForm(draft), flags: EPHEMERAL });
+  }
+
+  async function onFormSelect(i, id, field) {
+    const draft = draftFor(i, id);
+    const value = i.values?.[0];
+    if (field === 'player') {
+      draft.playerId = value ?? null;
+      // Keep only the rolls this player has.
+      const { rollables } = formData(draft);
+      draft.keys = draft.keys.filter((k) => rollables.some((r) => r.key === k));
+    } else if (field === 'group') {
+      draft.group = value;
+    } else if (field === 'rolls') {
+      const { rollables } = formData(draft);
+      const keys = pickRolls(draft, rollables, i.values ?? []);
+      if (!keys) throw new UserError(`A request can have up to four rolls. Remove one first.`);
+      for (const k of keys) draft.labels[k] ??= rollables.find((r) => r.key === k)?.label ?? k;
+      draft.keys = keys;
+    } else if (field === 'target') {
+      draft.targetTokenId = value && value !== '-' ? value : null;
+    }
+    await i.update(renderForm(draft));
+  }
+
+  async function onFormButton(i, id, field) {
+    const draft = draftFor(i, id);
+    if (field === 'cancel') {
+      drafts.delete(id);
+      await i.update({ content: 'Request cancelled.', components: [] });
+      return;
+    }
+    if (field === 'dcs') {
+      if (!draft.keys.length) throw new UserError('Pick a roll first.');
+      await i.showModal(dcModal(draft, (k) => draft.labels[k] ?? k));
+      return;
+    }
+    if (field === 'pickone' || field === 'secret') {
+      const prop = field === 'pickone' ? 'pickOne' : 'secret';
+      draft[prop] = !draft[prop];
+      await i.update(renderForm(draft));
+      return;
+    }
+    if (field !== 'send') return;
+    if (!draft.playerId || !draft.keys.length) throw new UserError('Pick a player and at least one roll.');
+    if (draft.targetTokenId && !sceneTarget(draft.worldId, draft.targetTokenId)) throw new UserError("That creature isn't on the synced scene any more. Pick another target.");
+    const spec = {
+      everyone: draft.playerId === '*',
+      playerId: draft.playerId === '*' ? null : draft.playerId,
+      slots: draft.keys.map((k) => ({ key: k, dc: draft.dcs[k] ?? null })),
+      dc: null,
+      pickOne: draft.pickOne && draft.keys.length > 1,
+      secret: draft.secret,
+      targetTokenId: draft.targetTokenId,
+    };
+    await sendRequest(i, draft.worldId, spec, async (payload) => {
+      await i.update({ content: '✅ Request sent.', components: [] });
+      return i.followUp(payload);
+    });
+    drafts.delete(id);
+  }
+
+  async function onFormModal(i, id) {
+    const draft = draftFor(i, id);
+    const { dcs, error } = readDcs(draft, (n) => i.fields.getTextInputValue(n));
+    if (error) throw new UserError(error);
+    draft.dcs = dcs;
+    await i.update(renderForm(draft));
   }
 
   /** A member presses the group request button: roll for their PC, update the summary. */
@@ -738,42 +874,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     async request(i) {
       if (!isGm(i.user.id)) fail('not-gm');
       const worldId = worldFor(i);
-      if (i.options.getBoolean('everyone')) return groupRequest(i, worldId);
-      const target = i.options.getUser('player');
-      if (!target) throw new UserError('Pick a player, or use everyone:True for the whole party.');
-      const res = resolveActor(snapshotOf(worldId), target.id, { gmIds });
-      if (res.error === 'not-linked') throw new UserError(`<@${target.id}> isn't linked to a character in this campaign.`);
-      if (res.error) fail(res.error, i);
-      const slots = requestSlots(i);
-      const pickOne = !!i.options.getBoolean('pickone');
-      const rollables = slots.map((s) => findRollable(res.actor, s.key));
-      if (rollables.some((r) => !r || r.rule === 'info')) throw new UserError(`${res.actor.name} doesn't have ${rollables.length > 1 ? 'all of those rolls' : 'that roll'}.`);
-      const rollable = rollables[0];
-      const labels = rollables.map((r) => r.label);
-      const request = await store.addRequest({
-        worldId,
-        gmDiscordId: i.user.id,
-        targetDiscordId: target.id,
-        actorId: res.actor.actorId,
-        key: rollable.key,
-        keys: rollables.map((r) => r.key),
-        labels,
-        pickOne,
-        rolls: {},
-        dc: i.options.getInteger('dc') ?? null,
-        dcs: slots.map((s) => s.dc),
-        targetTokenId: requestTarget(i, worldId),
-        secret: !!i.options.getBoolean('secret'),
-        guildId: i.guildId,
-        channelId: i.channelId,
+      // No roll given: open the form.
+      if (!i.options.getString('what')) return openRequestForm(i, worldId);
+      await sendRequest(i, worldId, requestSpec(i, worldId), async (payload) => {
+        await i.reply(payload);
+        return i.fetchReply();
       });
-      await i.reply({
-        content: `🎲 <@${target.id}>, roll ${rollList(labels, pickOne)}`,
-        components: requestButtons(request.id, labels),
-        allowedMentions: { users: [target.id] },
-      });
-      const msg = await i.fetchReply();
-      await store.updateRequest(request.id, { messageId: msg.id });
     },
 
     async link(i) {
@@ -1109,6 +1215,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       await refreshGmDms(updated);
     },
 
+    rqf: (i, id, field) => onFormButton(i, id, field),
+
     async req(i, id, index) {
       const request = store.getRequest(id);
       if (!request) throw new UserError('That request no longer exists.');
@@ -1285,6 +1393,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         const [prefix, action, id, kind] = String(i.customId).split(':');
         if (prefix === 'dr' && action === 'area') return rollSaves(i, Number(id));
         if (prefix === 'dr' && action === 'tgt') return pickTarget(i, Number(id));
+        if (prefix === 'dr' && action === 'rqf') return onFormSelect(i, Number(id), kind);
         if (prefix !== 'dr' || action !== 'dmgsel') return;
         const value = i.values?.[0];
         await rollDamage(i, Number(id), kind === 'critical', value === 'base' || value === undefined ? null : Number(value));
@@ -1293,6 +1402,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     onModal: (i) =>
       guard(i, async () => {
         const [prefix, action, id] = String(i.customId).split(':');
+        if (prefix === 'dr' && action === 'rqfdc') return onFormModal(i, Number(id));
         if (prefix !== 'dr' || action !== 'dc') return;
         if (!isGm(i.user.id)) fail('not-gm');
         const roll = store.getRoll(Number(id));

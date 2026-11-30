@@ -94,6 +94,7 @@ export function makeInteraction({ type = 'command', commandName, userId, values 
     },
     async followUp(payload) {
       calls.replies.push(payload);
+      return { id: String(nextReplyId++), channelId };
     },
     async showModal(modal) {
       calls.modals.push(modal);

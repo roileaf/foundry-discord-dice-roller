@@ -1,0 +1,163 @@
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+import { createStore } from '../src/store.js';
+import { createHandlers } from '../src/handlers.js';
+import { makeClient, makeInteraction } from './fakes.js';
+
+const worlds = JSON.parse(readFileSync(new URL('./fixtures/worlds.json', import.meta.url)));
+const A = '111111111111111111'; // Valeros
+const B = '222222222222222222'; // Ezren
+const GM = '999999999999999999';
+const EPHEMERAL = 64;
+const mid = () => 0.5;
+
+let store;
+let client;
+let h;
+
+beforeEach(async () => {
+  store = await createStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-rf-')));
+  for (const w of worlds) await store.setSnapshot({ ...structuredClone(w), syncedAt: new Date().toISOString() });
+  client = makeClient();
+  h = createHandlers({ store, gmIds: new Set([GM]), rng: mid, client, log: { warn() {}, error() {} } });
+});
+
+const cmd = (userId, values = {}) => makeInteraction({ commandName: 'request', userId, values, channelId: 'kchan' });
+const sel = (customId, values, userId = GM) => Object.assign(makeInteraction({ type: 'select', customId, userId, channelId: 'kchan' }), { values });
+const btn = (customId, userId = GM) => makeInteraction({ type: 'button', customId, userId, channelId: 'kchan' });
+const modal = (customId, fields) => makeInteraction({ type: 'modal', customId, userId: GM, channelId: 'kchan', fields });
+const comps = (payload) => (payload.components ?? []).flatMap((r) => r.components);
+const byId = (payload, suffix) => comps(payload).find((c) => c.custom_id === `dr:rqf:1:${suffix}`);
+const last = (i) => i.calls.updates.at(-1);
+
+async function openForm(values = {}) {
+  const i = cmd(GM, values);
+  await h.onCommand(i);
+  return i.calls.replies[0];
+}
+
+test('/request with no roll opens a private form; players can not open it', async () => {
+  const p = cmd(A);
+  await h.onCommand(p);
+  assert.equal(p.calls.replies[0].flags, EPHEMERAL);
+  assert.ok(!comps(p.calls.replies[0]).length);
+
+  const form = await openForm();
+  assert.equal(form.flags, EPHEMERAL);
+  const player = byId(form, 'player');
+  assert.deepEqual(player.options.map((o) => o.value), ['*', A, B, '333333333333333333']);
+  assert.ok(!byId(form, 'rolls'), 'no roll list before a player is picked');
+  assert.equal(byId(form, 'send').disabled, true);
+});
+
+test('form: pick player, category and rolls, set DCs, pick one, send', async () => {
+  await openForm();
+  const p = sel('dr:rqf:1:player', [A]);
+  await h.onSelect(p);
+  assert.deepEqual(byId(last(p), 'group').options.map((o) => o.value), ['Perception', 'Skill', 'Attack', 'Other', 'Spell', 'Skill Action']);
+
+  const g = sel('dr:rqf:1:group', ['Skill']);
+  await h.onSelect(g);
+  assert.deepEqual(byId(last(g), 'rolls').options.map((o) => o.value), ['skill:athletics', 'skill:stealth']);
+
+  const r = sel('dr:rqf:1:rolls', ['skill:athletics', 'skill:stealth']);
+  await h.onSelect(r);
+  assert.match(last(r).content, /Athletics · Stealth/);
+  assert.deepEqual(byId(last(r), 'rolls').options.filter((o) => o.default).map((o) => o.value), ['skill:athletics', 'skill:stealth']);
+
+  // Rolls from another category are added, not replaced.
+  await h.onSelect(sel('dr:rqf:1:group', ['Perception']));
+  const per = sel('dr:rqf:1:rolls', ['perception']);
+  await h.onSelect(per);
+  assert.match(last(per).content, /Athletics · Stealth · Perception/);
+
+  const d = btn('dr:rqf:1:dcs');
+  await h.onButton(d);
+  const m = d.calls.modals[0];
+  assert.equal(m.custom_id, 'dr:rqfdc:1');
+  assert.equal(m.components.length, 3);
+  assert.match(JSON.stringify(m.components[0]), /Athletics/);
+  const submit = modal('dr:rqfdc:1', { dc0: '15', dc1: '', dc2: '20' });
+  await h.onModal(submit);
+  assert.match(last(submit).content, /Athletics \(DC 15\) · Stealth · Perception \(DC 20\)/);
+
+  const bad = modal('dr:rqfdc:1', { dc0: 'abc', dc1: '', dc2: '' });
+  await h.onModal(bad);
+  assert.equal(bad.calls.replies[0].flags, EPHEMERAL);
+
+  const t = btn('dr:rqf:1:pickone');
+  await h.onButton(t);
+  assert.match(byId(last(t), 'pickone').label, /Pick one: On/);
+
+  const send = btn('dr:rqf:1:send');
+  await h.onButton(send);
+  assert.match(last(send).content, /sent/i);
+  assert.deepEqual(last(send).components, []);
+  const posted = send.calls.replies.at(-1);
+  assert.ok(!posted.flags, 'the request itself is public');
+  assert.match(posted.content, /one of \*\*Athletics\*\* or \*\*Stealth\*\* or \*\*Perception\*\*/);
+  assert.ok(!/15|20/.test(posted.content), 'DCs stay hidden');
+  const req = store.getRequest(1);
+  assert.equal(req.targetDiscordId, A);
+  assert.deepEqual(req.keys, ['skill:athletics', 'skill:stealth', 'perception']);
+  assert.deepEqual(req.dcs, [15, null, 20]);
+  assert.equal(req.pickOne, true);
+  assert.ok(req.messageId);
+
+  // The player's button rolls with its DC.
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:req:1:2', userId: A, channelId: 'kchan' }));
+  assert.equal(store.getRoll(1).dc, 20);
+});
+
+test('form: at most four rolls', async () => {
+  await openForm({ player: A });
+  await h.onSelect(sel('dr:rqf:1:group', ['Skill']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['skill:athletics', 'skill:stealth']));
+  await h.onSelect(sel('dr:rqf:1:group', ['Perception']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['perception']));
+  await h.onSelect(sel('dr:rqf:1:group', ['Attack']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['strike:longsword']));
+  await h.onSelect(sel('dr:rqf:1:group', ['Other']));
+  const r = sel('dr:rqf:1:rolls', ['initiative']);
+  await h.onSelect(r);
+  assert.equal(r.calls.replies[0]?.flags, EPHEMERAL);
+  assert.match(r.calls.replies[0].content, /four/);
+});
+
+test('form: everyone, with a target and secret', async () => {
+  await openForm();
+  await h.onSelect(sel('dr:rqf:1:player', ['*']));
+  await h.onSelect(sel('dr:rqf:1:group', ['Perception']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['perception']));
+  const t = sel('dr:rqf:1:target', ['t1']);
+  await h.onSelect(t);
+  assert.match(last(t).content, /Goblin Warrior/);
+  await h.onButton(btn('dr:rqf:1:secret'));
+  const send = btn('dr:rqf:1:send');
+  await h.onButton(send);
+  const req = store.getRequest(1);
+  assert.equal(req.group, true);
+  assert.equal(req.targetTokenId, 't1');
+  assert.equal(req.secret, true);
+  assert.match(send.calls.replies.at(-1).content, /everyone roll \*\*Perception\*\*/);
+});
+
+test('form: switching player drops rolls they lack; cancel and expired forms', async () => {
+  await openForm({ player: A });
+  await h.onSelect(sel('dr:rqf:1:group', ['Skill']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['skill:athletics']));
+  const p = sel('dr:rqf:1:player', [B]);
+  await h.onSelect(p);
+  assert.doesNotMatch(last(p).content, /Athletics/);
+
+  const c = btn('dr:rqf:1:cancel');
+  await h.onButton(c);
+  assert.deepEqual(last(c).components, []);
+  const gone = btn('dr:rqf:1:send');
+  await h.onButton(gone);
+  assert.match(gone.calls.replies[0].content, /expired/);
+});

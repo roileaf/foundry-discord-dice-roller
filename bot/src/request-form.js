@@ -1,0 +1,116 @@
+// The /request form: a private message with menus (player, category, rolls, target), toggles and Send.
+// A draft holds what the GM picked so far; formPayload renders it.
+
+export const MAX_ROLLS = 4;
+
+export function newDraft({ id, worldId, gmId, playerId = null, everyone = false }) {
+  return { id, worldId, gmId, playerId: everyone ? '*' : playerId, keys: [], dcs: {}, labels: {}, group: null, targetTokenId: null, pickOne: false, secret: false };
+}
+
+const button = (custom_id, label, style, { disabled = false, emoji } = {}) => ({ type: 2, style, label, custom_id, disabled, ...(emoji ? { emoji: { name: emoji } } : {}) });
+const row = (...components) => ({ type: 1, components });
+const select = (custom_id, placeholder, options, extra = {}) => ({ type: 3, custom_id, placeholder, options, ...extra });
+const cut = (s, n = 100) => String(s).slice(0, n);
+
+/** Groups ("Skill", "Save", …) in the order the rolls list them. */
+export const groupsOf = (rollables) => [...new Set(rollables.map((r) => r.group ?? 'Other'))];
+
+/**
+ * The form message. `players`: [{ discordId, name }] linked PCs; `rollables`: the picked player's rolls
+ * (or every PC's, for everyone); `targets`: the scene's creatures.
+ */
+export function formPayload(draft, { players, rollables, targets }) {
+  const id = `dr:rqf:${draft.id}`;
+  const label = (k) => draft.labels[k] ?? rollables.find((r) => r.key === k)?.label ?? k;
+  const rollText = draft.keys.length
+    ? draft.keys.map((k) => `${label(k)}${draft.dcs[k] !== undefined ? ` (DC ${draft.dcs[k]})` : ''}`).join(' · ')
+    : '—';
+  const who = draft.playerId === '*' ? 'Everyone' : players.find((p) => p.discordId === draft.playerId)?.name ?? '—';
+  const target = targets.find((t) => t.tokenId === draft.targetTokenId)?.name;
+  const lines = [
+    '**🎲 New roll request**',
+    `Player: ${who}`,
+    `Rolls: ${rollText}${draft.keys.length > 1 ? (draft.pickOne ? ' (they roll one)' : ' (they roll each)') : ''}`,
+    ...(target ? [`Target: ${target}`] : []),
+    ...(draft.playerId ? [] : ['Pick a player first.']),
+  ];
+
+  const rows = [
+    row(
+      select(
+        `${id}:player`,
+        'Who rolls?',
+        [{ label: 'Everyone', value: '*' }, ...players.slice(0, 24).map((p) => ({ label: cut(p.name), value: p.discordId }))].map((o) => ({ ...o, ...(o.value === draft.playerId ? { default: true } : {}) })),
+      ),
+    ),
+  ];
+  if (draft.playerId && rollables.length) {
+    const groups = groupsOf(rollables).slice(0, 25);
+    const group = groups.includes(draft.group) ? draft.group : groups[0];
+    rows.push(row(select(`${id}:group`, 'Kind of roll', groups.map((g) => ({ label: cut(g), value: g, ...(g === group ? { default: true } : {}) })))));
+    const inGroup = rollables.filter((r) => (r.group ?? 'Other') === group);
+    if (inGroup.length > 25) lines.push(`Only the first 25 ${group} rolls fit in the list. For another, use \`/request what:\`.`);
+    const options = inGroup
+      .slice(0, 25)
+      .map((r) => ({ label: cut(r.label), value: r.key, ...(draft.keys.includes(r.key) ? { default: true } : {}) }));
+    rows.push(row(select(`${id}:rolls`, `${group}: pick rolls (up to ${MAX_ROLLS} in all)`, options, { min_values: 0, max_values: Math.min(MAX_ROLLS, options.length) })));
+  }
+  if (targets.length) {
+    const opts = [{ label: 'No target', value: '-' }, ...targets.slice(0, 24).map((t) => ({ label: cut(t.name), value: t.tokenId }))];
+    rows.push(row(select(`${id}:target`, 'Target creature (attacks and skill actions)', opts.map((o) => ({ ...o, ...(o.value === (draft.targetTokenId ?? '-') && draft.targetTokenId ? { default: true } : {}) })))));
+  }
+  const ready = !!draft.playerId && draft.keys.length > 0;
+  rows.push(
+    row(
+      button(`${id}:dcs`, 'Set DCs', 1, { disabled: !draft.keys.length, emoji: '🎯' }),
+      button(`${id}:pickone`, `Pick one: ${draft.pickOne ? 'On' : 'Off'}`, draft.pickOne ? 3 : 2, { disabled: draft.keys.length < 2 && !draft.pickOne }),
+      button(`${id}:secret`, `Secret: ${draft.secret ? 'On' : 'Off'}`, draft.secret ? 3 : 2),
+      button(`${id}:send`, 'Send', 3, { disabled: !ready, emoji: '🎲' }),
+      button(`${id}:cancel`, 'Cancel', 4),
+    ),
+  );
+  return { content: lines.join('\n'), components: rows.slice(0, 5) };
+}
+
+/**
+ * The rolls menu replaced its category's picks: keep the others, add these (in menu order).
+ * Returns the new key list, or null when it would go over MAX_ROLLS.
+ */
+export function pickRolls(draft, rollables, picked) {
+  const group = (k) => rollables.find((r) => r.key === k)?.group ?? 'Other';
+  const current = groupsOf(rollables).includes(draft.group) ? draft.group : groupsOf(rollables)[0];
+  const kept = draft.keys.filter((k) => group(k) !== current);
+  const keys = [...kept, ...picked.filter((k) => !kept.includes(k))];
+  return keys.length > MAX_ROLLS ? null : keys;
+}
+
+/** The "Set DCs" pop-up: one box per roll (empty = no DC). */
+export function dcModal(draft, labelOf) {
+  return {
+    title: 'Hidden DCs',
+    custom_id: `dr:rqfdc:${draft.id}`,
+    components: draft.keys.map((k, idx) =>
+      row({
+        type: 4,
+        custom_id: `dc${idx}`,
+        label: cut(`DC: ${labelOf(k)}`, 45),
+        style: 1,
+        required: false,
+        max_length: 2,
+        ...(draft.dcs[k] !== undefined ? { value: String(draft.dcs[k]) } : {}),
+      }),
+    ),
+  };
+}
+
+/** The pop-up's answers as { key: dc }, or an error message. */
+export function readDcs(draft, valueOf) {
+  const dcs = {};
+  for (const [idx, k] of draft.keys.entries()) {
+    const raw = String(valueOf(`dc${idx}`) ?? '').trim();
+    if (!raw) continue;
+    if (!/^\d{1,2}$/.test(raw)) return { error: 'Each DC must be a number from 0 to 99 (or empty).' };
+    dcs[k] = Number(raw);
+  }
+  return { dcs };
+}

@@ -33,7 +33,7 @@ export const commands = [
     name: 'request',
     description: 'GM only: ask a player to roll, with a hidden DC',
     options: [
-      { type: STRING, name: 'what', description: 'What they roll', required: true, autocomplete: true },
+      { type: STRING, name: 'what', description: 'What they roll (leave empty to open the request form)', autocomplete: true },
       { type: STRING, name: 'what2', description: 'Another roll (they roll each, or only one with pickone)', autocomplete: true },
       { type: STRING, name: 'what3', description: 'Another roll', autocomplete: true },
       { type: STRING, name: 'what4', description: 'Another roll', autocomplete: true },

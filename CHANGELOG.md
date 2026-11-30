@@ -2,6 +2,7 @@
 
 ## Unreleased (bot only)
 
+- **Request form:** `/request` with no roll opens a private form. Pick the player or everyone, up to four rolls (by kind), a target, Pick one and Secret. **Set DCs** sets a hidden DC per roll; **Send** posts the request.
 - Skill actions rolled without a `target`: the GM DM has an **Against which creature?** menu. Picking one sets the DC from that creature (Demoralize: its Will DC) and adds the Apply button.
 - `/request` has a `target` option: attacks are judged against the creature's AC, skill actions against its DC.
 - `/roll`'s `target` description now says it works for skill actions too.
