@@ -13,6 +13,12 @@ const row = (...components) => ({ type: 1, components });
 const select = (custom_id, placeholder, options, extra = {}) => ({ type: 3, custom_id, placeholder, options, ...extra });
 const cut = (s, n = 100) => String(s).slice(0, n);
 
+/** Rolls whose AC/DC comes from the form's target: attacks and skill actions, once a target is picked. */
+export const coveredByTarget = (draft, kindOf) => (k) => !!draft.targetTokenId && ['Attack', 'Skill Action'].includes(kindOf(k));
+
+/** The rolls the GM still sets a DC/AC for (the pop-up's boxes, in order). */
+export const openKeys = (draft, kindOf) => draft.keys.filter((k) => !coveredByTarget(draft, kindOf)(k));
+
 /** Listing only the players in this thread/channel (some are known and "Show all" is off). */
 export const isFiltered = (draft) => !!draft.here && !draft.showAll;
 export const playersShown = (draft, players) => (isFiltered(draft) ? players.filter((p) => draft.here.includes(p.discordId)) : players);
@@ -29,16 +35,19 @@ export function formPayload(draft, { players, rollables, targets }) {
   const label = (k) => draft.labels[k] ?? rollables.find((r) => r.key === k)?.label ?? k;
   const kind = (k) => draft.groups?.[k] ?? rollables.find((r) => r.key === k)?.group;
   const target = targets.find((t) => t.tokenId === draft.targetTokenId)?.name;
-  // An attack is against AC; with a target, attacks and skill actions take its AC/DC unless one is typed in.
+  // An attack is against AC. With a target, attacks and skill actions use its AC/DC (nothing to set).
+  const covered = coveredByTarget(draft, kind);
   const note = (k) => {
     const attack = kind(k) === 'Attack';
+    if (covered(k)) return target ? ` (vs ${target}'s ${attack ? 'AC' : 'DC'})` : '';
     if (draft.dcs[k] !== undefined) return ` (${attack ? 'AC' : 'DC'} ${draft.dcs[k]})`;
-    if (target && (attack || kind(k) === 'Skill Action')) return ` (vs ${target}'s ${attack ? 'AC' : 'DC'})`;
     return '';
   };
   const rollText = draft.keys.length ? draft.keys.map((k) => `${label(k)}${note(k)}`).join(' · ') : '—';
-  const attacks = draft.keys.filter((k) => kind(k) === 'Attack').length;
-  const setLabel = !attacks ? 'Set DCs' : attacks === draft.keys.length ? 'Set AC' : 'Set DC/AC';
+  const open = draft.keys.filter((k) => !covered(k));
+  const attacks = open.filter((k) => kind(k) === 'Attack').length;
+  const fromTarget = draft.keys.some((k) => kind(k) === 'Attack') ? (draft.keys.some((k) => kind(k) !== 'Attack') ? 'AC/DC' : 'AC') : 'DC';
+  const setLabel = !open.length && draft.keys.length ? `${fromTarget} from target` : !attacks ? 'Set DCs' : attacks === open.length ? 'Set AC' : 'Set DC/AC';
   const filtered = isFiltered(draft);
   const everyone = filtered ? 'Everyone here' : 'Everyone';
   const who = draft.playerId === '*' ? everyone : players.find((p) => p.discordId === draft.playerId)?.name ?? '—';
@@ -84,7 +93,7 @@ export function formPayload(draft, { players, rollables, targets }) {
   const ready = !!draft.playerId && draft.keys.length > 0;
   rows.push(
     row(
-      button(`${id}:dcs`, setLabel, 1, { disabled: !draft.keys.length, emoji: '🎯' }),
+      button(`${id}:dcs`, setLabel, 1, { disabled: !open.length, emoji: '🎯' }),
       button(`${id}:pickone`, `Pick one: ${draft.pickOne ? 'On' : 'Off'}`, draft.pickOne ? 3 : 2, { disabled: draft.keys.length < 2 && !draft.pickOne }),
       button(`${id}:secret`, `Secret: ${draft.secret ? 'On' : 'Off'}`, draft.secret ? 3 : 2),
       button(`${id}:send`, 'Send', 3, { disabled: !ready, emoji: '🎲' }),
@@ -111,12 +120,14 @@ export function pickRolls(draft, rollables, picked) {
 }
 
 /** The "Set DCs" pop-up: one box per roll (empty = no DC, or the target's). Attacks get an AC box. */
-export function dcModal(draft, labelOf, isAttack = () => false) {
-  const attacks = draft.keys.filter(isAttack).length;
+export function dcModal(draft, labelOf, kindOf = () => undefined) {
+  const keys = openKeys(draft, kindOf);
+  const isAttack = (k) => kindOf(k) === 'Attack';
+  const attacks = keys.filter(isAttack).length;
   return {
-    title: !attacks ? 'Hidden DCs' : attacks === draft.keys.length ? 'Hidden AC' : 'Hidden DC / AC',
+    title: !attacks ? 'Hidden DCs' : attacks === keys.length ? 'Hidden AC' : 'Hidden DC / AC',
     custom_id: `dr:rqfdc:${draft.id}`,
-    components: draft.keys.map((k, idx) =>
+    components: keys.map((k, idx) =>
       row({
         type: 4,
         custom_id: `dc${idx}`,
@@ -131,9 +142,9 @@ export function dcModal(draft, labelOf, isAttack = () => false) {
 }
 
 /** The pop-up's answers as { key: dc }, or an error message. */
-export function readDcs(draft, valueOf) {
+export function readDcs(draft, valueOf, kindOf = () => undefined) {
   const dcs = {};
-  for (const [idx, k] of draft.keys.entries()) {
+  for (const [idx, k] of openKeys(draft, kindOf).entries()) {
     const raw = String(valueOf(`dc${idx}`) ?? '').trim();
     if (!raw) continue;
     if (!/^\d{1,2}$/.test(raw)) return { error: 'Each DC must be a number from 0 to 99 (or empty).' };

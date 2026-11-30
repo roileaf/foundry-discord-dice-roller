@@ -220,38 +220,61 @@ test('everyone is here: no filter and no "Show all" option', async () => {
 
 // ---- Attacks: AC, not DC ----
 
-test('form: an attack says AC; with a target it says the target sets it', async () => {
+test('form: an attack says AC; with a target the target sets it and Set AC is greyed out', async () => {
   await openForm({ player: A });
   await h.onSelect(sel('dr:rqf:1:group', ['Attack']));
   const r = sel('dr:rqf:1:rolls', ['strike:longsword']);
   await h.onSelect(r);
   assert.equal(byId(last(r), 'dcs').label, 'Set AC');
-
-  const t = sel('dr:rqf:1:target', ['t1']);
-  await h.onSelect(t);
-  assert.match(last(t).content, /Longsword \(vs Goblin Warrior's AC\)/);
+  assert.equal(byId(last(r), 'dcs').disabled, false);
 
   const d = btn('dr:rqf:1:dcs');
   await h.onButton(d);
   assert.match(JSON.stringify(d.calls.modals[0].components[0]), /AC: Longsword/);
-  assert.match(d.calls.modals[0].title, /AC/);
-
-  // An AC typed in wins over the target's.
+  assert.equal(d.calls.modals[0].title, 'Hidden AC');
   const m = modal('dr:rqfdc:1', { dc0: '30' });
   await h.onModal(m);
   assert.match(last(m).content, /Longsword \(AC 30\)/);
+
+  // A target covers the attack: its AC is used, the typed one is dropped.
+  const t = sel('dr:rqf:1:target', ['t1']);
+  await h.onSelect(t);
+  assert.match(last(t).content, /Longsword \(vs Goblin Warrior's AC\)/);
+  assert.equal(byId(last(t), 'dcs').label, 'AC from target');
+  assert.equal(byId(last(t), 'dcs').disabled, true);
+  const none = btn('dr:rqf:1:dcs');
+  await h.onButton(none);
+  assert.equal(none.calls.modals.length, 0);
+  assert.equal(none.calls.replies[0].flags, EPHEMERAL);
+  await h.onButton(btn('dr:rqf:1:send'));
+  assert.deepEqual(store.getRequest(1).dcs, [null]);
 });
 
-test('form: skill actions with a target use its DC; mixed rolls say "Set DC/AC"', async () => {
+test('form: with a target, Set DCs only asks for the rolls it does not cover', async () => {
   await openForm({ player: A });
   await h.onSelect(sel('dr:rqf:1:group', ['Skill Action']));
   await h.onSelect(sel('dr:rqf:1:rolls', ['action:trip']));
   await h.onSelect(sel('dr:rqf:1:group', ['Attack']));
   await h.onSelect(sel('dr:rqf:1:rolls', ['strike:longsword']));
+  const mixed = sel('dr:rqf:1:group', ['Perception']);
+  await h.onSelect(mixed);
+  assert.equal(byId(last(mixed), 'dcs').label, 'Set DC/AC'); // no target yet: Trip and Longsword need one
+  await h.onSelect(sel('dr:rqf:1:rolls', ['perception']));
   const t = sel('dr:rqf:1:target', ['t1']);
   await h.onSelect(t);
-  assert.match(last(t).content, /Trip \(Athletics\) \(vs Goblin Warrior's DC\)/);
-  assert.equal(byId(last(t), 'dcs').label, 'Set DC/AC');
+  assert.match(last(t).content, /Trip \(Athletics\) \(vs Goblin Warrior's DC\) · Longsword \(vs Goblin Warrior's AC\) · Perception/);
+  assert.equal(byId(last(t), 'dcs').label, 'Set DCs'); // only Perception is left
+
+  const d = btn('dr:rqf:1:dcs');
+  await h.onButton(d);
+  const boxes = d.calls.modals[0].components;
+  assert.equal(boxes.length, 1);
+  assert.match(JSON.stringify(boxes[0]), /DC: Perception/);
+  const m = modal('dr:rqfdc:1', { dc0: '18' });
+  await h.onModal(m);
+  assert.match(last(m).content, /Perception \(DC 18\)/);
+  await h.onButton(btn('dr:rqf:1:send'));
+  assert.deepEqual(store.getRequest(1).dcs, [null, null, 18]);
 });
 
 test('form: the attack list picks one attack; other kinds pick several', async () => {

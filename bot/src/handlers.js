@@ -4,7 +4,7 @@ import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './r
 import { skillAction, actionEffect, defenseKey } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 import { createKingdomHandlers } from './kingdom-handlers.js';
-import { newDraft, formPayload, pickRolls, dcModal, readDcs, isFiltered } from './request-form.js';
+import { newDraft, formPayload, pickRolls, dcModal, readDcs, isFiltered, coveredByTarget, openKeys } from './request-form.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 
@@ -594,7 +594,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
     if (field === 'dcs') {
       if (!draft.keys.length) throw new UserError('Pick a roll first.');
-      await i.showModal(dcModal(draft, (k) => draft.labels[k] ?? k, (k) => draft.groups?.[k] === 'Attack'));
+      if (!openKeys(draft, (k) => draft.groups?.[k]).length) throw new UserError('The target sets the AC/DC for these rolls.');
+      await i.showModal(dcModal(draft, (k) => draft.labels[k] ?? k, (k) => draft.groups?.[k]));
       return;
     }
     if (field === 'pickone' || field === 'secret') {
@@ -610,7 +611,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       everyone: draft.playerId === '*',
       playerId: draft.playerId === '*' ? null : draft.playerId,
       onlyIds: draft.playerId === '*' && isFiltered(draft) ? draft.here : null,
-      slots: draft.keys.map((k) => ({ key: k, dc: draft.dcs[k] ?? null })),
+      // Rolls the target covers use its AC/DC, not one typed earlier.
+      slots: draft.keys.map((k) => ({ key: k, dc: coveredByTarget(draft, (x) => draft.groups?.[x])(k) ? null : draft.dcs[k] ?? null })),
       dc: null,
       pickOne: draft.pickOne && draft.keys.length > 1,
       secret: draft.secret,
@@ -625,9 +627,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
   async function onFormModal(i, id) {
     const draft = draftFor(i, id);
-    const { dcs, error } = readDcs(draft, (n) => i.fields.getTextInputValue(n));
+    const kindOf = (k) => draft.groups?.[k];
+    const { dcs, error } = readDcs(draft, (n) => i.fields.getTextInputValue(n), kindOf);
     if (error) throw new UserError(error);
-    draft.dcs = dcs;
+    // Keep DCs typed for rolls the target covers now (they come back if the target is cleared).
+    draft.dcs = { ...Object.fromEntries(Object.entries(draft.dcs).filter(([k]) => coveredByTarget(draft, kindOf)(k))), ...dcs };
     await i.update(renderForm(draft));
   }
 
