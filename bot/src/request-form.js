@@ -1,3 +1,4 @@
+import { skillAction, defenseKey } from './skill-actions.js';
 // The /request form: a private message with menus (player, category, rolls, target), toggles and Send.
 // A draft holds what the GM picked so far; formPayload renders it.
 
@@ -12,6 +13,19 @@ const button = (custom_id, label, style, { disabled = false, emoji } = {}) => ({
 const row = (...components) => ({ type: 1, components });
 const select = (custom_id, placeholder, options, extra = {}) => ({ type: 3, custom_id, placeholder, options, ...extra });
 const cut = (s, n = 100) => String(s).slice(0, n);
+
+const STAT_NAMES = { perception: 'Perception', 'save:fortitude': 'Fortitude', 'save:reflex': 'Reflex', 'save:will': 'Will', 'skill:athletics': 'Athletics' };
+
+/** What the target gives a covered roll: "AC 18", "Will DC 23", or that the GM sets it (no synced defense). */
+function targetNumber(token, key, attack) {
+  if (attack) return Number.isFinite(Number(token.ac)) ? `AC ${token.ac}` : 'AC: not synced, you set it after the roll';
+  const action = skillAction(String(key).replace(/^action:/, ''));
+  if (!action) return 'DC';
+  const stat = defenseKey(action);
+  const name = STAT_NAMES[stat] ?? stat;
+  const found = (token.rollables ?? []).find((r) => r.key === stat);
+  return found ? `${name} DC ${10 + (Number(found.mod) || 0)}` : `${name} DC: not synced, you set it after the roll`;
+}
 
 /** Rolls whose AC/DC comes from the form's target: attacks and skill actions, once a target is picked. */
 export const coveredByTarget = (draft, kindOf) => (k) => !!draft.targetTokenId && ['Attack', 'Skill Action'].includes(kindOf(k));
@@ -41,12 +55,13 @@ export function formPayload(draft, { players, rollables, targets }) {
   const id = `dr:rqf:${draft.id}`;
   const label = (k) => draft.labels[k] ?? rollables.find((r) => r.key === k)?.label ?? k;
   const kind = (k) => draft.groups?.[k] ?? rollables.find((r) => r.key === k)?.group;
-  const target = targets.find((t) => t.tokenId === draft.targetTokenId)?.name;
+  const targetToken = targets.find((t) => t.tokenId === draft.targetTokenId);
+  const target = targetToken?.name;
   // An attack is against AC. With a target, attacks and skill actions use its AC/DC (nothing to set).
   const covered = coveredByTarget(draft, kind);
   const note = (k) => {
     const attack = kind(k) === 'Attack';
-    if (covered(k)) return target ? ` (vs ${target}'s ${attack ? 'AC' : 'DC'})` : '';
+    if (covered(k)) return target ? ` (vs ${target}'s ${targetNumber(targetToken, k, attack)})` : '';
     if (draft.dcs[k] !== undefined) return ` (${attack ? 'AC' : 'DC'} ${draft.dcs[k]})`;
     return '';
   };

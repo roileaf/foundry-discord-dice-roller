@@ -239,7 +239,7 @@ test('form: an attack says AC; with a target the target sets it and Set AC is gr
   // A target covers the attack: its AC is used, the typed one is dropped.
   const t = sel('dr:rqf:1:target', ['t1']);
   await h.onSelect(t);
-  assert.match(last(t).content, /Longsword \(vs Goblin Warrior's AC\)/);
+  assert.match(last(t).content, /Longsword \(vs Goblin Warrior's AC 18\)/);
   assert.equal(byId(last(t), 'dcs').label, 'AC from target');
   assert.equal(byId(last(t), 'dcs').disabled, true);
   const none = btn('dr:rqf:1:dcs');
@@ -262,7 +262,7 @@ test('form: with a target, Set DCs only asks for the rolls it does not cover', a
   await h.onSelect(sel('dr:rqf:1:rolls', ['perception']));
   const t = sel('dr:rqf:1:target', ['t1']);
   await h.onSelect(t);
-  assert.match(last(t).content, /Trip \(Athletics\) \(vs Goblin Warrior's DC\) · Longsword \(vs Goblin Warrior's AC\) · Perception/);
+  assert.match(last(t).content, /Trip \(Athletics\) \(vs Goblin Warrior's Reflex DC 17\) · Longsword \(vs Goblin Warrior's AC 18\) · Perception/);
   assert.equal(byId(last(t), 'dcs').label, 'Set DCs'); // only Perception is left
 
   const d = btn('dr:rqf:1:dcs');
@@ -318,4 +318,13 @@ test('group request with a skill action and a target: the GM gets the Apply butt
   assert.equal(store.getRoll(1).dc, 17);
   const dm = client.sent.slice(sentBefore).find((s) => /Apply Prone to Goblin Warrior/.test(JSON.stringify(s.payload)));
   assert.ok(dm, 'GM DM with Apply Prone');
+});
+
+test('form: a target without the needed defense says the GM sets the DC after the roll', async () => {
+  await openForm({ player: A });
+  await h.onSelect(sel('dr:rqf:1:group', ['Skill Action']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['action:grapple']));
+  const t = sel('dr:rqf:1:target', ['t1']); // the goblin has no synced Fortitude
+  await h.onSelect(t);
+  assert.match(last(t).content, /Grapple \(Athletics\) \(vs Goblin Warrior's Fortitude DC: not synced, you set it after the roll\)/);
 });
