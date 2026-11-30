@@ -27,13 +27,21 @@ export const groupsOf = (rollables) => [...new Set(rollables.map((r) => r.group 
 export function formPayload(draft, { players, rollables, targets }) {
   const id = `dr:rqf:${draft.id}`;
   const label = (k) => draft.labels[k] ?? rollables.find((r) => r.key === k)?.label ?? k;
-  const rollText = draft.keys.length
-    ? draft.keys.map((k) => `${label(k)}${draft.dcs[k] !== undefined ? ` (DC ${draft.dcs[k]})` : ''}`).join(' · ')
-    : '—';
+  const kind = (k) => draft.groups?.[k] ?? rollables.find((r) => r.key === k)?.group;
+  const target = targets.find((t) => t.tokenId === draft.targetTokenId)?.name;
+  // An attack is against AC; with a target, attacks and skill actions take its AC/DC unless one is typed in.
+  const note = (k) => {
+    const attack = kind(k) === 'Attack';
+    if (draft.dcs[k] !== undefined) return ` (${attack ? 'AC' : 'DC'} ${draft.dcs[k]})`;
+    if (target && (attack || kind(k) === 'Skill Action')) return ` (vs ${target}'s ${attack ? 'AC' : 'DC'})`;
+    return '';
+  };
+  const rollText = draft.keys.length ? draft.keys.map((k) => `${label(k)}${note(k)}`).join(' · ') : '—';
+  const attacks = draft.keys.filter((k) => kind(k) === 'Attack').length;
+  const setLabel = !attacks ? 'Set DCs' : attacks === draft.keys.length ? 'Set AC' : 'Set DC/AC';
   const filtered = isFiltered(draft);
   const everyone = filtered ? 'Everyone here' : 'Everyone';
   const who = draft.playerId === '*' ? everyone : players.find((p) => p.discordId === draft.playerId)?.name ?? '—';
-  const target = targets.find((t) => t.tokenId === draft.targetTokenId)?.name;
   const lines = [
     '**🎲 New roll request**',
     `Player: ${who}`,
@@ -73,7 +81,7 @@ export function formPayload(draft, { players, rollables, targets }) {
   const ready = !!draft.playerId && draft.keys.length > 0;
   rows.push(
     row(
-      button(`${id}:dcs`, 'Set DCs', 1, { disabled: !draft.keys.length, emoji: '🎯' }),
+      button(`${id}:dcs`, setLabel, 1, { disabled: !draft.keys.length, emoji: '🎯' }),
       button(`${id}:pickone`, `Pick one: ${draft.pickOne ? 'On' : 'Off'}`, draft.pickOne ? 3 : 2, { disabled: draft.keys.length < 2 && !draft.pickOne }),
       button(`${id}:secret`, `Secret: ${draft.secret ? 'On' : 'Off'}`, draft.secret ? 3 : 2),
       button(`${id}:send`, 'Send', 3, { disabled: !ready, emoji: '🎲' }),
@@ -95,16 +103,17 @@ export function pickRolls(draft, rollables, picked) {
   return keys.length > MAX_ROLLS ? null : keys;
 }
 
-/** The "Set DCs" pop-up: one box per roll (empty = no DC). */
-export function dcModal(draft, labelOf) {
+/** The "Set DCs" pop-up: one box per roll (empty = no DC, or the target's). Attacks get an AC box. */
+export function dcModal(draft, labelOf, isAttack = () => false) {
+  const attacks = draft.keys.filter(isAttack).length;
   return {
-    title: 'Hidden DCs',
+    title: !attacks ? 'Hidden DCs' : attacks === draft.keys.length ? 'Hidden AC' : 'Hidden DC / AC',
     custom_id: `dr:rqfdc:${draft.id}`,
     components: draft.keys.map((k, idx) =>
       row({
         type: 4,
         custom_id: `dc${idx}`,
-        label: cut(`DC: ${labelOf(k)}`, 45),
+        label: cut(`${isAttack(k) ? 'AC' : 'DC'}: ${labelOf(k)}`, 45),
         style: 1,
         required: false,
         max_length: 2,

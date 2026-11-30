@@ -217,3 +217,39 @@ test('everyone is here: no filter and no "Show all" option', async () => {
   const form = i.calls.replies[0];
   assert.deepEqual(byId(form, 'player').options.map((o) => o.value), ['*', A, B, '333333333333333333']);
 });
+
+// ---- Attacks: AC, not DC ----
+
+test('form: an attack says AC; with a target it says the target sets it', async () => {
+  await openForm({ player: A });
+  await h.onSelect(sel('dr:rqf:1:group', ['Attack']));
+  const r = sel('dr:rqf:1:rolls', ['strike:longsword']);
+  await h.onSelect(r);
+  assert.equal(byId(last(r), 'dcs').label, 'Set AC');
+
+  const t = sel('dr:rqf:1:target', ['t1']);
+  await h.onSelect(t);
+  assert.match(last(t).content, /Longsword \(vs Goblin Warrior's AC\)/);
+
+  const d = btn('dr:rqf:1:dcs');
+  await h.onButton(d);
+  assert.match(JSON.stringify(d.calls.modals[0].components[0]), /AC: Longsword/);
+  assert.match(d.calls.modals[0].title, /AC/);
+
+  // An AC typed in wins over the target's.
+  const m = modal('dr:rqfdc:1', { dc0: '30' });
+  await h.onModal(m);
+  assert.match(last(m).content, /Longsword \(AC 30\)/);
+});
+
+test('form: skill actions with a target use its DC; mixed rolls say "Set DC/AC"', async () => {
+  await openForm({ player: A });
+  await h.onSelect(sel('dr:rqf:1:group', ['Skill Action']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['action:trip']));
+  await h.onSelect(sel('dr:rqf:1:group', ['Attack']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['strike:longsword']));
+  const t = sel('dr:rqf:1:target', ['t1']);
+  await h.onSelect(t);
+  assert.match(last(t).content, /Trip \(Athletics\) \(vs Goblin Warrior's DC\)/);
+  assert.equal(byId(last(t), 'dcs').label, 'Set DC/AC');
+});

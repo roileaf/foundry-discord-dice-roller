@@ -574,7 +574,10 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const { rollables } = formData(draft);
       const keys = pickRolls(draft, rollables, i.values ?? []);
       if (!keys) throw new UserError(`A request can have up to four rolls. Remove one first.`);
-      for (const k of keys) draft.labels[k] ??= rollables.find((r) => r.key === k)?.label ?? k;
+      for (const k of keys) {
+        draft.labels[k] ??= rollables.find((r) => r.key === k)?.label ?? k;
+        (draft.groups ??= {})[k] ??= rollables.find((r) => r.key === k)?.group;
+      }
       draft.keys = keys;
     } else if (field === 'target') {
       draft.targetTokenId = value && value !== '-' ? value : null;
@@ -591,7 +594,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
     if (field === 'dcs') {
       if (!draft.keys.length) throw new UserError('Pick a roll first.');
-      await i.showModal(dcModal(draft, (k) => draft.labels[k] ?? k));
+      await i.showModal(dcModal(draft, (k) => draft.labels[k] ?? k, (k) => draft.groups?.[k] === 'Attack'));
       return;
     }
     if (field === 'pickone' || field === 'secret') {

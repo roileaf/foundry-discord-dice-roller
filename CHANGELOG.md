@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (bot only)
+
+- Request form: attacks say AC, not DC (**Set AC**, "AC: Longsword"). With a target, the form shows that attacks and skill actions use its AC/DC ("Longsword (vs Goblin's AC)"). A number you type still wins.
+
 ## 0.5.2
 
 Bot only: update your bot. The Foundry module is unchanged.
