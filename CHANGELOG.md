@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (bot only)
+## 0.5.1
+
+All changes are in the bot: update it and run `npm run register` (`/request` has new options). The Foundry module is unchanged.
 
 - **Request form:** `/request` with no roll opens a private form. Pick the player or everyone, up to four rolls (by kind), a target, Pick one and Secret. **Set DCs** sets a hidden DC per roll; **Send** posts the request.
 - Skill actions rolled without a `target`: the GM DM has an **Against which creature?** menu. Picking one sets the DC from that creature (Demoralize: its Will DC) and adds the Apply button.
