@@ -2,6 +2,7 @@
 
 ## Unreleased (bot only)
 
+- `/request` has no options any more: it always opens the request form. Run `npm run register` after updating the bot.
 - Request form shows the number the target gives each covered roll ("vs Blue Dragon's Will DC 32", "AC 41"), or that you set it after the roll when the creature has no synced defense.
 - Requests and skill actions: the form lists **Skill Action** right after **Skill**, and a skill action from a group request now DMs the GM its outcome and **Apply** button.
 - Request form: one attack per request (the attack list is single-choice).

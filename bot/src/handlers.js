@@ -258,14 +258,6 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return withTargetOptions(againstTarget(partial, rollable, sceneTarget(request.worldId, request.targetTokenId)), rollable, request.worldId);
   }
 
-  /** The creature a /request rolls against (checked now, so a typo fails before anyone rolls), or null. */
-  function requestTarget(i, worldId) {
-    const tokenId = i.options.getString?.('target');
-    if (!tokenId) return null;
-    if (!sceneTarget(worldId, tokenId)) throw new UserError("That creature isn't on the synced scene. Pick one from the list.");
-    return tokenId;
-  }
-
   /** A skill action rolled without a target: the scene's creatures, for the GM to pick one (its DC). */
   function withTargetOptions(partial, rollable, worldId) {
     if (!rollable.skillAction || partial.needs !== 'dc' || partial.targetName || partial.outcome) return partial;
@@ -370,24 +362,6 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     );
   }
 
-  /**
-   * The rolls a /request asks for, each with its DC: what/dc, what2/dc2 … (dc is the default for a roll
-   * without its own). A repeated roll is dropped. The player rolls each, or one with pickone.
-   */
-  function requestSlots(i) {
-    const slots = [];
-    for (const n of ['', '2', '3', '4']) {
-      const key = i.options.getString(`what${n}`);
-      const dc = n ? i.options.getInteger(`dc${n}`) : null;
-      if (!key) {
-        if (dc !== null && dc !== undefined) throw new UserError(`dc${n} is set but what${n} is empty.`);
-        continue;
-      }
-      if (!slots.some((s) => s.key === key)) slots.push({ key, dc: dc ?? null });
-    }
-    return slots;
-  }
-
   const keysOf = (request) => (request.keys?.length ? request.keys : [request.key]);
   /** Which of a request's rolls were rolled ({index: rollId}); older requests kept one id in `legacy`. */
   const rollsOf = (holder, legacy) => holder.rolls ?? (holder[legacy] ? { 0: holder[legacy] } : {});
@@ -418,19 +392,6 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     const rollable = findRollable(actor, key);
     if (!rollable || rollable.rule === 'info') throw new UserError(`${actor.name} doesn't have that roll. Pick another.`);
     return rollable;
-  }
-
-  /** What a /request asks for, from the command's options (the form builds the same). */
-  function requestSpec(i, worldId) {
-    return {
-      everyone: !!i.options.getBoolean('everyone'),
-      playerId: i.options.getUser('player')?.id ?? null,
-      slots: requestSlots(i),
-      dc: i.options.getInteger('dc') ?? null,
-      pickOne: !!i.options.getBoolean('pickone'),
-      secret: !!i.options.getBoolean('secret'),
-      targetTokenId: requestTarget(i, worldId),
-    };
   }
 
   /**
@@ -552,7 +513,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
   async function openRequestForm(i, worldId) {
     const here = await playersHere(i, worldId);
-    const draft = newDraft({ id: nextDraftId++, worldId, gmId: i.user.id, here, playerId: i.options.getUser('player')?.id ?? null, everyone: !!i.options.getBoolean('everyone') });
+    const draft = newDraft({ id: nextDraftId++, worldId, gmId: i.user.id, here });
     drafts.set(draft.id, draft);
     if (drafts.size > 50) drafts.delete(drafts.keys().next().value);
     await i.reply({ ...renderForm(draft), flags: EPHEMERAL });
@@ -913,15 +874,10 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       await postRoll(i, partial, { worldId, actorId: null, secret: !!i.options.getBoolean('secret'), dmGms: false });
     },
 
+    /** /request has no options: it opens the request form. */
     async request(i) {
       if (!isGm(i.user.id)) fail('not-gm');
-      const worldId = worldFor(i);
-      // No roll given: open the form.
-      if (!i.options.getString('what')) return openRequestForm(i, worldId);
-      await sendRequest(i, worldId, requestSpec(i, worldId), async (payload) => {
-        await i.reply(payload);
-        return i.fetchReply();
-      });
+      await openRequestForm(i, worldFor(i));
     },
 
     async link(i) {
@@ -1362,14 +1318,6 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
   function autocompleteActor(i, worldId) {
     const snap = snapshotOf(worldId);
-    if (i.commandName === 'request') {
-      const player = i.options.get('player')?.value;
-      if (player) return resolveActor(snap, String(player), { gmIds }).actor;
-      // Group request: every roll any linked PC has (each member rolls their own version).
-      const seen = new Map();
-      for (const a of snap?.actors ?? []) for (const r of a.rollables ?? []) if (!seen.has(r.key) && r.rule !== 'info') seen.set(r.key, r);
-      return { rollables: [...seen.values()] };
-    }
     const npc = i.options.getString('npc');
     if (npc && isGm(i.user.id)) return creatureActor(worldId, npc);
     const pc = i.options.getString('pc') || splitWhat(i.options.getString('what')).pc;
@@ -1475,8 +1423,6 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           const rollable = findRollable(autocompleteActor(i, worldId), splitWhat(i.options.getString('what')).key);
           const pcs = rollable?.rule === 'damage' ? (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name.slice(0, 100), value: `pc:${a.actorId}` })) : [];
           choices = [...pcs, ...creatures];
-        } else if (focused.name === 'target' && i.commandName === 'request') {
-          choices = (snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: t.name.slice(0, 100), value: t.tokenId }));
         } else if (i.commandName === 'target') {
           if (isGm(i.user.id)) {
             choices = [
@@ -1486,7 +1432,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           }
         } else {
           const actor = autocompleteActor(i, worldId);
-          if (/^what[2-4]?$/.test(focused.name)) {
+          if (focused.name === 'what') {
             if (!actor && i.commandName === 'roll' && isGm(i.user.id)) choices = gmAllRolls(worldId);
             else choices = listRollables(actor).map((r) => ({ name: r.name, value: r.key }));
           } else {

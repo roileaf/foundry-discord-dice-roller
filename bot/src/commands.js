@@ -31,22 +31,7 @@ export const commands = [
   },
   {
     name: 'request',
-    description: 'GM only: ask a player to roll, with a hidden DC',
-    options: [
-      { type: STRING, name: 'what', description: 'What they roll (leave empty to open the request form)', autocomplete: true },
-      { type: STRING, name: 'what2', description: 'Another roll (they roll each, or only one with pickone)', autocomplete: true },
-      { type: STRING, name: 'what3', description: 'Another roll', autocomplete: true },
-      { type: STRING, name: 'what4', description: 'Another roll', autocomplete: true },
-      { type: USER, name: 'player', description: 'Who should roll (or use everyone)' },
-      { type: BOOLEAN, name: 'everyone', description: 'Ask every player in this campaign to roll' },
-      { type: INTEGER, name: 'dc', description: 'Hidden DC / Difficulty (for what, and any roll without its own DC)', min_value: 0, max_value: 99 },
-      { type: INTEGER, name: 'dc2', description: 'Hidden DC for what2', min_value: 0, max_value: 99 },
-      { type: INTEGER, name: 'dc3', description: 'Hidden DC for what3', min_value: 0, max_value: 99 },
-      { type: INTEGER, name: 'dc4', description: 'Hidden DC for what4', min_value: 0, max_value: 99 },
-      { type: BOOLEAN, name: 'pickone', description: 'With several rolls: the player rolls only one of them' },
-      { type: STRING, name: 'target', description: 'Attacks and skill actions: the creature they roll against (its AC/DC is used)', autocomplete: true },
-      secretOption,
-    ],
+    description: 'GM only: ask players to roll (opens a form: who, what, target, hidden DCs)',
   },
   {
     name: 'target',

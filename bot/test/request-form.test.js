@@ -35,8 +35,9 @@ const byId = (payload, suffix) => comps(payload).find((c) => c.custom_id === `dr
 const last = (i) => i.calls.updates.at(-1);
 
 async function openForm(values = {}) {
-  const i = cmd(GM, values);
+  const i = cmd(GM);
   await h.onCommand(i);
+  if (values.player) await h.onSelect(sel('dr:rqf:1:player', [values.player]));
   return i.calls.replies[0];
 }
 
@@ -305,14 +306,13 @@ test('form: Skill Action comes right after Skill in the kind list', async () => 
   assert.equal(kinds[kinds.indexOf('Skill') + 1], 'Skill Action');
 });
 
-test('/request everyone autocomplete offers skill actions', async () => {
-  const a = makeInteraction({ type: 'autocomplete', commandName: 'request', userId: GM, values: { everyone: true, __focused: { name: 'what', value: 'trip' } }, channelId: 'kchan' });
-  await h.onAutocomplete(a);
-  assert.ok(a.calls.responds[0].some((c) => c.value === 'action:trip'));
-});
-
 test('group request with a skill action and a target: the GM gets the Apply button', async () => {
-  await h.onCommand(cmd(GM, { everyone: true, what: 'action:trip', target: 't1' }));
+  await openForm();
+  await h.onSelect(sel('dr:rqf:1:player', ['*']));
+  await h.onSelect(sel('dr:rqf:1:group', ['Skill Action']));
+  await h.onSelect(sel('dr:rqf:1:rolls', ['action:trip']));
+  await h.onSelect(sel('dr:rqf:1:target', ['t1']));
+  await h.onButton(btn('dr:rqf:1:send'));
   const sentBefore = client.sent.length;
   await h.onButton(makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' }));
   assert.equal(store.getRoll(1).dc, 17);

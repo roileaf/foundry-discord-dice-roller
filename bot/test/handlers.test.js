@@ -36,6 +36,59 @@ const allText = (x) => JSON.stringify(x);
 
 beforeEach(() => setup());
 
+/**
+ * Build and send a /request through its form, as a GM would (the command has no options). Values use the
+ * old option names: what…what4, dc (any roll without its own) and dc2…dc4, player/everyone, target,
+ * pickone, secret. Returns the interaction whose first reply is the posted request (or the refusal).
+ */
+async function requestVia(values, userId = GM) {
+  const open = cmd('request', userId);
+  await h.onCommand(open);
+  const id = open.calls.replies[0]?.components?.[0]?.components?.[0]?.custom_id?.split(':')[2];
+  if (!id) return open; // refused (not a GM)
+  const select = async (field, vals) => {
+    const i = makeInteraction({ type: 'select', customId: `dr:rqf:${id}:${field}`, userId, channelId: 'kchan' });
+    i.values = vals;
+    await h.onSelect(i);
+    return i;
+  };
+  const press = async (field) => {
+    const i = makeInteraction({ type: 'button', customId: `dr:rqf:${id}:${field}`, userId, channelId: 'kchan' });
+    await h.onButton(i);
+    return i;
+  };
+  await select('player', [values.everyone ? '*' : values.player]);
+  const { rollablesOf } = await import('../src/actors.js');
+  const pool = worlds[0].actors.filter((a) => a.ownerDiscordId && (values.everyone || a.ownerDiscordId === values.player)).flatMap(rollablesOf);
+  const keys = [...new Set(['what', 'what2', 'what3', 'what4'].map((n) => values[n]).filter(Boolean))];
+  const dcOf = Object.fromEntries(keys.map((k, idx) => [k, values[idx ? `dc${idx + 1}` : 'dc'] ?? values.dc]));
+  const byGroup = new Map();
+  for (const k of keys) {
+    const g = pool.find((r) => r.key === k)?.group;
+    byGroup.set(g, [...(byGroup.get(g) ?? []), k]);
+  }
+  for (const [g, ks] of byGroup) {
+    await select('group', [g]);
+    await select('rolls', ks);
+  }
+  if (values.target) await select('target', [values.target]);
+  if (keys.some((k) => dcOf[k] !== undefined && dcOf[k] !== null)) {
+    const d = await press('dcs');
+    const boxes = (d.calls.modals[0]?.components ?? []).map((r) => r.components[0].label.replace(/^(AC|DC): /, ''));
+    const fields = {};
+    boxes.forEach((label, idx) => {
+      const k = keys.find((x) => pool.find((r) => r.key === x)?.label === label);
+      if (k && dcOf[k] !== undefined && dcOf[k] !== null) fields[`dc${idx}`] = String(dcOf[k]);
+    });
+    if (boxes.length) await h.onModal(makeInteraction({ type: 'modal', customId: `dr:rqfdc:${id}`, userId, channelId: 'kchan', fields }));
+  }
+  if (values.pickone) await press('pickone');
+  if (values.secret) await press('secret');
+  const send = await press('send');
+  send.calls.replies = [send.calls.replies.at(-1)];
+  return send;
+}
+
 // --- Review Focus ---
 
 test('RF1: same user rolls in each campaign channel with that campaign PC', async () => {
@@ -79,7 +132,7 @@ test('RF4: blank sheet → empty autocomplete and a clear message', async () => 
 });
 
 test('RF5: request survives another campaign syncing; rolls in its own campaign', async () => {
-  await h.onCommand(cmd('request', GM, { player: B, what: 'save:will', dc: 20 }));
+  await requestVia({ player: B, what: 'save:will', dc: 20 }, GM);
   await store.setSnapshot({ ...structuredClone(worlds[1]), syncedAt: new Date().toISOString() });
   const press = btn('dr:req:1', B);
   await h.onButton(press);
@@ -225,11 +278,9 @@ test('Draw Steel ability: tier is public, no GM judging buttons', async () => {
 });
 
 test('request: GM only, target or GM can press, DC hidden, only once', async () => {
-  const p = cmd('request', A, { player: B, what: 'save:will', dc: 20 });
-  await h.onCommand(p);
+  const p = await requestVia({ player: B, what: 'save:will', dc: 20 }, A);
   assert.ok(isEphemeral(p.calls.replies[0]));
-  const g = cmd('request', GM, { player: B, what: 'save:will', dc: 20 });
-  await h.onCommand(g);
+  const g = await requestVia({ player: B, what: 'save:will', dc: 20 }, GM);
   assert.ok(!allText(g.calls.replies[0]).includes('20'));
   assert.ok(allText(g.calls.replies[0].components).includes('dr:req:1'));
   const wrong = btn('dr:req:1', A);
@@ -278,12 +329,6 @@ test('autocomplete: what, mode, variant, pc', async () => {
   const pcGm = ac('roll', GM, { __focused: { name: 'pc', value: '' } });
   await h.onAutocomplete(pcGm);
   assert.equal(pcGm.calls.responds[0].length, 3);
-});
-
-test('request autocomplete lists the target player rollables', async () => {
-  const i = ac('request', GM, { player: B, __focused: { name: 'what', value: '' } });
-  await h.onAutocomplete(i);
-  assert.deepEqual(i.calls.responds[0].slice(0, 2), [{ name: 'Perception: Perception', value: 'perception' }, { name: 'Save: Will', value: 'save:will' }]);
 });
 
 test('allowed channels restrict commands, threads inherit parent', async () => {
@@ -395,7 +440,7 @@ test('secret attacks keep the manual Ask for damage button (no automatic post)',
 });
 
 test('/request with a DC: a hit asks for damage as soon as the player rolls', async () => {
-  await h.onCommand(cmd('request', GM, { player: A, what: 'strike:longsword', dc: 15 }));
+  await requestVia({ player: A, what: 'strike:longsword', dc: 15 }, GM);
   const press = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
   await h.onButton(press);
   assert.equal(store.getRoll(1).outcome, 'Success');
@@ -657,14 +702,14 @@ test('roll card offers a Hero Point reroll when the PC has Hero Points', async (
 });
 
 test('a /request roll offers the Hero Point reroll too', async () => {
-  await h.onCommand(cmd('request', GM, { player: A, what: 'skill:athletics' }));
+  await requestVia({ player: A, what: 'skill:athletics' }, GM);
   const press = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
   await h.onButton(press);
   assert.ok(allText(press.calls.replies[0].components).includes('dr:hero:1'));
 });
 
 test('group check: reroll offered, and the summary follows the reroll', async () => {
-  await h.onCommand(cmd('request', GM, { everyone: true, what: 'perception', dc: 20 }));
+  await requestVia({ everyone: true, what: 'perception', dc: 20 }, GM);
   const a = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
   await h.onButton(a);
   assert.ok(allText(a.calls.replies[0].components).includes('dr:hero:1'));
@@ -822,7 +867,7 @@ test('creature save vs a PC uses the PC spell DC; secret:false posts publicly', 
 });
 
 test('/request with a DC on a public check: outcome posted at once, no GM DM', async () => {
-  await h.onCommand(cmd('request', GM, { player: B, what: 'save:will', dc: 20 }));
+  await requestVia({ player: B, what: 'save:will', dc: 20 }, GM);
   const sentBefore = client.sent.length;
   await h.onButton(makeInteraction({ type: 'button', customId: 'dr:req:1', userId: B, channelId: 'kchan' }));
   const r = store.getRoll(1);
@@ -832,7 +877,7 @@ test('/request with a DC on a public check: outcome posted at once, no GM DM', a
 });
 
 test('/request with a DC, secret: GM still gets the DM', async () => {
-  await h.onCommand(cmd('request', GM, { player: B, what: 'save:will', dc: 20, secret: true }));
+  await requestVia({ player: B, what: 'save:will', dc: 20, secret: true }, GM);
   const sentBefore = client.sent.length;
   await h.onButton(makeInteraction({ type: 'button', customId: 'dr:req:1', userId: B, channelId: 'kchan' }));
   assert.ok(client.sent.length > sentBefore);
@@ -850,8 +895,7 @@ test('GM dc option judges any roll', async () => {
 // --- group requests ---
 
 test('group request pings every linked PC that has the roll, with one summary DM', async () => {
-  const g = cmd('request', GM, { everyone: true, what: 'perception', dc: 20 });
-  await h.onCommand(g);
+  const g = await requestVia({ everyone: true, what: 'perception', dc: 20 }, GM);
   const post = g.calls.replies[0];
   assert.match(post.content, /<@111111111111111111>/);
   assert.match(post.content, /<@222222222222222222>/);
@@ -864,7 +908,7 @@ test('group request pings every linked PC that has the roll, with one summary DM
 });
 
 test('each member rolls once; the summary fills in; others cannot roll', async () => {
-  await h.onCommand(cmd('request', GM, { everyone: true, what: 'perception', dc: 20 }));
+  await requestVia({ everyone: true, what: 'perception', dc: 20 }, GM);
   const sentBefore = client.sent.length;
   const a = makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' });
   await h.onButton(a);
@@ -883,18 +927,6 @@ test('each member rolls once; the summary fills in; others cannot roll', async (
   assert.equal(store.getRoll(2).actorId, 'ezren');
   assert.deepEqual(b.calls.messageEdits.at(-1).components, []); // everyone rolled → button removed
   assert.match(allText(client.edits.at(-1).payload.embeds), /Ezren.*20.*Success/);
-});
-
-test('request needs a player or everyone', async () => {
-  const g = cmd('request', GM, { what: 'perception' });
-  await h.onCommand(g);
-  assert.ok(isEphemeral(g.calls.replies[0]));
-});
-
-test('group request autocomplete lists rolls across the party', async () => {
-  const i = ac('request', GM, { everyone: true, __focused: { name: 'what', value: 'perc' } });
-  await h.onAutocomplete(i);
-  assert.deepEqual(i.calls.responds[0].map((c) => c.value), ['perception', 'initiative']);
 });
 
 // --- initiative ---
@@ -1302,8 +1334,7 @@ test('/roll and /request explain that target sets a skill action DC', async () =
   const opt = (cmdName) => commands.find((c) => c.name === cmdName).options.find((o) => o.name === 'target');
   assert.match(opt('roll').description, /skill action/i);
   assert.ok(opt('roll').description.length <= 100);
-  assert.equal(opt('request').autocomplete, true);
-  assert.match(opt('request').description, /DC/);
+  assert.deepEqual(commands.find((c) => c.name === 'request').options ?? [], []); // /request opens the form
 });
 
 test('skill action without a target: the GM DM offers the scene creatures; picking one sets its DC', async () => {
@@ -1335,7 +1366,7 @@ test('skill action with a target has no target menu', async () => {
 });
 
 test('/request a skill action against a creature: its DC is used, the outcome stays with the GM', async () => {
-  await h.onCommand(cmd('request', GM, { player: A, what: 'action:trip', target: 't1' }));
+  await requestVia({ player: A, what: 'action:trip', target: 't1' }, GM);
   const press = btn('dr:req:1', A);
   press.channelId = 'kchan';
   await h.onButton(press);
@@ -1349,20 +1380,13 @@ test('/request a skill action against a creature: its DC is used, the outcome st
   assert.match(allText(client.sent.at(-1).payload.components), /Apply Prone to Goblin Warrior/);
 });
 
-test('/request target autocomplete lists the scene creatures', async () => {
-  const a = ac('request', GM, { what: 'action:trip', __focused: { name: 'target', value: '' } });
-  await h.onAutocomplete(a);
-  assert.deepEqual(a.calls.responds[0].map((c) => c.value), ['t1', 't2']);
-});
-
 // ---- Pick-one requests ----
 
 const press = (customId, userId) => makeInteraction({ type: 'button', customId, userId, channelId: 'kchan' });
 const buttonIds = (payload) => (payload.components ?? []).flatMap((r) => r.components).map((c) => c.custom_id);
 
 test('/request pickone: one button each, the player rolls just one', async () => {
-  const g = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:stealth', dc: 15, pickone: true });
-  await h.onCommand(g);
+  const g = await requestVia({ player: A, what: 'skill:athletics', what2: 'skill:stealth', dc: 15, pickone: true }, GM);
   const reply = g.calls.replies[0];
   assert.deepEqual(buttonIds(reply), ['dr:req:1:0', 'dr:req:1:1']);
   assert.match(reply.content, /Athletics\*\* or \*\*Stealth/);
@@ -1380,20 +1404,8 @@ test('/request pickone: one button each, the player rolls just one', async () =>
   assert.ok(!store.getRoll(2));
 });
 
-test('/request with several rolls: rolls the player lacks are refused up front, duplicates dropped', async () => {
-  const g = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'save:will' });
-  await h.onCommand(g);
-  assert.ok(isEphemeral(g.calls.replies[0]));
-  assert.match(g.calls.replies[0].content, /Valeros doesn't have/);
-
-  const d = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:athletics' });
-  await h.onCommand(d);
-  assert.deepEqual(buttonIds(d.calls.replies[0]), ['dr:req:1']);
-});
-
 test('group request pickone: everyone who has any of them, each picks one they have', async () => {
-  const g = cmd('request', GM, { everyone: true, what: 'skill:athletics', what2: 'save:will', pickone: true });
-  await h.onCommand(g);
+  const g = await requestVia({ everyone: true, what: 'skill:athletics', what2: 'save:will', pickone: true }, GM);
   const req = store.getRequest(1);
   assert.deepEqual(req.members.map((m) => m.actorId), ['valeros', 'ezren']);
   assert.deepEqual(buttonIds(g.calls.replies[0]), ['dr:req:1:0', 'dr:req:1:1']);
@@ -1412,23 +1424,10 @@ test('group request pickone: everyone who has any of them, each picks one they h
   assert.match(allText(client.sent.find((s) => /Group check/.test(allText(s.payload))).payload), /Athletics or Will/);
 });
 
-test('/request what2 autocomplete lists the player\'s rolls', async () => {
-  const a = ac('request', GM, { player: A, __focused: { name: 'what2', value: 'stea' } });
-  await h.onAutocomplete(a);
-  assert.deepEqual(a.calls.responds[0].map((c) => c.value), ['skill:stealth']);
-});
-
-test('/request lists what2-what4 options', async () => {
-  const { commands } = await import('../src/commands.js');
-  const names = commands.find((c) => c.name === 'request').options.map((o) => o.name);
-  for (const n of ['what2', 'what3', 'what4']) assert.ok(names.includes(n), n);
-});
-
 // ---- Several rolls: all by default, a DC per roll ----
 
 test('/request with several rolls (default): the player rolls each once, buttons go as they roll', async () => {
-  const g = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:stealth' });
-  await h.onCommand(g);
+  const g = await requestVia({ player: A, what: 'skill:athletics', what2: 'skill:stealth' }, GM);
   assert.match(g.calls.replies[0].content, /Athletics\*\* and \*\*Stealth/);
   assert.deepEqual(buttonIds(g.calls.replies[0]), ['dr:req:1:0', 'dr:req:1:1']);
 
@@ -1448,7 +1447,7 @@ test('/request with several rolls (default): the player rolls each once, buttons
 });
 
 test('/request: a DC per roll; a roll without its own DC uses dc', async () => {
-  await h.onCommand(cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:stealth', what3: 'perception', dc: 15, dc2: 25 }));
+  await requestVia({ player: A, what: 'skill:athletics', what2: 'skill:stealth', what3: 'perception', dc: 15, dc2: 25 }, GM);
   await h.onButton(press('dr:req:1:1', A));
   await h.onButton(press('dr:req:1:0', A));
   await h.onButton(press('dr:req:1:2', A));
@@ -1457,15 +1456,8 @@ test('/request: a DC per roll; a roll without its own DC uses dc', async () => {
   assert.equal(store.getRoll(3).dc, 15); // Perception: falls back to dc
 });
 
-test('/request: a DC for a roll that was not asked is refused', async () => {
-  const g = cmd('request', GM, { player: A, what: 'skill:athletics', dc3: 12 });
-  await h.onCommand(g);
-  assert.ok(isEphemeral(g.calls.replies[0]));
-  assert.match(g.calls.replies[0].content, /dc3.*what3/);
-});
-
 test('group request with several rolls (default): each rolls all they have; the summary tracks each', async () => {
-  await h.onCommand(cmd('request', GM, { everyone: true, what: 'skill:athletics', what2: 'perception', dc2: 12 }));
+  await requestVia({ everyone: true, what: 'skill:athletics', what2: 'perception', dc2: 12 }, GM);
   const ezren = press('dr:req:1:1', B); // Ezren has Perception only: done after it
   await h.onButton(ezren);
   assert.equal(store.getRoll(1).dc, 12);
@@ -1483,9 +1475,3 @@ test('group request with several rolls (default): each rolls all they have; the 
   assert.ok(!/⏳/.test(summary));
 });
 
-test('/request lists pickone and dc2-dc4', async () => {
-  const { commands } = await import('../src/commands.js');
-  const opts = commands.find((c) => c.name === 'request').options;
-  for (const n of ['pickone', 'dc2', 'dc3', 'dc4']) assert.ok(opts.some((o) => o.name === n), n);
-  assert.ok(opts.length <= 25);
-});
