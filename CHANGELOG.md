@@ -5,7 +5,7 @@
 - Skill actions rolled without a `target`: the GM DM has an **Against which creature?** menu. Picking one sets the DC from that creature (Demoralize: its Will DC) and adds the Apply button.
 - `/request` has a `target` option: attacks are judged against the creature's AC, skill actions against its DC.
 - `/roll`'s `target` description now says it works for skill actions too.
-- `/request` can offer up to four rolls (`what2`–`what4`). The player gets a button for each and rolls one. In a group check, each player picks one they have, and the GM summary names the roll.
+- `/request` can ask for up to four rolls (`what2`–`what4`), each with its own DC (`dc2`–`dc4`; `dc` covers any roll without one). The player gets a button for each and rolls every one. With `pickone:True` they roll only one. In a group check, the GM summary shows each player's rolls.
 
 ## 0.5.0
 

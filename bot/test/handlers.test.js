@@ -671,7 +671,7 @@ test('group check: reroll offered, and the summary follows the reroll', async ()
   const sentBefore = client.sent.length;
   await h.onButton(makeInteraction({ type: 'button', customId: 'dr:hero:1', userId: A, channelId: 'kchan' }));
   assert.equal(store.getRoll(2).rerollOf, 1);
-  assert.equal(store.getRequest(1).members.find((m) => m.discordId === A).rollId, 2);
+  assert.deepEqual(store.getRequest(1).members.find((m) => m.discordId === A).rolls, { 0: 2 });
   assert.equal(client.sent.length, sentBefore); // still no per-roll GM DM in a group check
 });
 
@@ -1360,8 +1360,8 @@ test('/request target autocomplete lists the scene creatures', async () => {
 const press = (customId, userId) => makeInteraction({ type: 'button', customId, userId, channelId: 'kchan' });
 const buttonIds = (payload) => (payload.components ?? []).flatMap((r) => r.components).map((c) => c.custom_id);
 
-test('/request with several rolls: one button each, the player rolls just one', async () => {
-  const g = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:stealth', dc: 15 });
+test('/request pickone: one button each, the player rolls just one', async () => {
+  const g = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:stealth', dc: 15, pickone: true });
   await h.onCommand(g);
   const reply = g.calls.replies[0];
   assert.deepEqual(buttonIds(reply), ['dr:req:1:0', 'dr:req:1:1']);
@@ -1391,8 +1391,8 @@ test('/request with several rolls: rolls the player lacks are refused up front, 
   assert.deepEqual(buttonIds(d.calls.replies[0]), ['dr:req:1']);
 });
 
-test('group request with several rolls: everyone who has any of them, each picks one they have', async () => {
-  const g = cmd('request', GM, { everyone: true, what: 'skill:athletics', what2: 'save:will' });
+test('group request pickone: everyone who has any of them, each picks one they have', async () => {
+  const g = cmd('request', GM, { everyone: true, what: 'skill:athletics', what2: 'save:will', pickone: true });
   await h.onCommand(g);
   const req = store.getRequest(1);
   assert.deepEqual(req.members.map((m) => m.actorId), ['valeros', 'ezren']);
@@ -1402,7 +1402,7 @@ test('group request with several rolls: everyone who has any of them, each picks
   await h.onButton(wrong);
   assert.ok(isEphemeral(wrong.calls.replies[0]));
   assert.match(wrong.calls.replies[0].content, /Ezren doesn't have/);
-  assert.equal(store.getRequest(1).members.find((m) => m.discordId === B).rollId, null);
+  assert.deepEqual(store.getRequest(1).members.find((m) => m.discordId === B).rolls, {});
 
   await h.onButton(press('dr:req:1:1', B));
   await h.onButton(press('dr:req:1:0', A));
@@ -1422,4 +1422,70 @@ test('/request lists what2-what4 options', async () => {
   const { commands } = await import('../src/commands.js');
   const names = commands.find((c) => c.name === 'request').options.map((o) => o.name);
   for (const n of ['what2', 'what3', 'what4']) assert.ok(names.includes(n), n);
+});
+
+// ---- Several rolls: all by default, a DC per roll ----
+
+test('/request with several rolls (default): the player rolls each once, buttons go as they roll', async () => {
+  const g = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:stealth' });
+  await h.onCommand(g);
+  assert.match(g.calls.replies[0].content, /Athletics\*\* and \*\*Stealth/);
+  assert.deepEqual(buttonIds(g.calls.replies[0]), ['dr:req:1:0', 'dr:req:1:1']);
+
+  const first = press('dr:req:1:0', A);
+  await h.onButton(first);
+  assert.equal(store.getRoll(1).key, 'skill:athletics');
+  assert.deepEqual(buttonIds(first.calls.messageEdits.at(-1)), ['dr:req:1:1']);
+
+  const again = press('dr:req:1:0', A);
+  await h.onButton(again);
+  assert.match(again.calls.replies[0].content, /already rolled that one/);
+
+  const second = press('dr:req:1:1', A);
+  await h.onButton(second);
+  assert.equal(store.getRoll(2).key, 'skill:stealth');
+  assert.deepEqual(second.calls.messageEdits.at(-1).components, []);
+});
+
+test('/request: a DC per roll; a roll without its own DC uses dc', async () => {
+  await h.onCommand(cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:stealth', what3: 'perception', dc: 15, dc2: 25 }));
+  await h.onButton(press('dr:req:1:1', A));
+  await h.onButton(press('dr:req:1:0', A));
+  await h.onButton(press('dr:req:1:2', A));
+  assert.equal(store.getRoll(1).dc, 25); // Stealth
+  assert.equal(store.getRoll(2).dc, 15); // Athletics
+  assert.equal(store.getRoll(3).dc, 15); // Perception: falls back to dc
+});
+
+test('/request: a DC for a roll that was not asked is refused', async () => {
+  const g = cmd('request', GM, { player: A, what: 'skill:athletics', dc3: 12 });
+  await h.onCommand(g);
+  assert.ok(isEphemeral(g.calls.replies[0]));
+  assert.match(g.calls.replies[0].content, /dc3.*what3/);
+});
+
+test('group request with several rolls (default): each rolls all they have; the summary tracks each', async () => {
+  await h.onCommand(cmd('request', GM, { everyone: true, what: 'skill:athletics', what2: 'perception', dc2: 12 }));
+  const ezren = press('dr:req:1:1', B); // Ezren has Perception only: done after it
+  await h.onButton(ezren);
+  assert.equal(store.getRoll(1).dc, 12);
+  assert.ok(!ezren.calls.messageEdits?.length, 'buttons stay while Valeros still rolls');
+
+  await h.onButton(press('dr:req:1:0', A));
+  let summary = allText(client.edits.at(-1).payload);
+  assert.match(summary, /Valeros: .*Athletics \d+.*⏳ Perception/);
+  assert.match(summary, /Ezren: .*Perception \d+/);
+
+  const last = press('dr:req:1:1', A);
+  await h.onButton(last);
+  assert.deepEqual(last.calls.messageEdits.at(-1).components, []);
+  summary = allText(client.edits.at(-1).payload);
+  assert.ok(!/⏳/.test(summary));
+});
+
+test('/request lists pickone and dc2-dc4', async () => {
+  const { commands } = await import('../src/commands.js');
+  const opts = commands.find((c) => c.name === 'request').options;
+  for (const n of ['pickone', 'dc2', 'dc3', 'dc4']) assert.ok(opts.some((o) => o.name === n), n);
+  assert.ok(opts.length <= 25);
 });
