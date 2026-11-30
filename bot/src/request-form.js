@@ -47,7 +47,7 @@ export function formPayload(draft, { players, rollables, targets }) {
   const open = draft.keys.filter((k) => !covered(k));
   const attacks = open.filter((k) => kind(k) === 'Attack').length;
   const fromTarget = draft.keys.some((k) => kind(k) === 'Attack') ? (draft.keys.some((k) => kind(k) !== 'Attack') ? 'AC/DC' : 'AC') : 'DC';
-  const setLabel = !open.length && draft.keys.length ? `${fromTarget} from target` : !attacks ? 'Set DCs' : attacks === open.length ? 'Set AC' : 'Set DC/AC';
+  const setLabel = !open.length && draft.keys.length ? `${fromTarget} from target` : attacks && attacks === open.length ? 'Set AC' : 'Set DCs'; // mixed: each box in the pop-up says AC or DC
   const filtered = isFiltered(draft);
   const everyone = filtered ? 'Everyone here' : 'Everyone';
   const who = draft.playerId === '*' ? everyone : players.find((p) => p.discordId === draft.playerId)?.name ?? '—';

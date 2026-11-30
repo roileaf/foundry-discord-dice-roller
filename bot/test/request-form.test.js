@@ -258,7 +258,7 @@ test('form: with a target, Set DCs only asks for the rolls it does not cover', a
   await h.onSelect(sel('dr:rqf:1:rolls', ['strike:longsword']));
   const mixed = sel('dr:rqf:1:group', ['Perception']);
   await h.onSelect(mixed);
-  assert.equal(byId(last(mixed), 'dcs').label, 'Set DC/AC'); // no target yet: Trip and Longsword need one
+  assert.equal(byId(last(mixed), 'dcs').label, 'Set DCs'); // mixed rolls: the pop-up says AC or DC per roll
   await h.onSelect(sel('dr:rqf:1:rolls', ['perception']));
   const t = sel('dr:rqf:1:target', ['t1']);
   await h.onSelect(t);
