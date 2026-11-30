@@ -572,8 +572,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       draft.group = value;
     } else if (field === 'rolls') {
       const { rollables } = formData(draft);
-      const keys = pickRolls(draft, rollables, i.values ?? []);
-      if (!keys) throw new UserError(`A request can have up to four rolls. Remove one first.`);
+      const { keys, error } = pickRolls(draft, rollables, i.values ?? []);
+      if (error) throw new UserError(error);
       for (const k of keys) {
         draft.labels[k] ??= rollables.find((r) => r.key === k)?.label ?? k;
         (draft.groups ??= {})[k] ??= rollables.find((r) => r.key === k)?.group;

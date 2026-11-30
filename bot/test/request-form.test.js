@@ -253,3 +253,21 @@ test('form: skill actions with a target use its DC; mixed rolls say "Set DC/AC"'
   assert.match(last(t).content, /Trip \(Athletics\) \(vs Goblin Warrior's DC\)/);
   assert.equal(byId(last(t), 'dcs').label, 'Set DC/AC');
 });
+
+test('form: the attack list picks one attack; other kinds pick several', async () => {
+  await openForm({ player: A });
+  const g = sel('dr:rqf:1:group', ['Attack']);
+  await h.onSelect(g);
+  assert.equal(byId(last(g), 'rolls').max_values, 1);
+  assert.equal(byId(last(g), 'rolls').min_values, 0);
+  const s = sel('dr:rqf:1:group', ['Skill']);
+  await h.onSelect(s);
+  assert.equal(byId(last(s), 'rolls').max_values, 2);
+});
+
+test('pickRolls refuses a second attack', async () => {
+  const { pickRolls } = await import('../src/request-form.js');
+  const rollables = [{ key: 'strike:a', group: 'Attack' }, { key: 'strike:b', group: 'Attack' }, { key: 'skill:x', group: 'Skill' }];
+  assert.deepEqual(pickRolls({ keys: ['skill:x'], group: 'Attack' }, rollables, ['strike:a']), { keys: ['skill:x', 'strike:a'] });
+  assert.match(pickRolls({ keys: [], group: 'Attack' }, rollables, ['strike:a', 'strike:b']).error, /one attack/);
+});

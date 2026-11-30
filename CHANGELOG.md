@@ -2,6 +2,7 @@
 
 ## Unreleased (bot only)
 
+- Request form: one attack per request (the attack list is single-choice).
 - Request form: attacks say AC, not DC (**Set AC**, "AC: Longsword"). With a target, the form shows that attacks and skill actions use its AC/DC ("Longsword (vs Goblin's AC)"). A number you type still wins.
 
 ## 0.5.2

@@ -72,7 +72,10 @@ export function formPayload(draft, { players, rollables, targets }) {
     const options = inGroup
       .slice(0, 25)
       .map((r) => ({ label: cut(r.label), value: r.key, ...(draft.keys.includes(r.key) ? { default: true } : {}) }));
-    rows.push(row(select(`${id}:rolls`, `${group}: pick rolls (up to ${MAX_ROLLS} in all)`, options, { min_values: 0, max_values: Math.min(MAX_ROLLS, options.length) })));
+    // One attack per request: a second strike would be its own request.
+    const max = group === ATTACK ? 1 : Math.min(MAX_ROLLS, options.length);
+    const hint = group === ATTACK ? 'Attack: pick one' : `${group}: pick rolls (up to ${MAX_ROLLS} in all)`;
+    rows.push(row(select(`${id}:rolls`, hint, options, { min_values: 0, max_values: max })));
   }
   if (targets.length) {
     const opts = [{ label: 'No target', value: '-' }, ...targets.slice(0, 24).map((t) => ({ label: cut(t.name), value: t.tokenId }))];
@@ -91,16 +94,20 @@ export function formPayload(draft, { players, rollables, targets }) {
   return { content: lines.join('\n'), components: rows.slice(0, 5) };
 }
 
+const ATTACK = 'Attack';
+
 /**
  * The rolls menu replaced its category's picks: keep the others, add these (in menu order).
- * Returns the new key list, or null when it would go over MAX_ROLLS.
+ * Returns { keys }, or { error } for more than MAX_ROLLS rolls or more than one attack.
  */
 export function pickRolls(draft, rollables, picked) {
   const group = (k) => rollables.find((r) => r.key === k)?.group ?? 'Other';
   const current = groupsOf(rollables).includes(draft.group) ? draft.group : groupsOf(rollables)[0];
   const kept = draft.keys.filter((k) => group(k) !== current);
   const keys = [...kept, ...picked.filter((k) => !kept.includes(k))];
-  return keys.length > MAX_ROLLS ? null : keys;
+  if (keys.filter((k) => group(k) === ATTACK).length > 1) return { error: 'A request can have one attack.' };
+  if (keys.length > MAX_ROLLS) return { error: 'A request can have up to four rolls. Remove one first.' };
+  return { keys };
 }
 
 /** The "Set DCs" pop-up: one box per roll (empty = no DC, or the target's). Attacks get an AC box. */
