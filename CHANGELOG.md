@@ -2,6 +2,10 @@
 
 ## Unreleased (bot only)
 
+- **Every command is a form now.** No command has options: type the command and press Enter. Run `npm run register` after updating the bot.
+  - `/roll` opens a private form: kind of roll, the roll, its options (MAP, advantage, edge…), a target, **Modifier…** (modifier, initiative, and a DC for GMs), **Secret**, **Roll**. GMs first pick who rolls: a PC or a creature on the scene.
+  - `/r`, `/target` and `/hero` open a pop-up.
+  - `/kingdom` opens a menu: **Status**, **Activity check**, **Event check**, **Turn tracker**, and the GM's **Collect**, **Upkeep**, **Event**, **End turn**. Checks pick the phase, activity, skill and group from menus.
 - Request form, Daggerheart: says **Difficulty**, never DC or AC. An attack with a target still asks for its Difficulty (Daggerheart creatures don't sync one).
 - Request form, Draw Steel: **Set difficulty** takes easy, medium or hard per test, and the test is judged as soon as it's rolled. Abilities have nothing to set. Before, the number typed there was ignored.
 - Group check summary names what was set: AC, Difficulty, or Draw Steel's level.

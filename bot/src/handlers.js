@@ -5,6 +5,7 @@ import { skillAction, actionEffect, defenseKey } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 import { createKingdomHandlers } from './kingdom-handlers.js';
 import { newDraft, formPayload, pickRolls, dcModal, readDcs, isFiltered, coveredByTarget, openKeys, measureOf } from './request-form.js';
+import { diceModal, targetModal, heroModal, modalValue, newRollDraft, rollFormPayload, rollMoreModal, readModifier, rollValues, targetable, newKingdomDraft, kingdomHubPayload, kingdomCheckPayload, kingdomMoreModal, kingdomValues } from './command-forms.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 
@@ -745,10 +746,242 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
   const kingdom = createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral: EPHEMERAL, client, log });
 
-  const commandHandlers = {
-    kingdom: (i) => kingdom.command(i),
 
+  // --- Command forms (/roll, /kingdom; pop-ups for /r, /target, /hero) ---
+
+  /** Option values from a form, read the way a slash command's options are. */
+  const optionsOf = (values) => ({
+    getString: (n) => (values[n] === undefined || values[n] === null ? null : String(values[n])),
+    getInteger: (n) => (values[n] === undefined || values[n] === null ? null : Number(values[n])),
+    getBoolean: (n) => (values[n] === undefined || values[n] === null ? null : !!values[n]),
+    getUser: (n) => (values[n] ? { id: String(values[n]) } : null),
+    getSubcommand: () => values.__sub ?? null,
+    getFocused: () => null,
+  });
+
+  /**
+   * The interaction, seen as the command with these option values. `done`: the form was a message, so
+   * its text becomes `done` and the command's reply is posted as a new message.
+   */
+  function asCommand(i, commandName, values, { done = null } = {}) {
+    const w = Object.create(i);
+    w.commandName = commandName;
+    w.options = optionsOf(values);
+    let closed = false;
+    let last = null;
+    const close = async () => {
+      if (closed || !done) return;
+      closed = true;
+      await i.update({ content: done, components: [] });
+    };
+    w.reply = async (payload) => {
+      if (!done) return i.reply(payload);
+      await close();
+      last = await i.followUp(payload);
+      return last;
+    };
+    w.fetchReply = async () => (done ? last : i.fetchReply());
+    w.followUp = (payload) => i.followUp(payload);
+    w.deferReply = async (payload) => (done ? close() : i.deferReply(payload));
+    w.editReply = (payload) => (done ? i.followUp(payload) : i.editReply(payload));
+    w.update = (payload) => i.update(payload);
+    w.showModal = (modal) => i.showModal(modal);
+    return w;
+  }
+
+  const forms = new Map();
+  let nextFormId = 1;
+  function addForm(draft) {
+    forms.set(draft.id, draft);
+    if (forms.size > 100) forms.delete(forms.keys().next().value);
+    return draft;
+  }
+  function formFor(i, id) {
+    const draft = forms.get(id);
+    if (!draft) throw new UserError('This form expired. Run the command again.');
+    if (draft.userId !== i.user.id) throw new UserError('This form belongs to someone else.');
+    return draft;
+  }
+
+  /** Who rolls in the /roll form: the roller's own PC ("me"), a PC ("pc:<id>") or a creature ("npc:<token>"). */
+  function formActor(draft) {
+    const [kind, ref] = String(draft.actor ?? 'me').split(/:(.*)/);
+    if (kind === 'pc') return actorById(draft.worldId, ref);
+    if (kind === 'npc') return creatureActor(draft.worldId, ref);
+    return resolveActor(snapshotOf(draft.worldId), draft.userId, { gmIds }).actor ?? null;
+  }
+
+  function rollFormData(draft) {
+    const snap = snapshotOf(draft.worldId);
+    const actors = [];
+    if (draft.gm) {
+      const own = resolveActor(snap, draft.userId, { gmIds }).actor;
+      if (own) actors.push({ value: 'me', label: `${own.name} (yours)` });
+      for (const a of snap?.actors ?? []) if (a.actorId !== own?.actorId) actors.push({ value: `pc:${a.actorId}`, label: a.name });
+      for (const t of snap?.targets ?? []) actors.push({ value: `npc:${t.tokenId}`, label: `${t.name} (creature)` });
+    }
+    const actor = draft.actor || !draft.gm ? formActor(draft) : null;
+    const rollables = actor ? rollablesOf(actor) : [];
+    const r = rollables.find((x) => x.key === draft.key);
+    let targets = [];
+    if (targetable(r)) {
+      const pcs = (snap?.actors ?? []).map((a) => ({ value: `pc:${a.actorId}`, label: a.name }));
+      const creatures = (snap?.targets ?? []).map((t) => ({ value: t.tokenId, label: `${t.name}${t.offGuard ? ' (off-guard)' : ''}` }));
+      targets = actor?.npc ? pcs : r.rule === 'damage' ? [...pcs, ...creatures] : creatures;
+    }
+    return { actorName: actor?.name ?? null, actors, rollables, targets };
+  }
+
+  async function openRollForm(i) {
+    const worldId = worldFor(i);
+    const gm = isGm(i.user.id);
+    if (!gm) actorFor(i, worldId, { allowPc: false }); // not linked: say so now
+    const draft = addForm(newRollDraft({ id: nextFormId++, userId: i.user.id, worldId, gm, actor: gm ? null : 'me' }));
+    await i.reply({ ...rollFormPayload(draft, rollFormData(draft)), flags: EPHEMERAL });
+  }
+
+  async function openKingdomForm(i) {
+    const worldId = worldFor(i);
+    const draft = addForm(newKingdomDraft({ id: nextFormId++, userId: i.user.id, worldId, gm: isGm(i.user.id) }));
+    await i.reply({ ...renderCommandForm(draft), flags: EPHEMERAL });
+  }
+
+  function renderCommandForm(draft) {
+    if (draft.type === 'roll') return rollFormPayload(draft, rollFormData(draft));
+    const data = kingdom.formData(draft.worldId, draft);
+    return draft.view === 'hub' ? kingdomHubPayload(draft, data) : kingdomCheckPayload(draft, data);
+  }
+
+  async function onCommandFormSelect(i, id, field) {
+    const draft = formFor(i, id);
+    const values = i.values ?? [];
+    const value = values[0] ?? null;
+    if (draft.type === 'roll') {
+      if (field === 'actor') {
+        draft.actor = value;
+        Object.assign(draft, { group: null, key: null, mode: null, variant: 0, target: null, secret: String(value).startsWith('npc:') });
+      } else if (field === 'group') {
+        draft.group = value;
+      } else if (field === 'key') {
+        draft.key = value;
+        Object.assign(draft, { mode: null, variant: 0, target: null });
+      } else if (field === 'opts') {
+        const mode = values.filter((v) => v.startsWith('mode:'));
+        const variant = values.filter((v) => v.startsWith('variant:'));
+        if (mode.length > 1 || variant.length > 1) throw new UserError('Pick one mode and one variant at most.');
+        draft.mode = mode[0]?.slice(5) ?? null;
+        draft.variant = Number(variant[0]?.slice(8)) || 0;
+      } else if (field === 'target') {
+        draft.target = value && value !== '-' ? value : null;
+      }
+    } else if (field === 'phase') {
+      draft.phase = value;
+    } else if (field === 'activity') {
+      Object.assign(draft, { activity: value, skill: null, group: null });
+    } else if (field === 'event') {
+      Object.assign(draft, { event: value, skill: null });
+    } else if (field === 'skill' || field === 'group') {
+      draft[field] = value;
+    }
+    await i.update(renderCommandForm(draft));
+  }
+
+  async function onCommandFormButton(i, id, field, extra) {
+    const draft = formFor(i, id);
+    if (field === 'cancel') {
+      forms.delete(id);
+      await i.update({ content: 'Cancelled.', components: [] });
+      return;
+    }
+    if (field === 'secret') {
+      draft.secret = !draft.secret;
+      await i.update(renderCommandForm(draft));
+      return;
+    }
+    if (field === 'more') {
+      await i.showModal(draft.type === 'roll' ? rollMoreModal(draft) : kingdomMoreModal(draft, kingdom.formData(draft.worldId, draft).leaders));
+      return;
+    }
+    if (draft.type === 'roll') {
+      if (field === 'actor') {
+        if (!draft.gm) return;
+        draft.actor = null;
+        await i.update(renderCommandForm(draft));
+        return;
+      }
+      if (field !== 'go') return;
+      if (!draft.key) throw new UserError('Pick a roll first.');
+      await commandHandlers.roll(asCommand(i, 'roll', rollValues(draft), { done: '🎲 Rolled.' }));
+      forms.delete(id);
+      return;
+    }
+    // /kingdom
+    if (field === 'back') {
+      Object.assign(draft, { view: 'hub', activity: null, skill: null, group: null, event: null });
+      await i.update(renderCommandForm(draft));
+      return;
+    }
+    if (field === 'view') {
+      Object.assign(draft, { view: extra === 'eventroll' ? 'eventroll' : 'roll', activity: null, skill: null, group: null, event: null });
+      await i.update(renderCommandForm(draft));
+      return;
+    }
+    if (field === 'sub') {
+      if (!['status', 'turn', 'collect', 'upkeep', 'event', 'endturn'].includes(extra)) return;
+      await commandHandlers.kingdom(asCommand(i, 'kingdom', { __sub: extra }, { done: '👑 Done.' }));
+      forms.delete(id);
+      return;
+    }
+    if (field !== 'go') return;
+    if (!draft.skill) throw new UserError('Pick a skill first.');
+    await commandHandlers.kingdom(asCommand(i, 'kingdom', kingdomValues(draft), { done: '🎲 Rolled.' }));
+    forms.delete(id);
+  }
+
+  /** A form's "Modifier…" pop-up was sent. */
+  async function onCommandFormModal(i, id) {
+    const draft = formFor(i, id);
+    const modifier = readModifier(modalValue(i, 'modifier'));
+    if (modifier === null) throw new UserError('Modifier must be a number from -20 to 20 (or empty).');
+    draft.modifier = modifier;
+    if (draft.type === 'roll') {
+      if (draft.gm) {
+        const raw = String(modalValue(i, 'dc') ?? '').trim();
+        if (raw && !/^\d{1,2}$/.test(raw)) throw new UserError('DC must be a number from 0 to 99 (or empty).');
+        draft.dc = raw ? Number(raw) : null;
+      }
+      draft.initiative = modalValue(i, 'initiative') === 'yes';
+    } else {
+      const leader = modalValue(i, 'leader');
+      draft.leader = leader && leader !== '-' ? leader : null;
+    }
+    await i.update(renderCommandForm(draft));
+  }
+
+  /** /r, /target and /hero pop-ups were sent: run the command with their answers. */
+  async function onCommandPopup(i, action) {
+    if (action === 'fdice') {
+      const formula = String(modalValue(i, 'formula') ?? '').trim();
+      if (!formula) throw new UserError('Type a dice formula, e.g. 2d6+3.');
+      return commandHandlers.r(asCommand(i, 'r', { formula, secret: modalValue(i, 'secret') === 'yes' }));
+    }
+    if (action === 'ftarget') {
+      return commandHandlers.target(asCommand(i, 'target', { target: modalValue(i, 'target') ?? 'clear', offguard: modalValue(i, 'offguard') === 'yes' }));
+    }
+    if (action === 'fhero') {
+      const player = modalValue(i, 'player');
+      if (!player) throw new UserError('Pick a character.');
+      return commandHandlers.hero(asCommand(i, 'hero', { player, amount: Number(modalValue(i, 'amount') ?? 1) || 1 }));
+    }
+  }
+
+  const commandHandlers = {
+    /** /kingdom with no subcommand opens the kingdom menu. */
+    kingdom: (i) => (i.options.getSubcommand?.(false) ? kingdom.command(i) : openKingdomForm(i)),
+
+    /** /roll has no options: it opens the roll form, whose Roll button runs this with its picks. */
     async roll(i) {
+      if (!i.options.getString('what')) return openRollForm(i);
       const worldId = worldFor(i);
       const { pc, key } = splitWhat(i.options.getString('what'));
       const npcId = i.options.getString('npc');
@@ -838,6 +1071,11 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (!isGm(i.user.id)) fail('not-gm');
       const worldId = worldFor(i);
       const value = i.options.getString('target');
+      if (!value) {
+        const current = store.getChannelTarget?.(i.channelId);
+        await i.showModal(targetModal(snapshotOf(worldId)?.targets ?? [], current?.worldId === worldId ? current.tokenId : null));
+        return;
+      }
       if (value === 'clear') {
         await store.setChannelTarget(i.channelId, null);
         await i.reply({ content: '🎯 Target cleared.' });
@@ -855,6 +1093,12 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (!isGm(i.user.id)) fail('not-gm');
       const worldId = worldFor(i);
       const player = i.options.getUser('player');
+      if (!player) {
+        const players = (snapshotOf(worldId)?.actors ?? []).filter((a) => a.ownerDiscordId && a.heroPoints).map((a) => ({ discordId: a.ownerDiscordId, name: a.name }));
+        if (!players.length) throw new UserError('No linked character here has Hero Points.');
+        await i.showModal(heroModal(players));
+        return;
+      }
       const res = resolveActor(snapshotOf(worldId), player?.id, { gmIds });
       if (res.error === 'not-linked') throw new UserError(`<@${player?.id}> isn't linked to a character in this campaign.`);
       if (res.error) fail(res.error, i);
@@ -879,6 +1123,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     },
 
     async r(i) {
+      if (!i.options.getString('formula')) return i.showModal(diceModal());
       const worldId = worldFor(i, { optional: true });
       const r = attempt(() => rollFormula(i.options.getString('formula'), rng));
       const partial = { kind: 'free', rule: 'total', label: r.formula, formula: r.formula, terms: r.terms, total: r.total, needs: null };
@@ -1384,7 +1629,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
     onButton: (i) =>
       guard(i, async () => {
-        const [prefix, action, id, extra] = String(i.customId).split(':');
+        const [prefix, action, id, extra, extra2] = String(i.customId).split(':');
+        if (prefix === 'dr' && action === 'f') return onCommandFormButton(i, Number(id), extra, extra2);
         if (prefix !== 'dr' || !buttonHandlers[action]) return;
         await buttonHandlers[action](i, Number(id), extra);
       }),
@@ -1395,6 +1641,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         if (prefix === 'dr' && action === 'area') return rollSaves(i, Number(id));
         if (prefix === 'dr' && action === 'tgt') return pickTarget(i, Number(id));
         if (prefix === 'dr' && action === 'rqf') return onFormSelect(i, Number(id), kind);
+        if (prefix === 'dr' && action === 'f') return onCommandFormSelect(i, Number(id), kind);
         if (prefix !== 'dr' || action !== 'dmgsel') return;
         const value = i.values?.[0];
         await rollDamage(i, Number(id), kind === 'critical', value === 'base' || value === undefined ? null : Number(value));
@@ -1404,6 +1651,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       guard(i, async () => {
         const [prefix, action, id] = String(i.customId).split(':');
         if (prefix === 'dr' && action === 'rqfdc') return onFormModal(i, Number(id));
+        if (prefix === 'dr' && action === 'fm') return onCommandFormModal(i, Number(id));
+        if (prefix === 'dr' && ['fdice', 'ftarget', 'fhero'].includes(action)) return onCommandPopup(i, action);
         if (prefix !== 'dr' || action !== 'dc') return;
         if (!isGm(i.user.id)) fail('not-gm');
         const roll = store.getRoll(Number(id));

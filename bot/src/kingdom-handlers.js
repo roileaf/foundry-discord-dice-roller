@@ -487,9 +487,36 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
     },
   };
 
+  /**
+   * Lists for the /kingdom check form: activities with a check (by phase), the skills for the picked
+   * activity or event, the negotiation groups, the events to roll, the filled leader roles.
+   */
+  function formData(worldId, draft) {
+    const kingdom = kingdomOf(worldId);
+    const activities = (kingdom.activities ?? []).filter(hasCheck).map((a) => ({ value: a.id, label: a.title, phase: a.phase ?? 'other', needsGroup: a.dc === 'negotiation' || a.dc === 'negotiationOrControl' }));
+    const events = eventChoices(worldId, kingdom).map((c) => ({ value: c.value, label: c.name }));
+    let skills = [];
+    if (draft.view === 'eventroll') {
+      const entry = eventEntries(worldId, kingdom).find((e) => eventValue(e) === draft.event);
+      skills = entry ? eventSkillChoices(kingdom, entry.event.id, entry.stage) : [];
+    } else if (draft.activity) skills = skillChoices(kingdom, draft.activity);
+    const groups = (kingdom.groups ?? []).map((g, idx) => ({ value: String(idx), label: String(g.name) }));
+    const leaders = LEADER_ORDER.filter((r) => kingdom.leaders?.[r] && !kingdom.leaders[r].vacant).map((r) => ({ value: r, label: leaderText(kingdom, r) }));
+    return {
+      kingdomName: kingdom.name ?? 'Kingdom',
+      activities,
+      events,
+      skills: skills.map((s) => ({ value: s.value, label: s.name })),
+      groups,
+      leaders,
+      leaderName: draft.leader ? leaderText(kingdom, draft.leader) : null,
+    };
+  }
+
   return {
     command,
     buttons,
+    formData,
 
     /** Choices for a /kingdom option, or null when the option isn't a kingdom one. */
     autocomplete(i, focused) {

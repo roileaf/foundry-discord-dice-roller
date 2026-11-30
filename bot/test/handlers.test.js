@@ -1329,12 +1329,15 @@ test('autocomplete with nothing typed shows every kind of roll, including skill 
 
 const menuIn = (payload, prefix) => (payload.components ?? []).flatMap((r) => r.components).find((c) => String(c.custom_id).startsWith(prefix));
 
-test('/roll and /request explain that target sets a skill action DC', async () => {
-  const { commands } = await import('../src/commands.js');
-  const opt = (cmdName) => commands.find((c) => c.name === cmdName).options.find((o) => o.name === 'target');
-  assert.match(opt('roll').description, /skill action/i);
-  assert.ok(opt('roll').description.length <= 100);
-  assert.deepEqual(commands.find((c) => c.name === 'request').options ?? [], []); // /request opens the form
+test('/roll form offers a target for a skill action (its DC comes from the creature)', async () => {
+  const open = cmd('roll', A);
+  await h.onCommand(open);
+  const id = menuIn(open.calls.replies[0], 'dr:f:').custom_id.split(':')[2];
+  const pick = (field, values) => Object.assign(makeInteraction({ type: 'select', customId: `dr:f:${id}:${field}`, userId: A, channelId: 'kchan' }), { values });
+  await h.onSelect(pick('group', ['Skill Action']));
+  const k = pick('key', ['action:trip']);
+  await h.onSelect(k);
+  assert.ok(menuIn(k.calls.updates.at(-1), `dr:f:${id}:target`).options.some((o) => o.value === 't1'));
 });
 
 test('skill action without a target: the GM DM offers the scene creatures; picking one sets its DC', async () => {

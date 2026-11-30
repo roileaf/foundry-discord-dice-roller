@@ -71,7 +71,7 @@ export function makeInteraction({ type = 'command', commandName, userId, values 
     channelId,
     channel: { id: channelId, parentId },
     options: optionsFrom(values),
-    fields: { getTextInputValue: (n) => fields[n] },
+    fields: { getTextInputValue: (n) => fields[n], getStringSelectValues: (n) => (fields[n] === undefined ? undefined : [].concat(fields[n])) },
     message: { id: 'origmsg', async edit(payload) { calls.messageEdits.push(payload); } },
     replied: false,
     async reply(payload) {
