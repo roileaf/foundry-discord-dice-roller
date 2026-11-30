@@ -436,7 +436,11 @@ export function gmButtons(roll) {
   }
   // Kingdom effects get their own rows (choice groups, then Apply): at most 3, so with the first row and
   // the event row a message stays within Discord's 5 rows.
-  return [buttons, ...kingdomButtons(roll), eventButtons(roll)].filter((b) => b.length).slice(0, 5).map((b) => row(...b));
+  // A skill action without a target: the GM picks the creature, whose DC then judges it.
+  const targetMenu = !judged(roll) && roll.targetOptions?.length
+    ? [{ type: 3, custom_id: `dr:tgt:${roll.id}`, placeholder: 'Against which creature? (uses its DC)', options: roll.targetOptions }]
+    : [];
+  return [buttons, targetMenu, ...kingdomButtons(roll), eventButtons(roll)].filter((b) => b.length).slice(0, 5).map((b) => row(...b));
 }
 
 export function revealText(roll) {

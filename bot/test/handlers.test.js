@@ -1292,3 +1292,65 @@ test('autocomplete with nothing typed shows every kind of roll, including skill 
   await h.onAutocomplete(typed);
   assert.ok(typed.calls.responds[0].every((c) => /lore/i.test(c.name)), 'typing still filters normally');
 });
+
+// ---- Skill action targets ----
+
+const menuIn = (payload, prefix) => (payload.components ?? []).flatMap((r) => r.components).find((c) => String(c.custom_id).startsWith(prefix));
+
+test('/roll and /request explain that target sets a skill action DC', async () => {
+  const { commands } = await import('../src/commands.js');
+  const opt = (cmdName) => commands.find((c) => c.name === cmdName).options.find((o) => o.name === 'target');
+  assert.match(opt('roll').description, /skill action/i);
+  assert.ok(opt('roll').description.length <= 100);
+  assert.equal(opt('request').autocomplete, true);
+  assert.match(opt('request').description, /DC/);
+});
+
+test('skill action without a target: the GM DM offers the scene creatures; picking one sets its DC', async () => {
+  await h.onCommand(roll(A, { what: 'action:trip' }));
+  const dm = client.sent.at(-1).payload;
+  const menu = menuIn(dm, 'dr:tgt:1');
+  assert.ok(menu, 'target menu in the GM DM');
+  assert.deepEqual(menu.options.map((o) => o.value), ['t1', 't2']);
+
+  const notGm = sel('dr:tgt:1', A, ['t1'], 'dm');
+  await h.onSelect(notGm);
+  assert.ok(isEphemeral(notGm.calls.replies[0]));
+  assert.equal(store.getRoll(1).dc, undefined);
+
+  await h.onSelect(sel('dr:tgt:1', GM, ['t1'], 'dm'));
+  const r = store.getRoll(1);
+  assert.equal(r.dc, 17); // 10 + Reflex 7
+  assert.equal(r.outcome, 'Success');
+  assert.equal(r.targetName, 'Goblin Warrior');
+  assert.equal(r.targetTokenId, 't1');
+  const updated = client.edits.at(-1).payload;
+  assert.ok(!menuIn(updated, 'dr:tgt:'), 'menu gone once judged');
+  assert.match(allText(updated.components), /Apply Prone to Goblin Warrior/);
+});
+
+test('skill action with a target has no target menu', async () => {
+  await h.onCommand(roll(A, { what: 'action:trip', target: 't1' }));
+  assert.ok(!menuIn(client.sent.at(-1).payload, 'dr:tgt:'));
+});
+
+test('/request a skill action against a creature: its DC is used, the outcome stays with the GM', async () => {
+  await h.onCommand(cmd('request', GM, { player: A, what: 'action:trip', target: 't1' }));
+  const press = btn('dr:req:1', A);
+  press.channelId = 'kchan';
+  await h.onButton(press);
+  const r = store.getRoll(1);
+  assert.equal(r.dc, 17);
+  assert.equal(r.outcome, 'Success');
+  assert.equal(r.targetTokenId, 't1');
+  const publicCard = structuredClone(press.calls.replies[0]);
+  for (const e of publicCard.embeds ?? []) delete e.timestamp;
+  assert.ok(!/Success/.test(allText(publicCard)));
+  assert.match(allText(client.sent.at(-1).payload.components), /Apply Prone to Goblin Warrior/);
+});
+
+test('/request target autocomplete lists the scene creatures', async () => {
+  const a = ac('request', GM, { what: 'action:trip', __focused: { name: 'target', value: '' } });
+  await h.onAutocomplete(a);
+  assert.deepEqual(a.calls.responds[0].map((c) => c.value), ['t1', 't2']);
+});

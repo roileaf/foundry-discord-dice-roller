@@ -240,6 +240,62 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return Math.min(max, Math.max(0, value + change));
   }
 
+  /** A creature on the synced scene as a roll target (from a /request or the GM's pick), or null. */
+  function sceneTarget(worldId, tokenId) {
+    const token = tokenId ? (snapshotOf(worldId)?.targets ?? []).find((x) => x.tokenId === tokenId) : null;
+    return token ? { token, forcedOffGuard: false } : null;
+  }
+
+  /**
+   * Roll a /request: judged against its DC if the GM set one, otherwise against its target creature
+   * (an attack vs its AC, a skill action vs its save/Perception DC), otherwise left for the GM.
+   */
+  function requestPartial(request, rollable) {
+    const partial = withDamageFlags(attempt(() => rollRollable(rollable, { rng })), rollable);
+    if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') return { ...partial, dc: request.dc, presetDc: true, ...judge(partial, request.dc) };
+    return withTargetOptions(againstTarget(partial, rollable, sceneTarget(request.worldId, request.targetTokenId)), rollable, request.worldId);
+  }
+
+  /** The creature a /request rolls against (checked now, so a typo fails before anyone rolls), or null. */
+  function requestTarget(i, worldId) {
+    const tokenId = i.options.getString?.('target');
+    if (!tokenId) return null;
+    if (!sceneTarget(worldId, tokenId)) throw new UserError("That creature isn't on the synced scene. Pick one from the list.");
+    return tokenId;
+  }
+
+  /** A skill action rolled without a target: the scene's creatures, for the GM to pick one (its DC). */
+  function withTargetOptions(partial, rollable, worldId) {
+    if (!rollable.skillAction || partial.needs !== 'dc' || partial.targetName || partial.outcome) return partial;
+    const count = new Map();
+    const options = (snapshotOf(worldId)?.targets ?? []).slice(0, 25).map((t) => {
+      const n = (count.get(t.name) ?? 0) + 1;
+      count.set(t.name, n);
+      return { label: `${t.name}${n > 1 ? ` (${n})` : ''}`.slice(0, 100), value: t.tokenId };
+    });
+    return options.length ? { ...partial, targetOptions: options } : partial;
+  }
+
+  /** The GM picked the creature a skill action was against: its DC judges the roll. */
+  async function pickTarget(i, id) {
+    if (!isGm(i.user.id)) fail('not-gm');
+    const roll = store.getRoll(id);
+    if (!roll) throw new UserError('That roll no longer exists.');
+    if (roll.outcome) throw new UserError('That roll was already judged.');
+    const target = sceneTarget(roll.worldId, i.values?.[0]);
+    if (!target) throw new UserError("That creature isn't on the synced scene any more.");
+    const out = againstTarget(roll, { skillAction: roll.skillAction }, target);
+    const fields = { targetName: out.targetName, targetTokenId: out.targetTokenId ?? null, targetSceneId: out.targetSceneId ?? null, targetOptions: null };
+    if (out.dc === undefined || out.dc === null) {
+      await i.deferReply({ flags: EPHEMERAL });
+      const updated = await store.updateRoll(id, fields);
+      await i.editReply({ content: `${out.targetName} has no synced defense for this. Use Set DC.` });
+      await refreshGmDms(updated);
+      return;
+    }
+    await applyJudgement(i, roll, out.dc, { ...fields, dc: out.dc });
+  }
+
   /** "Hero Point" (PF2e) or "Inspiration" (5e). */
   const heroLabel = (actor) => actor?.heroPoints?.label ?? 'Hero Point';
 
@@ -306,6 +362,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       key,
       label: rollable.label,
       dc: i.options.getInteger('dc') ?? null,
+      targetTokenId: requestTarget(i, worldId),
       secret: !!i.options.getBoolean('secret'),
       guildId: i.guildId,
       channelId: i.channelId,
@@ -331,8 +388,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     if (!actor || !rollable) fail('unknown-pc');
     member.rollId = -1; // claim
     await store.updateRequest(request.id, { members: request.members });
-    let partial = attempt(() => rollRollable(rollable, { rng }));
-    if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, presetDc: true, ...judge(partial, request.dc) };
+    let partial = requestPartial(request, rollable);
     let roll;
     try {
       roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, dmGms: false, components: heroButton(request.worldId, actor, partial, request.secret) });
@@ -503,6 +559,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       }
       if (gmDc !== null && gmDc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: gmDc, presetDc: true, ...judge(partial, gmDc) };
       if (actor.npc) partial = { ...partial, npc: true };
+      else partial = withTargetOptions(partial, rollable, worldId);
       // Initiative: no DC to set; the total goes to Foundry's combat tracker.
       const isInitiative = rollable.key === 'initiative' || !!i.options.getBoolean('initiative');
       if (isInitiative) partial = { ...partial, needs: null, initiative: true, label: rollable.key === 'initiative' ? partial.label : `${partial.label} (Initiative)` };
@@ -609,6 +666,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         actorId: res.actor.actorId,
         key: rollable.key,
         dc: i.options.getInteger('dc') ?? null,
+        targetTokenId: requestTarget(i, worldId),
         secret: !!i.options.getBoolean('secret'),
         guildId: i.guildId,
         channelId: i.channelId,
@@ -965,9 +1023,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       await store.updateRequest(id, { rolledRollId: -1 }); // claim before awaiting, blocks double clicks
       let roll;
       try {
-        let partial = attempt(() => rollRollable(rollable, { rng }));
-        if (request.dc !== null && request.dc !== undefined && partial.needs === 'dc') partial = { ...partial, dc: request.dc, presetDc: true, ...judge(partial, request.dc) };
-        roll = await postRoll(i, { ...withDamageFlags(partial, rollable), requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, components: heroButton(request.worldId, actor, partial, request.secret) });
+        const partial = requestPartial(request, rollable);
+        roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, components: heroButton(request.worldId, actor, partial, request.secret) });
       } catch (err) {
         await store.updateRequest(id, { rolledRollId: null });
         throw err;
@@ -1123,6 +1180,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       guard(i, async () => {
         const [prefix, action, id, kind] = String(i.customId).split(':');
         if (prefix === 'dr' && action === 'area') return rollSaves(i, Number(id));
+        if (prefix === 'dr' && action === 'tgt') return pickTarget(i, Number(id));
         if (prefix !== 'dr' || action !== 'dmgsel') return;
         const value = i.values?.[0];
         await rollDamage(i, Number(id), kind === 'critical', value === 'base' || value === undefined ? null : Number(value));
@@ -1161,6 +1219,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           const rollable = findRollable(autocompleteActor(i, worldId), splitWhat(i.options.getString('what')).key);
           const pcs = rollable?.rule === 'damage' ? (snapshotOf(worldId)?.actors ?? []).map((a) => ({ name: a.name.slice(0, 100), value: `pc:${a.actorId}` })) : [];
           choices = [...pcs, ...creatures];
+        } else if (focused.name === 'target' && i.commandName === 'request') {
+          choices = (snapshotOf(worldId)?.targets ?? []).map((t) => ({ name: t.name.slice(0, 100), value: t.tokenId }));
         } else if (i.commandName === 'target') {
           if (isGm(i.user.id)) {
             choices = [

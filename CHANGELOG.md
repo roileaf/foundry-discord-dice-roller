@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (bot only)
+
+- Skill actions rolled without a `target`: the GM DM has an **Against which creature?** menu. Picking one sets the DC from that creature (Demoralize: its Will DC) and adds the Apply button.
+- `/request` has a `target` option: attacks are judged against the creature's AC, skill actions against its DC.
+- `/roll`'s `target` description now says it works for skill actions too.
+
 ## 0.5.0
 
 - **Structure bonuses** from the active settlement (and the capital, if Kingmaker Tools' include-capital setting is on) count in kingdom checks. Only built structures count. The Ruler gets the ruler bonus. The GM DM names the settlement.
