@@ -58,7 +58,7 @@ test('form: pick player, category and rolls, set DCs, pick one, send', async () 
   await openForm();
   const p = sel('dr:rqf:1:player', [A]);
   await h.onSelect(p);
-  assert.deepEqual(byId(last(p), 'group').options.map((o) => o.value), ['Perception', 'Skill', 'Attack', 'Other', 'Spell', 'Skill Action']);
+  assert.deepEqual(byId(last(p), 'group').options.map((o) => o.value), ['Perception', 'Skill', 'Skill Action', 'Attack', 'Other', 'Spell']);
 
   const g = sel('dr:rqf:1:group', ['Skill']);
   await h.onSelect(g);
@@ -293,4 +293,29 @@ test('pickRolls refuses a second attack', async () => {
   const rollables = [{ key: 'strike:a', group: 'Attack' }, { key: 'strike:b', group: 'Attack' }, { key: 'skill:x', group: 'Skill' }];
   assert.deepEqual(pickRolls({ keys: ['skill:x'], group: 'Attack' }, rollables, ['strike:a']), { keys: ['skill:x', 'strike:a'] });
   assert.match(pickRolls({ keys: [], group: 'Attack' }, rollables, ['strike:a', 'strike:b']).error, /one attack/);
+});
+
+// ---- Skill actions in requests ----
+
+test('form: Skill Action comes right after Skill in the kind list', async () => {
+  await openForm({ player: A });
+  const g = sel('dr:rqf:1:group', ['Skill']);
+  await h.onSelect(g);
+  const kinds = byId(last(g), 'group').options.map((o) => o.value);
+  assert.equal(kinds[kinds.indexOf('Skill') + 1], 'Skill Action');
+});
+
+test('/request everyone autocomplete offers skill actions', async () => {
+  const a = makeInteraction({ type: 'autocomplete', commandName: 'request', userId: GM, values: { everyone: true, __focused: { name: 'what', value: 'trip' } }, channelId: 'kchan' });
+  await h.onAutocomplete(a);
+  assert.ok(a.calls.responds[0].some((c) => c.value === 'action:trip'));
+});
+
+test('group request with a skill action and a target: the GM gets the Apply button', async () => {
+  await h.onCommand(cmd(GM, { everyone: true, what: 'action:trip', target: 't1' }));
+  const sentBefore = client.sent.length;
+  await h.onButton(makeInteraction({ type: 'button', customId: 'dr:req:1', userId: A, channelId: 'kchan' }));
+  assert.equal(store.getRoll(1).dc, 17);
+  const dm = client.sent.slice(sentBefore).find((s) => /Apply Prone to Goblin Warrior/.test(JSON.stringify(s.payload)));
+  assert.ok(dm, 'GM DM with Apply Prone');
 });

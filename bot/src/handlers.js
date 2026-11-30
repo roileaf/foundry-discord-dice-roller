@@ -652,7 +652,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     let partial = requestPartial(request, rollable, idx);
     let roll;
     try {
-      roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, dmGms: false, components: heroButton(request.worldId, actor, partial, request.secret) });
+      roll = await postRoll(i, { ...partial, requestId: request.id }, { worldId: request.worldId, actorId: actor.actorId, secret: request.secret, dmGms: !!rollable.skillAction, components: heroButton(request.worldId, actor, partial, request.secret) });
     } catch (err) {
       delete member.rolls[idx];
       await store.updateRequest(request.id, { members: request.members });

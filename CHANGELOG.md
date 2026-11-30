@@ -2,6 +2,7 @@
 
 ## Unreleased (bot only)
 
+- Requests and skill actions: the form lists **Skill Action** right after **Skill**, and a skill action from a group request now DMs the GM its outcome and **Apply** button.
 - Request form: one attack per request (the attack list is single-choice).
 - Request form: attacks say AC, not DC. With a target, attacks and skill actions use its AC/DC automatically: they drop out of **Set DCs**, which then asks only for the other rolls (or reads "AC from target" when nothing is left).
 

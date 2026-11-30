@@ -23,8 +23,15 @@ export const openKeys = (draft, kindOf) => draft.keys.filter((k) => !coveredByTa
 export const isFiltered = (draft) => !!draft.here && !draft.showAll;
 export const playersShown = (draft, players) => (isFiltered(draft) ? players.filter((p) => draft.here.includes(p.discordId)) : players);
 
-/** Groups ("Skill", "Save", …) in the order the rolls list them. */
-export const groupsOf = (rollables) => [...new Set(rollables.map((r) => r.group ?? 'Other'))];
+/** Groups ("Skill", "Save", …) in the order the rolls list them, with Skill Action right after Skill. */
+export function groupsOf(rollables) {
+  const groups = [...new Set(rollables.map((r) => r.group ?? 'Other'))];
+  const at = groups.indexOf('Skill Action');
+  if (at < 0 || !groups.includes('Skill')) return groups;
+  groups.splice(at, 1);
+  groups.splice(groups.indexOf('Skill') + 1, 0, 'Skill Action');
+  return groups;
+}
 
 /**
  * The form message. `players`: [{ discordId, name }] linked PCs; `rollables`: the picked player's rolls
