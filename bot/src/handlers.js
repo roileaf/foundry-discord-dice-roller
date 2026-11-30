@@ -312,7 +312,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const name = snap?.actors?.find((a) => a.actorId === m.actorId)?.name ?? m.actorId;
       const r = m.rollId ? store.getRoll(m.rollId) : null;
       if (!r) return `⏳ ${name}`;
-      return `${r.outcome ? (r.degree >= 2 ? '✅' : '❌') : '🎲'} ${name} — ${r.total}${r.outcome ? ` · ${r.outcome}` : ''}${r.natural === 20 || r.natural === 1 ? ` (nat ${r.natural})` : ''}`;
+      const picked = request.keys?.length > 1 ? `${r.label} ` : '';
+      return `${r.outcome ? (r.degree >= 2 ? '✅' : '❌') : '🎲'} ${name} — ${picked}${r.total}${r.outcome ? ` · ${r.outcome}` : ''}${r.natural === 20 || r.natural === 1 ? ` (nat ${r.natural})` : ''}`;
     });
     return {
       embeds: [
@@ -348,18 +349,45 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     );
   }
 
-  /** /request everyone:True — every linked PC that has the roll gets pinged; one button, one roll each. */
+  /** The rolls a /request offers: what, what2, what3, what4 (duplicates dropped). With several, the player picks one. */
+  function requestKeys(i) {
+    return [...new Set(['what', 'what2', 'what3', 'what4'].map((n) => i.options.getString(n)).filter(Boolean))];
+  }
+
+  /** "Roll X" buttons for a request: one per roll (`dr:req:<id>:<index>`), or the single `dr:req:<id>`. */
+  function requestButtons(id, labels) {
+    if (labels.length === 1) return [row(button(`dr:req:${id}`, `Roll ${labels[0]}`, 3, '🎲'))];
+    return [row(...labels.map((l, idx) => button(`dr:req:${id}:${idx}`, `Roll ${l}`.slice(0, 80), 3, '🎲')))];
+  }
+
+  const rollList = (labels) => (labels.length === 1 ? `**${labels[0]}**` : `one of **${labels.join('** or **')}**`);
+
+  /** The roll the player picked from a request (the button's index), checked against their character. */
+  function pickedRollable(request, actor, index) {
+    const keys = request.keys?.length ? request.keys : [request.key];
+    if (keys.length === 1) return findRollable(actor, keys[0]) ?? fail('unknown-pc');
+    const key = keys[Number(index)];
+    if (index === undefined || !key) throw new UserError('Pick one of the rolls.');
+    const rollable = findRollable(actor, key);
+    if (!rollable || rollable.rule === 'info') throw new UserError(`${actor.name} doesn't have that roll. Pick another.`);
+    return rollable;
+  }
+
+  /** /request everyone:True — every linked PC that has (one of) the roll(s) gets pinged; one roll each. */
   async function groupRequest(i, worldId) {
-    const key = i.options.getString('what');
-    const actors = (snapshotOf(worldId)?.actors ?? []).filter((a) => a.ownerDiscordId && findRollable(a, key));
-    if (!actors.length) throw new UserError('Nobody in this campaign has that roll.');
-    const rollable = findRollable(actors[0], key);
+    const keys = requestKeys(i);
+    const key = keys[0];
+    const actors = (snapshotOf(worldId)?.actors ?? []).filter((a) => a.ownerDiscordId && keys.some((k) => findRollable(a, k)));
+    if (!actors.length) throw new UserError(keys.length > 1 ? 'Nobody in this campaign has any of those rolls.' : 'Nobody in this campaign has that roll.');
+    const labels = keys.map((k) => actors.map((a) => findRollable(a, k)).find(Boolean)?.label ?? k);
+    const rollable = { label: labels.join(' or ') };
     const request = await store.addRequest({
       worldId,
       group: true,
       gmDiscordId: i.user.id,
       members: actors.map((a) => ({ discordId: a.ownerDiscordId, actorId: a.actorId, rollId: null })),
       key,
+      keys,
       label: rollable.label,
       dc: i.options.getInteger('dc') ?? null,
       targetTokenId: requestTarget(i, worldId),
@@ -369,8 +397,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     });
     const mentions = actors.map((a) => `<@${a.ownerDiscordId}>`).join(' ');
     await i.reply({
-      content: `🎲 ${mentions} — everyone roll **${rollable.label}**`,
-      components: [row(button(`dr:req:${request.id}`, `Roll ${rollable.label}`, 3, '🎲'))],
+      content: `🎲 ${mentions} — everyone roll ${rollList(labels)}`,
+      components: requestButtons(request.id, labels),
       allowedMentions: { users: actors.map((a) => a.ownerDiscordId) },
     });
     const msg = await i.fetchReply();
@@ -379,13 +407,13 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
   }
 
   /** A member presses the group request button: roll for their PC, update the summary. */
-  async function rollGroupMember(i, request) {
+  async function rollGroupMember(i, request, index) {
     const member = request.members.find((m) => m.discordId === i.user.id);
     if (!member) throw new UserError(isGm(i.user.id) ? 'Each player rolls their own in a group check.' : "You're not part of this group check.");
     if (member.rollId) throw new UserError('You already rolled this one.');
     const actor = actorById(request.worldId, member.actorId);
-    const rollable = findRollable(actor, request.key);
-    if (!actor || !rollable) fail('unknown-pc');
+    if (!actor) fail('unknown-pc');
+    const rollable = pickedRollable(request, actor, index);
     member.rollId = -1; // claim
     await store.updateRequest(request.id, { members: request.members });
     let partial = requestPartial(request, rollable);
@@ -657,14 +685,17 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const res = resolveActor(snapshotOf(worldId), target.id, { gmIds });
       if (res.error === 'not-linked') throw new UserError(`<@${target.id}> isn't linked to a character in this campaign.`);
       if (res.error) fail(res.error, i);
-      const rollable = findRollable(res.actor, i.options.getString('what'));
-      if (!rollable || rollable.rule === 'info') throw new UserError(`${res.actor.name} doesn't have that roll.`);
+      const rollables = requestKeys(i).map((k) => findRollable(res.actor, k));
+      if (rollables.some((r) => !r || r.rule === 'info')) throw new UserError(`${res.actor.name} doesn't have ${rollables.length > 1 ? 'all of those rolls' : 'that roll'}.`);
+      const rollable = rollables[0];
+      const labels = rollables.map((r) => r.label);
       const request = await store.addRequest({
         worldId,
         gmDiscordId: i.user.id,
         targetDiscordId: target.id,
         actorId: res.actor.actorId,
         key: rollable.key,
+        keys: rollables.map((r) => r.key),
         dc: i.options.getInteger('dc') ?? null,
         targetTokenId: requestTarget(i, worldId),
         secret: !!i.options.getBoolean('secret'),
@@ -672,8 +703,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
         channelId: i.channelId,
       });
       await i.reply({
-        content: `🎲 <@${target.id}>, roll **${rollable.label}**`,
-        components: [row(button(`dr:req:${request.id}`, `Roll ${rollable.label}`, 3, '🎲'))],
+        content: `🎲 <@${target.id}>, roll ${rollList(labels)}`,
+        components: requestButtons(request.id, labels),
         allowedMentions: { users: [target.id] },
       });
       const msg = await i.fetchReply();
@@ -1011,15 +1042,15 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       await refreshGmDms(updated);
     },
 
-    async req(i, id) {
+    async req(i, id, index) {
       const request = store.getRequest(id);
       if (!request) throw new UserError('That request no longer exists.');
-      if (request.group) return rollGroupMember(i, request);
+      if (request.group) return rollGroupMember(i, request, index);
       if (request.targetDiscordId !== i.user.id && !isGm(i.user.id)) throw new UserError('This roll is for someone else.');
       if (request.rolledRollId) throw new UserError('You already rolled this one.');
       const actor = actorById(request.worldId, request.actorId);
-      const rollable = findRollable(actor, request.key);
-      if (!actor || !rollable) fail('unknown-pc');
+      if (!actor) fail('unknown-pc');
+      const rollable = pickedRollable(request, actor, index);
       await store.updateRequest(id, { rolledRollId: -1 }); // claim before awaiting, blocks double clicks
       let roll;
       try {
@@ -1230,7 +1261,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
           }
         } else {
           const actor = autocompleteActor(i, worldId);
-          if (focused.name === 'what') {
+          if (/^what[2-4]?$/.test(focused.name)) {
             if (!actor && i.commandName === 'roll' && isGm(i.user.id)) choices = gmAllRolls(worldId);
             else choices = listRollables(actor).map((r) => ({ name: r.name, value: r.key }));
           } else {

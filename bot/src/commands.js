@@ -34,6 +34,9 @@ export const commands = [
     description: 'GM only: ask a player to roll, with a hidden DC',
     options: [
       { type: STRING, name: 'what', description: 'What they roll', required: true, autocomplete: true },
+      { type: STRING, name: 'what2', description: 'Or this roll: with several, the player picks one', autocomplete: true },
+      { type: STRING, name: 'what3', description: 'Or this roll', autocomplete: true },
+      { type: STRING, name: 'what4', description: 'Or this roll', autocomplete: true },
       { type: USER, name: 'player', description: 'Who should roll (or use everyone)' },
       { type: BOOLEAN, name: 'everyone', description: 'Ask every player in this campaign to roll' },
       { type: INTEGER, name: 'dc', description: 'Hidden DC / Difficulty', min_value: 0, max_value: 99 },

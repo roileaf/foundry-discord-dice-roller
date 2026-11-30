@@ -1354,3 +1354,72 @@ test('/request target autocomplete lists the scene creatures', async () => {
   await h.onAutocomplete(a);
   assert.deepEqual(a.calls.responds[0].map((c) => c.value), ['t1', 't2']);
 });
+
+// ---- Pick-one requests ----
+
+const press = (customId, userId) => makeInteraction({ type: 'button', customId, userId, channelId: 'kchan' });
+const buttonIds = (payload) => (payload.components ?? []).flatMap((r) => r.components).map((c) => c.custom_id);
+
+test('/request with several rolls: one button each, the player rolls just one', async () => {
+  const g = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:stealth', dc: 15 });
+  await h.onCommand(g);
+  const reply = g.calls.replies[0];
+  assert.deepEqual(buttonIds(reply), ['dr:req:1:0', 'dr:req:1:1']);
+  assert.match(reply.content, /Athletics\*\* or \*\*Stealth/);
+  assert.match(reply.content, /one/);
+
+  const p = press('dr:req:1:1', A);
+  await h.onButton(p);
+  assert.equal(store.getRoll(1).key, 'skill:stealth');
+  assert.equal(store.getRoll(1).dc, 15);
+  assert.deepEqual(p.calls.messageEdits.at(-1).components, []);
+
+  const again = press('dr:req:1:0', A);
+  await h.onButton(again);
+  assert.match(again.calls.replies[0].content, /already rolled/);
+  assert.ok(!store.getRoll(2));
+});
+
+test('/request with several rolls: rolls the player lacks are refused up front, duplicates dropped', async () => {
+  const g = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'save:will' });
+  await h.onCommand(g);
+  assert.ok(isEphemeral(g.calls.replies[0]));
+  assert.match(g.calls.replies[0].content, /Valeros doesn't have/);
+
+  const d = cmd('request', GM, { player: A, what: 'skill:athletics', what2: 'skill:athletics' });
+  await h.onCommand(d);
+  assert.deepEqual(buttonIds(d.calls.replies[0]), ['dr:req:1']);
+});
+
+test('group request with several rolls: everyone who has any of them, each picks one they have', async () => {
+  const g = cmd('request', GM, { everyone: true, what: 'skill:athletics', what2: 'save:will' });
+  await h.onCommand(g);
+  const req = store.getRequest(1);
+  assert.deepEqual(req.members.map((m) => m.actorId), ['valeros', 'ezren']);
+  assert.deepEqual(buttonIds(g.calls.replies[0]), ['dr:req:1:0', 'dr:req:1:1']);
+
+  const wrong = press('dr:req:1:0', B); // Ezren has no Athletics
+  await h.onButton(wrong);
+  assert.ok(isEphemeral(wrong.calls.replies[0]));
+  assert.match(wrong.calls.replies[0].content, /Ezren doesn't have/);
+  assert.equal(store.getRequest(1).members.find((m) => m.discordId === B).rollId, null);
+
+  await h.onButton(press('dr:req:1:1', B));
+  await h.onButton(press('dr:req:1:0', A));
+  const summary = allText(client.edits.at(-1).payload);
+  assert.match(summary, /Ezren — Will/);
+  assert.match(summary, /Valeros — Athletics/);
+  assert.match(allText(client.sent.find((s) => /Group check/.test(allText(s.payload))).payload), /Athletics or Will/);
+});
+
+test('/request what2 autocomplete lists the player\'s rolls', async () => {
+  const a = ac('request', GM, { player: A, __focused: { name: 'what2', value: 'stea' } });
+  await h.onAutocomplete(a);
+  assert.deepEqual(a.calls.responds[0].map((c) => c.value), ['skill:stealth']);
+});
+
+test('/request lists what2-what4 options', async () => {
+  const { commands } = await import('../src/commands.js');
+  const names = commands.find((c) => c.name === 'request').options.map((o) => o.name);
+  for (const n of ['what2', 'what3', 'what4']) assert.ok(names.includes(n), n);
+});
