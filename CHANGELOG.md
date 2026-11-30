@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (bot only)
+
+- Request form, Daggerheart: says **Difficulty**, never DC or AC. An attack with a target still asks for its Difficulty (Daggerheart creatures don't sync one).
+- Request form, Draw Steel: **Set difficulty** takes easy, medium or hard per test, and the test is judged as soon as it's rolled. Abilities have nothing to set. Before, the number typed there was ignored.
+- Group check summary names what was set: AC, Difficulty, or Draw Steel's level.
+
 ## 0.5.3
 
 Bot only: update your bot and run `npm run register`. The Foundry module is unchanged.

@@ -4,7 +4,7 @@ import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './r
 import { skillAction, actionEffect, defenseKey } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 import { createKingdomHandlers } from './kingdom-handlers.js';
-import { newDraft, formPayload, pickRolls, dcModal, readDcs, isFiltered, coveredByTarget, openKeys } from './request-form.js';
+import { newDraft, formPayload, pickRolls, dcModal, readDcs, isFiltered, coveredByTarget, openKeys, measureOf } from './request-form.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 
@@ -255,6 +255,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     const partial = withDamageFlags(attempt(() => rollRollable(rollable, { rng })), rollable);
     const dc = request.dcs?.[index] ?? request.dc;
     if (dc !== null && dc !== undefined && partial.needs === 'dc') return { ...partial, dc, presetDc: true, ...judge(partial, dc) };
+    // Draw Steel test: the GM picked easy/medium/hard in the form.
+    if (typeof dc === 'string' && partial.needs === 'difficulty') return { ...partial, difficulty: dc, presetDc: true, ...judge(partial, dc) };
     return withTargetOptions(againstTarget(partial, rollable, sceneTarget(request.worldId, request.targetTokenId)), rollable, request.worldId);
   }
 
@@ -325,9 +327,15 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       return `${icon(r)} ${name} — ${picked}${result(r)}`;
     });
     const dcs = keys.map((k, idx) => request.dcs?.[idx] ?? request.dc);
+    // "DC 15", "AC 18", "Difficulty 14" (Daggerheart), "Difficulty: Hard" (Draw Steel).
+    const setText = (d, idx) => {
+      if (typeof d === 'string') return `Difficulty: ${d[0].toUpperCase()}${d.slice(1)}`;
+      const m = request.measures?.[idx];
+      return `${m === 'AC' || m === 'Difficulty' ? m : 'DC'} ${d}`;
+    };
     const dcText = keys.length === 1 || dcs.every((d) => d === dcs[0])
-      ? (dcs[0] !== null && dcs[0] !== undefined ? `DC ${dcs[0]}` : null)
-      : dcs.map((d, idx) => (d !== null && d !== undefined ? `${request.labels?.[idx] ?? keys[idx]} DC ${d}` : null)).filter(Boolean).join(', ') || null;
+      ? (dcs[0] !== null && dcs[0] !== undefined ? setText(dcs[0], 0) : null)
+      : dcs.map((d, idx) => (d !== null && d !== undefined ? `${request.labels?.[idx] ?? keys[idx]} ${setText(d, idx)}` : null)).filter(Boolean).join(', ') || null;
     return {
       embeds: [
         {
@@ -408,6 +416,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       pickOne: spec.pickOne,
       dc: spec.dc ?? null,
       dcs: spec.slots.map((sl) => sl.dc ?? null),
+      measures: spec.slots.map((sl) => sl.measure ?? null),
       targetTokenId: spec.targetTokenId ?? null,
       secret: !!spec.secret,
       guildId: i.guildId,
@@ -538,6 +547,8 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       for (const k of keys) {
         draft.labels[k] ??= rollables.find((r) => r.key === k)?.label ?? k;
         (draft.groups ??= {})[k] ??= rollables.find((r) => r.key === k)?.group;
+        draft.measures ??= {};
+        if (!(k in draft.measures)) draft.measures[k] = measureOf(rollables.find((r) => r.key === k));
       }
       draft.keys = keys;
     } else if (field === 'target') {
@@ -555,7 +566,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     }
     if (field === 'dcs') {
       if (!draft.keys.length) throw new UserError('Pick a roll first.');
-      if (!openKeys(draft, (k) => draft.groups?.[k]).length) throw new UserError('The target sets the AC/DC for these rolls.');
+      if (!openKeys(draft, (k) => draft.groups?.[k]).length) throw new UserError('Nothing to set for these rolls: the target sets their AC/DC, or they have none.');
       await i.showModal(dcModal(draft, (k) => draft.labels[k] ?? k, (k) => draft.groups?.[k]));
       return;
     }
@@ -573,7 +584,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       playerId: draft.playerId === '*' ? null : draft.playerId,
       onlyIds: draft.playerId === '*' && isFiltered(draft) ? draft.here : null,
       // Rolls the target covers use its AC/DC, not one typed earlier.
-      slots: draft.keys.map((k) => ({ key: k, dc: coveredByTarget(draft, (x) => draft.groups?.[x])(k) ? null : draft.dcs[k] ?? null })),
+      slots: draft.keys.map((k) => ({ key: k, measure: draft.measures?.[k] ?? null, dc: coveredByTarget(draft, (x) => draft.groups?.[x])(k) ? null : draft.dcs[k] ?? null })),
       dc: null,
       pickOne: draft.pickOne && draft.keys.length > 1,
       secret: draft.secret,

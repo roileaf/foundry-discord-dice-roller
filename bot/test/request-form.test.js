@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { createStore } from '../src/store.js';
 import { createHandlers } from '../src/handlers.js';
 import { makeClient, makeInteraction } from './fakes.js';
+import { measureOf, newDraft, formPayload, dcModal, readDcs, openKeys } from '../src/request-form.js';
 
 const worlds = JSON.parse(readFileSync(new URL('./fixtures/worlds.json', import.meta.url)));
 const A = '111111111111111111'; // Valeros
@@ -327,4 +328,126 @@ test('form: a target without the needed defense says the GM sets the DC after th
   const t = sel('dr:rqf:1:target', ['t1']); // the goblin has no synced Fortitude
   await h.onSelect(t);
   assert.match(last(t).content, /Grapple \(Athletics\) \(vs Goblin Warrior's Fortitude DC: not synced, you set it after the roll\)/);
+});
+
+// --- Difficulty in other systems ---
+
+test('measureOf: what the GM sets for each kind of roll', () => {
+  assert.equal(measureOf({ rule: 'pf2e-degrees', group: 'Skill' }), 'DC');
+  assert.equal(measureOf({ rule: 'pf2e-degrees', group: 'Attack' }), 'AC');
+  assert.equal(measureOf({ rule: 'pass-fail', group: 'Attack' }), 'AC');
+  assert.equal(measureOf({ rule: 'duality', group: 'Trait' }), 'Difficulty');
+  assert.equal(measureOf({ rule: 'duality', group: 'Attack' }), 'Difficulty');
+  assert.equal(measureOf({ rule: 'ds-tiers', group: 'Test', test: true }), 'Level');
+  assert.equal(measureOf({ rule: 'ds-tiers', group: 'Ability' }), null);
+  assert.equal(measureOf({ rule: 'flat', group: 'Other' }), null);
+  assert.equal(measureOf({ rule: 'dnd5e-death-save', group: 'Save' }), null);
+});
+
+const DH = [
+  { key: 'trait:agility', label: 'Agility', group: 'Trait', rule: 'duality' },
+  { key: 'attack:blade', label: 'Blade', group: 'Attack', rule: 'duality' },
+];
+const dhDraft = (keys, extra = {}) => {
+  const d = newDraft({ id: 7, worldId: 'w', gmId: GM, playerId: A });
+  d.keys = keys;
+  for (const k of keys) {
+    const r = DH.find((x) => x.key === k);
+    d.labels[k] = r.label;
+    (d.groups ??= {})[k] = r.group;
+    (d.measures ??= {})[k] = measureOf(r);
+  }
+  return Object.assign(d, extra);
+};
+const dhData = { players: [{ discordId: A, name: 'Kai' }], rollables: DH, targets: [{ tokenId: 't1', name: 'Bandit' }] };
+
+test('Daggerheart: the form says Difficulty, never DC or AC', () => {
+  const d = dhDraft(['trait:agility', 'attack:blade']);
+  let p = formPayload(d, dhData);
+  assert.equal(comps(p).find((c) => c.custom_id === 'dr:rqf:7:dcs').label, 'Set difficulty');
+  const m = dcModal(d, (k) => d.labels[k], (k) => d.groups[k]);
+  assert.equal(m.title, 'Hidden difficulty');
+  assert.deepEqual(m.components.map((r) => r.components[0].label), ['Difficulty: Agility', 'Difficulty: Blade']);
+  d.dcs = { 'trait:agility': 14 };
+  p = formPayload(d, dhData);
+  assert.match(p.content, /Agility \(Difficulty 14\)/);
+  assert.doesNotMatch(p.content, /\b(DC|AC)\b/);
+});
+
+test('Daggerheart: an attack with a target still asks for its Difficulty (no synced value)', () => {
+  const d = dhDraft(['attack:blade'], { targetTokenId: 't1' });
+  assert.deepEqual(openKeys(d, (k) => d.groups[k]), ['attack:blade']);
+  const p = formPayload(d, dhData);
+  assert.equal(comps(p).find((c) => c.custom_id === 'dr:rqf:7:dcs').disabled, false);
+  assert.doesNotMatch(p.content, /AC/);
+});
+
+test('Draw Steel: a test takes easy/medium/hard; abilities have nothing to set', () => {
+  const d = newDraft({ id: 8, worldId: 'w', gmId: GM, playerId: A });
+  d.keys = ['test:might', 'ability:spike'];
+  d.labels = { 'test:might': 'Might Test', 'ability:spike': 'Spike' };
+  d.groups = { 'test:might': 'Test', 'ability:spike': 'Ability' };
+  d.measures = { 'test:might': 'Level', 'ability:spike': null };
+  const kindOf = (k) => d.groups[k];
+  assert.deepEqual(openKeys(d, kindOf), ['test:might']);
+  const m = dcModal(d, (k) => d.labels[k], kindOf);
+  assert.equal(m.title, 'Hidden difficulty');
+  assert.equal(m.components.length, 1);
+  assert.equal(m.components[0].components[0].label, 'Difficulty: Might Test');
+  assert.match(m.components[0].components[0].placeholder, /easy, medium or hard/);
+  assert.deepEqual(readDcs(d, () => 'Medium', kindOf), { dcs: { 'test:might': 'medium' } });
+  assert.deepEqual(readDcs(d, () => 'h', kindOf), { dcs: { 'test:might': 'hard' } });
+  assert.match(readDcs(d, () => '15', kindOf).error, /easy, medium or hard/);
+  d.dcs = { 'test:might': 'medium' };
+  const p = formPayload(d, { players: [{ discordId: A, name: 'Korva' }], rollables: [], targets: [] });
+  assert.match(p.content, /Might Test \(Medium\)/);
+});
+
+test('Draw Steel: only abilities picked → Set DCs is disabled', () => {
+  const d = newDraft({ id: 9, worldId: 'w', gmId: GM, playerId: A });
+  d.keys = ['ability:spike'];
+  d.groups = { 'ability:spike': 'Ability' };
+  d.measures = { 'ability:spike': null };
+  const p = formPayload(d, { players: [{ discordId: A, name: 'Korva' }], rollables: [{ key: 'ability:spike', label: 'Spike', group: 'Ability', rule: 'ds-tiers' }], targets: [] });
+  assert.equal(comps(p).find((c) => c.custom_id === 'dr:rqf:9:dcs').disabled, true);
+});
+
+test('Draw Steel request: the difficulty set in the form judges the test when rolled', async () => {
+  const dsel = (field, values) => Object.assign(makeInteraction({ type: 'select', customId: `dr:rqf:1:${field}`, userId: GM, channelId: 'dchan' }), { values });
+  const dbtn = (field) => makeInteraction({ type: 'button', customId: `dr:rqf:1:${field}`, userId: GM, channelId: 'dchan' });
+  await h.onCommand(makeInteraction({ commandName: 'request', userId: GM, channelId: 'dchan' }));
+  await h.onSelect(dsel('player', [A]));
+  await h.onSelect(dsel('group', ['Test']));
+  await h.onSelect(dsel('rolls', ['test:might']));
+  const open = dbtn('dcs');
+  await h.onButton(open);
+  assert.equal(open.calls.modals[0].components[0].components[0].label, 'Difficulty: Might Test');
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:rqfdc:1', userId: GM, channelId: 'dchan', fields: { dc0: 'medium' } }));
+  const send = dbtn('send');
+  await h.onButton(send);
+  const posted = send.calls.followUps?.at(-1) ?? send.calls.replies.at(-1);
+  const button = comps(posted).find((c) => c.custom_id?.startsWith('dr:req:'));
+  const press = makeInteraction({ type: 'button', customId: button.custom_id, userId: A, channelId: 'dchan' });
+  await h.onButton(press);
+  const r = store.getRoll(1);
+  assert.equal(r.difficulty, 'medium');
+  assert.equal(r.presetDc, true);
+  assert.ok(r.outcome, 'judged at once');
+  const req = store.getRequest(1);
+  assert.match(JSON.stringify(req), /medium/);
+});
+
+test('Draw Steel group check: the GM summary names the difficulty, not a DC', async () => {
+  const dsel = (field, values) => Object.assign(makeInteraction({ type: 'select', customId: `dr:rqf:1:${field}`, userId: GM, channelId: 'dchan' }), { values });
+  const dbtn = (field) => makeInteraction({ type: 'button', customId: `dr:rqf:1:${field}`, userId: GM, channelId: 'dchan' });
+  await h.onCommand(makeInteraction({ commandName: 'request', userId: GM, channelId: 'dchan' }));
+  await h.onSelect(dsel('player', ['*']));
+  await h.onSelect(dsel('group', ['Test']));
+  await h.onSelect(dsel('rolls', ['test:might']));
+  await h.onButton(dbtn('dcs'));
+  await h.onModal(makeInteraction({ type: 'modal', customId: 'dr:rqfdc:1', userId: GM, channelId: 'dchan', fields: { dc0: 'hard' } }));
+  await h.onButton(dbtn('send'));
+  const summary = JSON.stringify(client.sent.filter((s) => s.userId === GM).at(-1).payload);
+  assert.match(summary, /Difficulty: Hard/);
+  assert.doesNotMatch(summary, /DC hard/);
 });

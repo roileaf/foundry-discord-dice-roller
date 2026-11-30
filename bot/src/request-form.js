@@ -27,11 +27,31 @@ function targetNumber(token, key, attack) {
   return found ? `${name} DC ${10 + (Number(found.mod) || 0)}` : `${name} DC: not synced, you set it after the roll`;
 }
 
-/** Rolls whose AC/DC comes from the form's target: attacks and skill actions, once a target is picked. */
-export const coveredByTarget = (draft, kindOf) => (k) => !!draft.targetTokenId && ['Attack', 'Skill Action'].includes(kindOf(k));
+/**
+ * What the GM sets for a roll: 'AC' (attacks), 'DC', 'Difficulty' (Daggerheart, a number),
+ * 'Level' (Draw Steel tests: easy, medium or hard), or null (nothing to set: abilities, flat checks…).
+ */
+export function measureOf(rollable) {
+  const { rule, group } = rollable ?? {};
+  if (rule === 'duality' || rule === 'duality-reaction') return 'Difficulty';
+  if (rule === 'ds-tiers') return rollable.test ? 'Level' : null;
+  if (rule === 'pf2e-degrees' || rule === 'pass-fail') return group === 'Attack' ? 'AC' : 'DC';
+  return null;
+}
 
-/** The rolls the GM still sets a DC/AC for (the pop-up's boxes, in order). */
-export const openKeys = (draft, kindOf) => draft.keys.filter((k) => !coveredByTarget(draft, kindOf)(k));
+/** A picked roll's measure (stored when picked; older drafts: AC for attacks, DC otherwise). */
+const measure = (draft, kindOf) => (k) => (draft.measures && k in draft.measures ? draft.measures[k] : kindOf(k) === 'Attack' ? 'AC' : 'DC');
+const isDifficulty = (m) => m === 'Difficulty' || m === 'Level';
+const LEVELS = { e: 'easy', easy: 'easy', m: 'medium', medium: 'medium', h: 'hard', hard: 'hard' };
+const levelName = (v) => String(v)[0].toUpperCase() + String(v).slice(1);
+/** "(DC 15)", "(AC 18)", "(Difficulty 14)", "(Medium)". */
+const setText = (m, v) => (m === 'Level' ? levelName(v) : `${m} ${v}`);
+
+/** Rolls whose AC/DC comes from the form's target: attacks and skill actions (AC/DC systems), once a target is picked. */
+export const coveredByTarget = (draft, kindOf) => (k) => !!draft.targetTokenId && ['Attack', 'Skill Action'].includes(kindOf(k)) && !isDifficulty(measure(draft, kindOf)(k));
+
+/** The rolls the GM still sets a DC/AC/difficulty for (the pop-up's boxes, in order). */
+export const openKeys = (draft, kindOf) => draft.keys.filter((k) => !coveredByTarget(draft, kindOf)(k) && measure(draft, kindOf)(k) !== null);
 
 /** Listing only the players in this thread/channel (some are known and "Show all" is off). */
 export const isFiltered = (draft) => !!draft.here && !draft.showAll;
@@ -59,17 +79,19 @@ export function formPayload(draft, { players, rollables, targets }) {
   const target = targetToken?.name;
   // An attack is against AC. With a target, attacks and skill actions use its AC/DC (nothing to set).
   const covered = coveredByTarget(draft, kind);
+  const meas = measure(draft, kind);
   const note = (k) => {
     const attack = kind(k) === 'Attack';
     if (covered(k)) return target ? ` (vs ${target}'s ${targetNumber(targetToken, k, attack)})` : '';
-    if (draft.dcs[k] !== undefined) return ` (${attack ? 'AC' : 'DC'} ${draft.dcs[k]})`;
+    if (draft.dcs[k] !== undefined && meas(k)) return ` (${setText(meas(k), draft.dcs[k])})`;
     return '';
   };
   const rollText = draft.keys.length ? draft.keys.map((k) => `${label(k)}${note(k)}`).join(' · ') : '—';
-  const open = draft.keys.filter((k) => !covered(k));
-  const attacks = open.filter((k) => kind(k) === 'Attack').length;
-  const fromTarget = draft.keys.some((k) => kind(k) === 'Attack') ? (draft.keys.some((k) => kind(k) !== 'Attack') ? 'AC/DC' : 'AC') : 'DC';
-  const setLabel = !open.length && draft.keys.length ? `${fromTarget} from target` : attacks && attacks === open.length ? 'Set AC' : 'Set DCs'; // mixed: each box in the pop-up says AC or DC
+  const open = openKeys(draft, kind);
+  const coveredKeys = draft.keys.filter(covered);
+  const fromTarget = coveredKeys.some((k) => kind(k) === 'Attack') ? (coveredKeys.some((k) => kind(k) !== 'Attack') ? 'AC/DC' : 'AC') : 'DC';
+  // Mixed: each box in the pop-up says what it sets.
+  const setLabel = !open.length && coveredKeys.length ? `${fromTarget} from target` : setButtonLabel(open.map(meas));
   const filtered = isFiltered(draft);
   const everyone = filtered ? 'Everyone here' : 'Everyone';
   const who = draft.playerId === '*' ? everyone : players.find((p) => p.discordId === draft.playerId)?.name ?? '—';
@@ -127,6 +149,13 @@ export function formPayload(draft, { players, rollables, targets }) {
 
 const ATTACK = 'Attack';
 
+/** "Set AC", "Set difficulty" or "Set DCs", for what the open rolls need. */
+function setButtonLabel(measures) {
+  if (measures.length && measures.every((m) => m === 'AC')) return 'Set AC';
+  if (measures.length && measures.every(isDifficulty)) return 'Set difficulty';
+  return 'Set DCs';
+}
+
 /**
  * The rolls menu replaced its category's picks: keep the others, add these (in menu order).
  * Returns { keys }, or { error } for more than MAX_ROLLS rolls or more than one attack.
@@ -141,35 +170,45 @@ export function pickRolls(draft, rollables, picked) {
   return { keys };
 }
 
-/** The "Set DCs" pop-up: one box per roll (empty = no DC, or the target's). Attacks get an AC box. */
+/** The "Set DCs" pop-up: one box per roll (empty = none, or the target's). Attacks get an AC box, Daggerheart a Difficulty, Draw Steel easy/medium/hard. */
 export function dcModal(draft, labelOf, kindOf = () => undefined) {
   const keys = openKeys(draft, kindOf);
-  const isAttack = (k) => kindOf(k) === 'Attack';
-  const attacks = keys.filter(isAttack).length;
+  const meas = measure(draft, kindOf);
+  const all = keys.map(meas);
+  const title = all.every((m) => m === 'AC') ? 'Hidden AC' : all.every(isDifficulty) ? 'Hidden difficulty' : all.includes('AC') ? 'Hidden DC / AC' : 'Hidden DCs';
   return {
-    title: !attacks ? 'Hidden DCs' : attacks === keys.length ? 'Hidden AC' : 'Hidden DC / AC',
+    title,
     custom_id: `dr:rqfdc:${draft.id}`,
-    components: keys.map((k, idx) =>
-      row({
+    components: keys.map((k, idx) => {
+      const level = meas(k) === 'Level';
+      return row({
         type: 4,
         custom_id: `dc${idx}`,
-        label: cut(`${isAttack(k) ? 'AC' : 'DC'}: ${labelOf(k)}`, 45),
+        label: cut(`${level ? 'Difficulty' : meas(k)}: ${labelOf(k)}`, 45),
         style: 1,
         required: false,
-        max_length: 2,
+        max_length: level ? 6 : 2,
+        ...(level ? { placeholder: 'easy, medium or hard' } : {}),
         ...(draft.dcs[k] !== undefined ? { value: String(draft.dcs[k]) } : {}),
-      }),
-    ),
+      });
+    }),
   };
 }
 
 /** The pop-up's answers as { key: dc }, or an error message. */
 export function readDcs(draft, valueOf, kindOf = () => undefined) {
   const dcs = {};
+  const meas = measure(draft, kindOf);
   for (const [idx, k] of openKeys(draft, kindOf).entries()) {
     const raw = String(valueOf(`dc${idx}`) ?? '').trim();
     if (!raw) continue;
-    if (!/^\d{1,2}$/.test(raw)) return { error: 'Each DC must be a number from 0 to 99 (or empty).' };
+    if (meas(k) === 'Level') {
+      const level = LEVELS[raw.toLowerCase()];
+      if (!level) return { error: 'Difficulty must be easy, medium or hard (or empty).' };
+      dcs[k] = level;
+      continue;
+    }
+    if (!/^\d{1,2}$/.test(raw)) return { error: `Each ${meas(k) === 'Difficulty' ? 'Difficulty' : 'DC'} must be a number from 0 to 99 (or empty).` };
     dcs[k] = Number(raw);
   }
   return { dcs };
