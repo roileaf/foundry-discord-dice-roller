@@ -99,7 +99,7 @@ export function formPayload(draft, { players, rollables, targets }) {
     const group = groups.includes(draft.group) ? draft.group : groups[0];
     rows.push(row(select(`${id}:group`, 'Kind of roll', groups.map((g) => ({ label: cut(g), value: g, ...(g === group ? { default: true } : {}) })))));
     const inGroup = rollables.filter((r) => (r.group ?? 'Other') === group);
-    if (inGroup.length > 25) lines.push(`Only the first 25 ${group} rolls fit in the list. For another, use \`/request what:\`.`);
+    if (inGroup.length > 25) lines.push(`Only the first 25 ${group} rolls fit in the list.`);
     const options = inGroup
       .slice(0, 25)
       .map((r) => ({ label: cut(r.label), value: r.key, ...(draft.keys.includes(r.key) ? { default: true } : {}) }));
