@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased (bot only)
+## 0.6.1
+
+Bot only: update your bot. No new commands, so `npm run register` isn't needed. The Foundry module is unchanged.
 
 - The bot folder includes `start-bot.ps1` and `start-bot-hidden.vbs` for running it in the background on Windows, restarting it if it stops. The wiki's **Bot Setup → Keeping it running** has the commands for Windows, pm2, systemd and Docker.
+- The module isn't listed in Foundry's package browser (it needs a self-hosted bot). Install and update it from the manifest URL: `https://github.com/roileaf/foundry-discord-dice-roller/releases/latest/download/module.json`.
 
 ## 0.6.0
 
