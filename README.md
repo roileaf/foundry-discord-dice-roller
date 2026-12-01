@@ -30,6 +30,8 @@ Works with **Pathfinder 2e, Starfinder 2e, D&D 5e, Draw Steel and Daggerheart**,
 
 ## Install
 
+Discord Roller isn't in Foundry's package browser: Foundry doesn't list modules that need a separate program, and this one needs a Discord bot that you host yourself. Install it from the manifest URL instead. Updates still arrive through Foundry's module list like any other module.
+
 In Foundry's **Add-on Modules → Install Module**, paste the manifest URL:
 
 ```
@@ -44,7 +46,7 @@ Then set up the bot, which you host yourself: **[Installation](https://github.co
 
 ## Status
 
-0.3.x is a **prerelease**. PF2e has been played live. SF2e, D&D 5e, Draw Steel and Daggerheart have only been tested against sample data so far. [Issues and feedback welcome](https://github.com/roileaf/foundry-discord-dice-roller/issues).
+PF2e has been played live. SF2e, D&D 5e, Draw Steel and Daggerheart have only been tested against sample data so far. [Issues and feedback welcome](https://github.com/roileaf/foundry-discord-dice-roller/issues).
 
 ## Development
 
