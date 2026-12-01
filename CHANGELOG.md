@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (bot only)
+
+- The bot folder includes `start-bot.ps1` and `start-bot-hidden.vbs` for running it in the background on Windows, restarting it if it stops. The wiki's **Bot Setup → Keeping it running** has the commands for Windows, pm2, systemd and Docker.
+
 ## 0.6.0
 
 Bot only: update your bot and run `npm run register`. The Foundry module is unchanged.
