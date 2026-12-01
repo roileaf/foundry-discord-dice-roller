@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (bot only)
+## 0.6.0
+
+Bot only: update your bot and run `npm run register`. The Foundry module is unchanged.
 
 - **Every command is a form now.** No command has options: type the command and press Enter. Run `npm run register` after updating the bot.
   - `/roll` opens a private form: kind of roll, the roll, its options (MAP, advantage, edge…), a target, **Modifier…** (modifier, initiative, and a DC for GMs), **Secret**, **Roll**. GMs first pick who rolls, from two menus: **A character** and **A creature on the scene** (25 each, so a busy scene no longer pushes creatures off the list).
