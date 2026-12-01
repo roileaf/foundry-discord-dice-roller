@@ -119,29 +119,46 @@ function rollSummary(draft, r, targets) {
     .join(' · ');
 }
 
+/** The Recent entry of the roll form's "Kind of roll" menu. */
+export const RECENT = '__recent';
+
+/** The GM's "who rolls" step: characters and scene creatures in two menus of up to 25 each. */
+function whoRollsPayload(id, actors) {
+  const pcs = actors.filter((o) => !String(o.value).startsWith('npc:'));
+  const creatures = actors.filter((o) => String(o.value).startsWith('npc:'));
+  const lines = ['**🎲 Roll**', 'Who rolls? Pick a character, or a creature on the scene.'];
+  if (pcs.length > 25) lines.push('Only the first 25 characters fit in the list.');
+  if (creatures.length > 25) lines.push('Only the first 25 creatures on the scene fit in the list.');
+  const rows = [];
+  if (pcs.length) rows.push(row(select(`${id}:actor`, 'A character', pcs.slice(0, 25).map((o) => choice(o.label, o.value)))));
+  if (creatures.length) rows.push(row(select(`${id}:creature`, 'A creature on the scene', creatures.slice(0, 25).map((o) => choice(o.label, o.value)))));
+  rows.push(row(button(`${id}:cancel`, 'Cancel', 4)));
+  return { content: lines.join('\n'), components: rows };
+}
+
 /**
  * The /roll form. `data`: actorName, actors (GM's choices of who rolls: [{ value, label }]),
- * rollables (the roller's rolls), targets (for the picked roll: [{ value, label }]).
+ * rollables (the roller's rolls), targets (for the picked roll: [{ value, label }]),
+ * recent (keys of the roller's last rolls with this character, newest first).
  */
-export function rollFormPayload(draft, { actorName = null, actors = [], rollables = [], targets = [] }) {
+export function rollFormPayload(draft, { actorName = null, actors = [], rollables = [], targets = [], recent = [] }) {
   const id = `dr:f:${draft.id}`;
-  if (draft.gm && !draft.actor) {
-    return {
-      content: '**🎲 Roll**\nWho rolls? Pick a character, or a creature on the scene.',
-      components: [row(select(`${id}:actor`, 'Who rolls?', actors.slice(0, 25).map((o) => choice(o.label, o.value)))), row(button(`${id}:cancel`, 'Cancel', 4))],
-    };
-  }
+  if (draft.gm && !draft.actor) return whoRollsPayload(id, actors);
   const r = rollables.find((x) => x.key === draft.key);
+  const recentRolls = recent.map((k) => rollables.find((x) => x.key === k)).filter(Boolean).slice(0, 5);
   const lines = ['**🎲 Roll**', `Rolling as: ${actorName ?? '—'}`, `Roll: ${rollSummary(draft, r, targets)}${draft.secret ? ' 🤫' : ''}`];
   const rows = [];
   if (!rollables.length) lines.push('No rolls are synced for this character yet. The GM may need to open Foundry so it can sync.');
   else {
-    const groups = groupsOf(rollables).slice(0, 25);
-    const group = groups.includes(draft.group) ? draft.group : r ? r.group ?? 'Other' : groups[0];
-    rows.push(row(select(`${id}:group`, 'Kind of roll', groups.map((g) => choice(g, g, group)))));
-    const inGroup = rollables.filter((x) => (x.group ?? 'Other') === group);
+    const groups = [...(recentRolls.length ? [RECENT] : []), ...groupsOf(rollables)].slice(0, 25);
+    const onRecent = recentRolls.length && (!r || recentRolls.includes(r));
+    const group = groups.includes(draft.group) ? draft.group : onRecent ? RECENT : r ? r.group ?? 'Other' : groups[0];
+    const groupLabel = (g) => (g === RECENT ? '⭐ Recent (your last rolls)' : g);
+    rows.push(row(select(`${id}:group`, 'Kind of roll', groups.map((g) => choice(groupLabel(g), g, group)))));
+    const inGroup = group === RECENT ? recentRolls : rollables.filter((x) => (x.group ?? 'Other') === group);
     if (inGroup.length > 25) lines.push(`Only the first 25 ${group} rolls fit in the list.`);
-    rows.push(row(select(`${id}:key`, `${group}: pick a roll`, inGroup.slice(0, 25).map((x) => choice(x.label, x.key, draft.key)))));
+    const keyLabel = (x) => (group === RECENT && (x.group ?? 'Other') !== x.label ? `${x.label} (${x.group ?? 'Other'})` : x.label);
+    rows.push(row(select(`${id}:key`, `${group === RECENT ? 'Recent' : group}: pick a roll`, inGroup.slice(0, 25).map((x) => choice(keyLabel(x), x.key, draft.key)))));
     if (r) {
       const { modes, variants } = optionEntries(r);
       if (modes.length || variants.length) {

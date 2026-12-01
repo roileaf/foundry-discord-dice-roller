@@ -811,6 +811,17 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     return resolveActor(snapshotOf(draft.worldId), draft.userId, { gmIds }).actor ?? null;
   }
 
+  /** Keys of this user's last rolls with this character (newest first, no repeats). */
+  function recentKeys(draft, actor) {
+    const keys = [];
+    const rolls = store.rollsFor(draft.worldId);
+    for (let n = rolls.length - 1; n >= 0 && keys.length < 25; n--) {
+      const roll = rolls[n];
+      if (roll.discordId === draft.userId && roll.actorId === actor.actorId && roll.key && !keys.includes(roll.key)) keys.push(roll.key);
+    }
+    return keys;
+  }
+
   function rollFormData(draft) {
     const snap = snapshotOf(draft.worldId);
     const actors = [];
@@ -829,7 +840,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       const creatures = (snap?.targets ?? []).map((t) => ({ value: t.tokenId, label: `${t.name}${t.offGuard ? ' (off-guard)' : ''}` }));
       targets = actor?.npc ? pcs : r.rule === 'damage' ? [...pcs, ...creatures] : creatures;
     }
-    return { actorName: actor?.name ?? null, actors, rollables, targets };
+    return { actorName: actor?.name ?? null, actors, rollables, targets, recent: actor ? recentKeys(draft, actor) : [] };
   }
 
   async function openRollForm(i) {
@@ -857,7 +868,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     const values = i.values ?? [];
     const value = values[0] ?? null;
     if (draft.type === 'roll') {
-      if (field === 'actor') {
+      if (field === 'actor' || field === 'creature') {
         draft.actor = value;
         Object.assign(draft, { group: null, key: null, mode: null, variant: 0, target: null, secret: String(value).startsWith('npc:') });
       } else if (field === 'group') {

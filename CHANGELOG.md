@@ -3,7 +3,8 @@
 ## Unreleased (bot only)
 
 - **Every command is a form now.** No command has options: type the command and press Enter. Run `npm run register` after updating the bot.
-  - `/roll` opens a private form: kind of roll, the roll, its options (MAP, advantage, edge…), a target, **Modifier…** (modifier, initiative, and a DC for GMs), **Secret**, **Roll**. GMs first pick who rolls: a PC or a creature on the scene.
+  - `/roll` opens a private form: kind of roll, the roll, its options (MAP, advantage, edge…), a target, **Modifier…** (modifier, initiative, and a DC for GMs), **Secret**, **Roll**. GMs first pick who rolls, from two menus: **A character** and **A creature on the scene** (25 each, so a busy scene no longer pushes creatures off the list).
+  - The `/roll` form opens on **⭐ Recent**: your last 5 rolls with that character, newest first, so a repeat is one pick and **Roll**.
   - `/r`, `/target` and `/hero` open a pop-up.
   - `/kingdom` opens a menu: **Status**, **Activity check**, **Event check**, **Turn tracker**, and the GM's **Collect**, **Upkeep**, **Event**, **End turn**. Checks pick the phase, activity, skill and group from menus.
 - Request form, Daggerheart: says **Difficulty**, never DC or AC. An attack with a target still asks for its Difficulty (Daggerheart creatures don't sync one).

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { createStore } from '../src/store.js';
 import { createHandlers } from '../src/handlers.js';
 import { commands } from '../src/commands.js';
-import { readModifier, rollValues, newRollDraft } from '../src/command-forms.js';
+import { readModifier, rollValues, newRollDraft, rollFormPayload } from '../src/command-forms.js';
 import { makeClient, makeInteraction } from './fakes.js';
 
 const worlds = JSON.parse(readFileSync(new URL('./fixtures/worlds.json', import.meta.url)));
@@ -158,9 +158,11 @@ test('/roll form: a GM picks who rolls (a PC or a creature); a creature rolls se
   await h.onCommand(i);
   const form = i.calls.replies[0];
   const id = formId(form);
-  const who = find(form, 'actor').options.map((o) => o.value);
-  assert.ok(who.some((v) => v.startsWith('pc:')) && who.includes('npc:t1'), 'PCs and scene creatures');
-  const pick = sel(id, 'actor', ['npc:t1'], GM);
+  const pcs = find(form, 'actor').options.map((o) => o.value);
+  const creatures = find(form, 'creature').options.map((o) => o.value);
+  assert.ok(pcs.length && pcs.every((v) => v.startsWith('pc:') || v === 'me'), 'characters in their own list');
+  assert.deepEqual(creatures, ['npc:t1', 'npc:t2'], 'scene creatures in their own list');
+  const pick = sel(id, 'creature', ['npc:t1'], GM);
   await h.onSelect(pick);
   assert.match(last(pick).content, /Rolling as: Goblin Warrior/);
   assert.match(find(last(pick), 'secret').label, /On/);
@@ -175,6 +177,62 @@ test('/roll form: a GM picks who rolls (a PC or a creature); a creature rolls se
   const r = store.getRoll(1);
   assert.equal(r.actorId, 'npc:t1');
   assert.equal(r.secret, true);
+});
+
+test('/roll form: GM lists of characters and creatures each hold 25; a creature list that is cut says so', () => {
+  const many = Array.from({ length: 30 }, (_, n) => ({ value: `npc:c${n}`, label: `Rat ${n} (creature)` }));
+  const p = rollFormPayload(newRollDraft({ id: 7, gm: true }), { actors: [{ value: 'pc:a', label: 'Valeros' }, ...many] });
+  assert.deepEqual(find(p, 'actor').options.map((o) => o.value), ['pc:a']);
+  assert.equal(find(p, 'creature').options.length, 25);
+  assert.match(p.content, /first 25 creatures/);
+  const none = rollFormPayload(newRollDraft({ id: 8, gm: true }), { actors: [{ value: 'pc:a', label: 'Valeros' }] });
+  assert.equal(find(none, 'creature'), undefined, 'no creature list when the scene has none');
+});
+
+/** Roll through the form: pick the group, the roll, then Roll. */
+async function formRoll(userId, group, key) {
+  const i = cmd('roll', userId);
+  await h.onCommand(i);
+  const id = formId(i.calls.replies[0]);
+  await h.onSelect(sel(id, 'group', [group], userId));
+  await h.onSelect(sel(id, 'key', [key], userId));
+  await h.onButton(btn(id, 'go', userId));
+}
+
+test('/roll form: a Recent list of your last rolls, newest first, opens by default', async () => {
+  const first = cmd('roll', A);
+  await h.onCommand(first);
+  assert.ok(!find(first.calls.replies[0], 'group').options.some((o) => o.value === '__recent'), 'nothing recent yet');
+  await formRoll(A, 'Skill', 'skill:athletics');
+  await formRoll(A, 'Attack', 'strike:longsword');
+  await formRoll(A, 'Skill', 'skill:athletics');
+  const i = cmd('roll', A);
+  await h.onCommand(i);
+  const form = i.calls.replies[0];
+  const group = find(form, 'group').options;
+  assert.equal(group[0].value, '__recent');
+  assert.equal(group[0].default, true, 'Recent is picked when the form opens');
+  assert.deepEqual(find(form, 'key').options.map((o) => o.value), ['skill:athletics', 'strike:longsword'], 'newest first, no repeats');
+  assert.match(find(form, 'key').options[1].label, /Longsword/);
+  // One pick from Recent, then Roll.
+  const id = formId(form);
+  const k = sel(id, 'key', ['strike:longsword'], A);
+  await h.onSelect(k);
+  assert.equal(find(last(k), 'group').options.find((o) => o.default)?.value, '__recent', 'stays on Recent after the pick');
+  await h.onButton(btn(id, 'go', A));
+  assert.equal(store.getRoll(4).key, 'strike:longsword');
+});
+
+test('/roll form: Recent holds 5 rolls and belongs to the roller and the character', async () => {
+  const picks = [['Perception', 'perception'], ['Skill', 'skill:athletics'], ['Skill', 'skill:stealth'], ['Attack', 'strike:longsword'], ['Other', 'flat:11'], ['Spell', 'spelldmg:heal']];
+  for (const [group, key] of picks) await formRoll(A, group, key);
+  const keys = picks.map(([, key]) => key);
+  const i = cmd('roll', A);
+  await h.onCommand(i);
+  assert.deepEqual(find(i.calls.replies[0], 'key').options.map((o) => o.value), keys.slice(1).reverse());
+  const other = cmd('roll', B);
+  await h.onCommand(other);
+  assert.ok(!find(other.calls.replies[0], 'group').options.some((o) => o.value === '__recent'), "someone else's rolls are not in your Recent");
 });
 
 test('/roll form: a player who is not linked is told so instead of getting a form', async () => {
