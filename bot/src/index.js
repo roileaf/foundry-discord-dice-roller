@@ -8,7 +8,7 @@ import { createHandlers } from './handlers.js';
 
 if (insideFoundryModule(process.cwd()) && process.env.ALLOW_INSIDE_FOUNDRY !== '1') {
   console.error(
-    '[discord-roller] Refusing to start: this folder is inside a Foundry module, and Foundry serves module files publicly ' +
+    '[squire] Refusing to start: this folder is inside a Foundry module, and Foundry serves module files publicly ' +
       '(your .env token and data/ would be downloadable). Copy the bot/ folder somewhere outside Foundry\'s Data folder and run it there. ' +
       '(Set ALLOW_INSIDE_FOUNDRY=1 to override, e.g. for local testing with no secrets.)',
   );
@@ -34,7 +34,7 @@ const app = buildServer({
   onActionsDone: (actions) => handlers.onActionsDone(actions),
 });
 await app.listen({ port: config.port, host: '0.0.0.0' });
-console.log(`[discord-roller] HTTP API listening on :${config.port}`);
+console.log(`[squire] HTTP API listening on :${config.port}`);
 
 client.on(Events.InteractionCreate, (i) => {
   if (i.isChatInputCommand()) return handlers.onCommand(i);
@@ -43,7 +43,7 @@ client.on(Events.InteractionCreate, (i) => {
   if (i.isStringSelectMenu()) return handlers.onSelect(i);
   if (i.isModalSubmit()) return handlers.onModal(i);
 });
-client.once(Events.ClientReady, (c) => console.log(`[discord-roller] Logged in to Discord as ${c.user.tag}`));
+client.once(Events.ClientReady, (c) => console.log(`[squire] Logged in to Discord as ${c.user.tag}`));
 await client.login(config.discordToken);
 
 const shutdown = async () => {

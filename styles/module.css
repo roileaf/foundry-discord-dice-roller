@@ -1,31 +1,31 @@
-.discord-roller-setup .discord-roller-body {
+.squire-setup .squire-body {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.5rem;
 }
-.discord-roller-setup .discord-roller-table {
+.squire-setup .squire-table {
   width: 100%;
   border-collapse: collapse;
 }
-.discord-roller-setup .discord-roller-table th,
-.discord-roller-setup .discord-roller-table td {
+.squire-setup .squire-table th,
+.squire-setup .squire-table td {
   padding: 0.25rem;
   text-align: start;
 }
-.discord-roller-setup .discord-roller-table input,
-.discord-roller-setup .discord-roller-table select {
+.squire-setup .squire-table input,
+.squire-setup .squire-table select {
   width: 100%;
 }
-.discord-roller-setup .discord-roller-status {
+.squire-setup .squire-status {
   margin: 0;
   font-style: italic;
 }
-.discord-roller-setup .discord-roller-status.error {
+.squire-setup .squire-status.error {
   color: var(--color-level-error, #c33);
 }
 /* ---------- Imported Discord roll card ---------- */
-.discord-roller-chat {
+:is(.squire-chat, .squire-chat) {
   --dr-discord: #5865f2;
   --dr-crit-success: #0b8043;
   --dr-success: #1e7d34;
@@ -35,30 +35,30 @@
   flex-direction: column;
   gap: 6px;
 }
-.discord-roller-chat .dr-header {
+:is(.squire-chat, .squire-chat) .dr-header {
   display: flex;
   align-items: center;
   gap: 6px;
   padding-bottom: 4px;
   border-bottom: 2px solid var(--dr-discord);
 }
-.discord-roller-chat .dr-header i {
+:is(.squire-chat, .squire-chat) .dr-header i {
   color: var(--dr-discord);
 }
-.discord-roller-chat .dr-header h3 {
+:is(.squire-chat, .squire-chat) .dr-header h3 {
   flex: 1;
   margin: 0;
   border: none;
   font-size: 1.1em;
   font-weight: bold;
 }
-.discord-roller-chat .dr-kind {
+:is(.squire-chat, .squire-chat) .dr-kind {
   font-size: 0.75em;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   opacity: 0.7;
 }
-.discord-roller-chat .dr-dice {
+:is(.squire-chat, .squire-chat) .dr-dice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -66,7 +66,7 @@
   gap: 4px;
   font-size: 0.95em;
 }
-.discord-roller-chat .dr-die {
+:is(.squire-chat, .squire-chat) .dr-die {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -78,38 +78,38 @@
   border: 1px solid rgba(0, 0, 0, 0.25);
   font-weight: bold;
 }
-.discord-roller-chat .dr-die.d20 {
+:is(.squire-chat, .squire-chat) .dr-die.d20 {
   clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
   min-width: 30px;
   height: 30px;
   border-radius: 0;
   background: color-mix(in srgb, var(--dr-discord) 18%, transparent);
 }
-.discord-roller-chat .dr-die.max {
+:is(.squire-chat, .squire-chat) .dr-die.max {
   color: var(--dr-crit-success);
   background: rgba(11, 128, 67, 0.2);
 }
-.discord-roller-chat .dr-die.min {
+:is(.squire-chat, .squire-chat) .dr-die.min {
   color: var(--dr-crit-failure);
   background: rgba(179, 38, 30, 0.2);
 }
-.discord-roller-chat .dr-die.discarded {
+:is(.squire-chat, .squire-chat) .dr-die.discarded {
   opacity: 0.4;
   text-decoration: line-through;
 }
-.discord-roller-chat .dr-mod,
-.discord-roller-chat .dr-op {
+:is(.squire-chat, .squire-chat) .dr-mod,
+:is(.squire-chat, .squire-chat) .dr-op {
   font-weight: bold;
   opacity: 0.85;
 }
-.discord-roller-chat .dr-mod.situational {
+:is(.squire-chat, .squire-chat) .dr-mod.situational {
   font-style: italic;
 }
-.discord-roller-chat .dr-dmg-type {
+:is(.squire-chat, .squire-chat) .dr-dmg-type {
   font-style: italic;
   opacity: 0.8;
 }
-.discord-roller-chat .dr-total {
+:is(.squire-chat, .squire-chat) .dr-total {
   margin: 0 auto;
   min-width: 60%;
   padding: 2px 12px;
@@ -121,7 +121,7 @@
   font-weight: bold;
   text-align: center;
 }
-.discord-roller-chat .dr-outcome {
+:is(.squire-chat, .squire-chat) .dr-outcome {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -132,52 +132,52 @@
   font-weight: bold;
   background: #666;
 }
-.discord-roller-chat .dr-outcome.criticalSuccess { background: var(--dr-crit-success); }
-.discord-roller-chat .dr-outcome.success { background: var(--dr-success); }
-.discord-roller-chat .dr-outcome.failure { background: var(--dr-failure); }
-.discord-roller-chat .dr-outcome.criticalFailure { background: var(--dr-crit-failure); }
-.discord-roller-chat .dr-outcome .dr-dc {
+:is(.squire-chat, .squire-chat) .dr-outcome.criticalSuccess { background: var(--dr-crit-success); }
+:is(.squire-chat, .squire-chat) .dr-outcome.success { background: var(--dr-success); }
+:is(.squire-chat, .squire-chat) .dr-outcome.failure { background: var(--dr-failure); }
+:is(.squire-chat, .squire-chat) .dr-outcome.criticalFailure { background: var(--dr-crit-failure); }
+:is(.squire-chat, .squire-chat) .dr-outcome .dr-dc {
   font-weight: normal;
   opacity: 0.9;
 }
-.discord-roller-chat .dr-outcome .dr-dc::after {
+:is(.squire-chat, .squire-chat) .dr-outcome .dr-dc::after {
   content: '·';
   margin-left: 8px;
 }
-.discord-roller-chat .dr-outcome .dr-dc:last-child::after {
+:is(.squire-chat, .squire-chat) .dr-outcome .dr-dc:last-child::after {
   content: none;
 }
-.discord-roller-chat .dr-tags {
+:is(.squire-chat, .squire-chat) .dr-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   justify-content: center;
 }
-.discord-roller-chat .dr-tag {
+:is(.squire-chat, .squire-chat) .dr-tag {
   padding: 1px 8px;
   border-radius: 999px;
   font-size: 0.75em;
   background: rgba(0, 0, 0, 0.12);
   border: 1px solid rgba(0, 0, 0, 0.2);
 }
-.discord-roller-chat .dr-tag.secret {
+:is(.squire-chat, .squire-chat) .dr-tag.secret {
   background: rgba(155, 89, 182, 0.25);
   border-color: rgba(155, 89, 182, 0.6);
 }
-.discord-roller-chat .dr-die.hope {
+:is(.squire-chat, .squire-chat) .dr-die.hope {
   color: #8a6400;
   background: rgba(240, 190, 40, 0.3);
   border-color: rgba(200, 150, 0, 0.7);
 }
-.discord-roller-chat .dr-die.fear {
+:is(.squire-chat, .squire-chat) .dr-die.fear {
   color: #5b2a86;
   background: rgba(130, 70, 190, 0.25);
   border-color: rgba(110, 50, 170, 0.7);
 }
-.discord-roller-chat .dr-mod.edge {
+:is(.squire-chat, .squire-chat) .dr-mod.edge {
   font-style: italic;
 }
-.discord-roller-chat .dr-tier {
+:is(.squire-chat, .squire-chat) .dr-tier {
   align-self: center;
   padding: 2px 14px;
   border-radius: 999px;
@@ -186,19 +186,19 @@
   letter-spacing: 0.04em;
   background: #6b6b6b;
 }
-.discord-roller-chat .dr-tier.tier-1 { background: #a0522d; }
-.discord-roller-chat .dr-tier.tier-2 { background: #4a6fa5; }
-.discord-roller-chat .dr-tier.tier-3 { background: #2e7d32; }
-.discord-roller-chat .dr-result {
+:is(.squire-chat, .squire-chat) .dr-tier.tier-1 { background: #a0522d; }
+:is(.squire-chat, .squire-chat) .dr-tier.tier-2 { background: #4a6fa5; }
+:is(.squire-chat, .squire-chat) .dr-tier.tier-3 { background: #2e7d32; }
+:is(.squire-chat, .squire-chat) .dr-result {
   text-align: center;
   font-weight: bold;
 }
-.discord-roller-chat .dr-result.hope { color: #a57800; }
-.discord-roller-chat .dr-result.fear { color: #6a35a0; }
+:is(.squire-chat, .squire-chat) .dr-result.hope { color: #a57800; }
+:is(.squire-chat, .squire-chat) .dr-result.fear { color: #6a35a0; }
 
 /* PF2e / SF2e: use the system's own degree-of-success colors and primary accent. */
-body.system-pf2e .discord-roller-chat,
-body.system-sf2e .discord-roller-chat {
+body.system-pf2e :is(.squire-chat, .squire-chat),
+body.system-sf2e :is(.squire-chat, .squire-chat) {
   --dr-discord: var(--color-pf-primary, #5e0000);
   --dr-crit-success: var(--color-pf-text-critical-success, rgb(0, 128, 0));
   --dr-success: var(--color-pf-text-success, rgb(0, 0, 255));
@@ -206,14 +206,14 @@ body.system-sf2e .discord-roller-chat {
   --dr-crit-failure: var(--color-pf-text-critical-failure, rgb(255, 0, 0));
 }
 /* ---------- Searchable compendiums ---------- */
-.discord-roller-setup .discord-roller-packs {
+.squire-setup .squire-packs {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   overflow-y: auto;
   flex: 1;
 }
-.discord-roller-setup .discord-roller-pack {
+.squire-setup .squire-pack {
   display: flex;
   align-items: center;
   gap: 0.4rem;

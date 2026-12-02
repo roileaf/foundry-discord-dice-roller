@@ -14,8 +14,8 @@ export const EPHEMERAL = 64; // MessageFlags.Ephemeral
 const SECRET_TEXT = '🤫 Rolled secretly; the GM has the result.';
 const MODE_LABELS = { advantage: 'Advantage', disadvantage: 'Disadvantage', edge: 'Edge', bane: 'Bane', 'double-edge': 'Double Edge', 'double-bane': 'Double Bane' };
 const ERRORS = {
-  'no-worlds': 'No character data yet — your GM needs to open Foundry once with the Discord Roller module enabled.',
-  'no-snapshot': 'No character data yet — your GM needs to open Foundry once with the Discord Roller module enabled.',
+  'no-worlds': 'No character data yet — your GM needs to open Foundry once with the Squire module enabled.',
+  'no-snapshot': 'No character data yet — your GM needs to open Foundry once with the Squire module enabled.',
   'not-gm': 'Only GMs can do that.',
   'unknown-pc': "That PC isn't in this campaign's synced data.",
   'bad-mode': "That option doesn't apply to this roll.",
@@ -28,7 +28,7 @@ class UserError extends Error {}
 const button = (custom_id, label, style = 1, emoji) => ({ type: 2, style, label, custom_id, ...(emoji ? { emoji: { name: emoji } } : {}) });
 const row = (...buttons) => ({ type: 1, components: buttons });
 
-const NO_SEARCH = "Nothing to search yet for this campaign. The GM uploads the compendiums from Foundry: **Game Settings → Discord Roller → Searchable compendiums**.";
+const NO_SEARCH = "Nothing to search yet for this campaign. The GM uploads the compendiums from Foundry: **Game Settings → Squire → Searchable compendiums**.";
 const SEARCH_GONE = "That entry isn't searchable anymore. Run /search again.";
 
 export function createHandlers({ store, search = null, maps = null, gmIds, allowedChannels = null, rng = Math.random, client, log = console }) {
@@ -50,7 +50,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
   function fail(code, i) {
     if (code === 'not-linked') throw new UserError(`You're not linked to a character in this campaign. Ask your GM to link Discord ID \`${i.user.id}\`.`);
     if (code === 'not-linked-channel') {
-      throw new UserError(`This channel isn't linked to a campaign. The GM can add channel ID \`${linkChannel(i)}\` in Foundry's Discord Roller setup.`);
+      throw new UserError(`This channel isn't linked to a campaign. The GM can add channel ID \`${linkChannel(i)}\` in Foundry's Squire setup.`);
     }
     throw new UserError(ERRORS[code] ?? 'Something went wrong.');
   }
@@ -114,7 +114,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
     const gmDms = [];
     for (const r of results) {
       if (r.status === 'fulfilled') gmDms.push(r.value);
-      else log.warn?.(`[discord-roller] GM DM failed: ${r.reason?.message ?? r.reason}`);
+      else log.warn?.(`[squire] GM DM failed: ${r.reason?.message ?? r.reason}`);
     }
     await store.updateRoll(roll.id, { gmDms });
   }
@@ -363,7 +363,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
         const msg = await (await client.users.fetch(userId)).send(payload);
         gmDms.push({ userId, channelId: msg.channelId, messageId: msg.id });
       } catch (err) {
-        log.warn?.(`[discord-roller] group summary DM failed: ${err.message}`);
+        log.warn?.(`[squire] group summary DM failed: ${err.message}`);
       }
     }
     return store.updateRequest(request.id, { gmDms });
@@ -647,7 +647,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
       try {
         await i.message?.edit({ components: [] });
       } catch (err) {
-        log.warn?.('[discord-roller] could not remove group request button', err?.message);
+        log.warn?.('[squire] could not remove group request button', err?.message);
       }
     }
   }
@@ -1208,7 +1208,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
       const channel = await client.channels.fetch(source.channelId);
       await channel.messages.edit(source.damageAskMessageId, { components: [] });
     } catch (err) {
-      log.warn?.('[discord-roller] could not remove damage request button', err?.message);
+      log.warn?.('[squire] could not remove damage request button', err?.message);
     }
   }
 
@@ -1337,7 +1337,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
       return await postDamageRequest(roll, roll.degree === 3 && roll.hasCritical);
     } catch (err) {
       // Leave the manual "Ask for damage" button in the GM DM as a fallback.
-      log.warn?.(`[discord-roller] automatic damage request failed: ${err.message}`);
+      log.warn?.(`[squire] automatic damage request failed: ${err.message}`);
       return roll;
     }
   }
@@ -1399,7 +1399,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
       try {
         await i.message?.edit({ components: [] });
       } catch (err) {
-        log.warn?.('[discord-roller] could not remove reroll button', err?.message);
+        log.warn?.('[squire] could not remove reroll button', err?.message);
       }
       await refreshGmDms(store.getRoll(id));
       const asked = await autoAskDamage(roll);
@@ -1554,7 +1554,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
       try {
         await i.message?.edit({ components: left });
       } catch (err) {
-        log.warn?.('[discord-roller] could not remove request button', err?.message);
+        log.warn?.('[squire] could not remove request button', err?.message);
       }
       // A /request with a DC is judged at once; a hit asks for damage right away.
       if (shouldAutoAsk(roll)) {
@@ -1598,7 +1598,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
       } catch (err) {
         await store.updateRoll(id, { revealed: false });
         if (err?.code === 50001 || err?.code === 50013) {
-          log.warn?.(`[discord-roller] reveal blocked by permissions in channel ${roll.channelId}: ${err.message}`);
+          log.warn?.(`[squire] reveal blocked by permissions in channel ${roll.channelId}: ${err.message}`);
           throw new UserError(
             "I can't post in that channel. Give the bot View Channel, Send Messages, Send Messages in Threads and Read Message History there " +
               '(re-invite it with the link in the bot README, or edit the channel/role permissions). For a private thread, add the bot to the thread.',
@@ -1616,13 +1616,13 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
       await fn();
     } catch (err) {
       const content = err instanceof UserError ? err.message : 'Something went wrong.';
-      if (!(err instanceof UserError)) log.error?.('[discord-roller]', err);
+      if (!(err instanceof UserError)) log.error?.('[squire]', err);
       try {
         if (i.deferred && !i.replied) await i.editReply({ content });
         else if (i.replied) await i.followUp({ content, flags: EPHEMERAL });
         else await i.reply({ content, flags: EPHEMERAL });
       } catch (replyErr) {
-        log.error?.('[discord-roller] could not report error', replyErr);
+        log.error?.('[squire] could not report error', replyErr);
       }
     }
   }
@@ -1781,7 +1781,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
         // Nothing typed yet: show some of every kind of roll, not just the first 25.
         await i.respond((query ? matches : previewChoices(matches)).slice(0, 25));
       } catch (err) {
-        log.error?.('[discord-roller] autocomplete failed', err);
+        log.error?.('[squire] autocomplete failed', err);
         try {
           await i.respond([]);
         } catch {

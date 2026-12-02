@@ -12,7 +12,7 @@ export async function targets(scene = game.scenes.active) {
     try {
       creatureRolls = await rollables(actor);
     } catch (err) {
-      console.warn(`discord-roller | could not read rolls for ${token.name}`, err);
+      console.warn(`squire | could not read rolls for ${token.name}`, err);
     }
     const t = dnd5eTarget({
       tokenId: token.id,

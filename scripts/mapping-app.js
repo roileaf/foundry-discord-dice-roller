@@ -10,8 +10,8 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static DEFAULT_OPTIONS = {
     id: `${MODULE_ID}-setup`,
     tag: 'form',
-    classes: ['discord-roller-setup'],
-    window: { title: 'DISCORD_ROLLER.Setup.Title', icon: 'fa-brands fa-discord', resizable: true },
+    classes: ['squire-setup'],
+    window: { title: 'SQUIRE.Setup.Title', icon: 'fa-brands fa-discord', resizable: true },
     position: { width: 640, height: 'auto' },
     form: { handler: MappingApp.#onSubmit, closeOnSubmit: false, submitOnChange: false },
     actions: { syncNow: MappingApp.#onSyncNow, disconnect: MappingApp.#onDisconnect },
@@ -47,8 +47,8 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
       syncStatus: syncState.lastError
         ? syncState.lastError
         : syncState.lastSync
-          ? game.i18n.format('DISCORD_ROLLER.Setup.LastSync', { time: syncState.lastSync.toLocaleTimeString() })
-          : game.i18n.localize('DISCORD_ROLLER.Setup.NeverSynced'),
+          ? game.i18n.format('SQUIRE.Setup.LastSync', { time: syncState.lastSync.toLocaleTimeString() })
+          : game.i18n.localize('SQUIRE.Setup.NeverSynced'),
       syncError: !!syncState.lastError,
     };
   }
@@ -74,9 +74,9 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const check = validateMappings(resolved);
     if (!check.ok) {
       const msg = {
-        'bad-id': () => game.i18n.format('DISCORD_ROLLER.Errors.BadId', { id: check.discordId }),
-        'duplicate-discord': () => game.i18n.format('DISCORD_ROLLER.Errors.DuplicateDiscord', { id: check.discordId }),
-        'duplicate-actor': () => game.i18n.format('DISCORD_ROLLER.Errors.DuplicateActor', { name: game.actors.get(check.actorId)?.name ?? check.actorId }),
+        'bad-id': () => game.i18n.format('SQUIRE.Errors.BadId', { id: check.discordId }),
+        'duplicate-discord': () => game.i18n.format('SQUIRE.Errors.DuplicateDiscord', { id: check.discordId }),
+        'duplicate-actor': () => game.i18n.format('SQUIRE.Errors.DuplicateActor', { name: game.actors.get(check.actorId)?.name ?? check.actorId }),
       }[check.error]();
       ui.notifications.error(msg);
       return;
@@ -86,12 +86,12 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const channels = String(data.channels ?? '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
     const badChannel = channels.find((c) => !/^\d{17,20}$/.test(c));
     if (badChannel) {
-      ui.notifications.error(game.i18n.format('DISCORD_ROLLER.Errors.BadChannel', { id: badChannel }));
+      ui.notifications.error(game.i18n.format('SQUIRE.Errors.BadChannel', { id: badChannel }));
       return;
     }
     await setSetting('channels', channels.join(', '));
     await setSetting('mappings', rows.filter((r) => r.discordId));
-    ui.notifications.info(game.i18n.localize('DISCORD_ROLLER.Setup.Saved'));
+    ui.notifications.info(game.i18n.localize('SQUIRE.Setup.Saved'));
     await syncNow();
   }
 
@@ -99,14 +99,14 @@ export class MappingApp extends HandlebarsApplicationMixin(ApplicationV2) {
     try {
       await botRequest('DELETE', `/api/snapshot/${encodeURIComponent(game.world.id)}`);
       await setSetting('autoSync', false);
-      ui.notifications.info(game.i18n.localize('DISCORD_ROLLER.Setup.Disconnected'));
+      ui.notifications.info(game.i18n.localize('SQUIRE.Setup.Disconnected'));
     } catch (err) {
-      ui.notifications.error(`Discord Roller: ${err.message}`);
+      ui.notifications.error(`Squire: ${err.message}`);
     }
   }
 
   static async #onSyncNow() {
     const res = await syncNow();
-    if (!res.ok) ui.notifications.error(`Discord Roller: ${res.error}`);
+    if (!res.ok) ui.notifications.error(`Squire: ${res.error}`);
   }
 }

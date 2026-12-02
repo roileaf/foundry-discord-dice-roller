@@ -1,6 +1,6 @@
-# Discord Roller: Bot
+# Squire: Bot
 
-> 📖 The [wiki](https://github.com/roileaf/foundry-discord-dice-roller/wiki) has the full guides: [Bot Setup](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Bot-Setup), [GM Guide](https://github.com/roileaf/foundry-discord-dice-roller/wiki/GM-Guide), [Troubleshooting](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Troubleshooting).
+> 📖 The [wiki](https://github.com/roileaf/squire/wiki) has the full guides: [Bot Setup](https://github.com/roileaf/squire/wiki/Bot-Setup), [GM Guide](https://github.com/roileaf/squire/wiki/GM-Guide), [Troubleshooting](https://github.com/roileaf/squire/wiki/Troubleshooting).
 
 This bot lets players roll in Discord using their character's stats (PF2e, SF2e, D&D 5e, Draw Steel, Daggerheart), even when Foundry is closed. The Foundry module sends it a snapshot of each linked PC whenever the GM has Foundry open.
 
@@ -25,8 +25,8 @@ The bot has to run on something that stays on, such as a small VPS, Fly.io, Rail
 **Windows (PowerShell):**
 
 ```powershell
-robocopy "$env:LOCALAPPDATA\FoundryVTT\Data\modules\discord-roller\bot" "$env:USERPROFILE\discord-roller-bot" /E /XD node_modules data
-cd "$env:USERPROFILE\discord-roller-bot"
+robocopy "$env:LOCALAPPDATA\FoundryVTT\Data\modules\squire\bot" "$env:USERPROFILE\squire-bot" /E /XD node_modules data
+cd "$env:USERPROFILE\squire-bot"
 Copy-Item .env.example .env   # then fill it in: notepad .env
 npm install
 npm run register              # registers the slash commands in your server
@@ -36,7 +36,7 @@ npm start
 **macOS / Linux:**
 
 ```bash
-cp -r bot ~/discord-roller-bot && cd ~/discord-roller-bot
+cp -r bot ~/squire-bot && cd ~/squire-bot
 cp .env.example .env    # then fill it in
 npm install
 npm run register
@@ -49,7 +49,7 @@ npm start
 
 ## 3. Point Foundry at the bot
 
-In each world, open **Configure Settings → Discord Roller → Set up Discord** and set these:
+In each world, open **Configure Settings → Squire → Set up Discord** and set these:
 - **Bot URL** (e.g. `https://my-bot.example.com` or `http://localhost:8787`) and **Bot token**.
 - The campaign's **Discord channels**.
 - Each player's Discord user ID.

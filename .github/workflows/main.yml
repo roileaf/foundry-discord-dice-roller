@@ -1,4 +1,4 @@
-name: Discord Roller Release Pipeline
+name: Squire Release Pipeline
 
 env:
   project_url: 'https://github.com/${{github.repository}}'

@@ -1,10 +1,12 @@
-# Discord Roller
+# Squire
+
+*Roll from Discord. Help for the GM in Foundry.* (Formerly **Discord Roller**.)
 
 Let your players roll their Foundry VTT characters from **Discord, between sessions**: Foundry closed, no GM online, real character modifiers. Every roll comes back into Foundry chat the next time a GM opens the world.
 
 Works with **Pathfinder 2e, Starfinder 2e, D&D 5e, Draw Steel and Daggerheart**, for several campaigns at once.
 
-📖 **[Read the wiki](https://github.com/roileaf/foundry-discord-dice-roller/wiki)** for setup, player and GM guides, and per-system details.
+📖 **[Read the wiki](https://github.com/roileaf/squire/wiki)** for setup, player and GM guides, and per-system details.
 
 <p>
   <img src="docs/images/strike-hit.png" width="32%" alt="An attack against a target, with the automatic damage request">
@@ -12,7 +14,7 @@ Works with **Pathfinder 2e, Starfinder 2e, D&D 5e, Draw Steel and Daggerheart**,
   <img src="docs/images/trip-gm.png" width="32%" alt="Trip judged against the creature's Reflex DC, with Apply Prone">
 </p>
 
-<sub>Rendered from the bot's real output, using sample characters. More on the <a href="https://github.com/roileaf/foundry-discord-dice-roller/wiki">wiki</a>.</sub>
+<sub>Rendered from the bot's real output, using sample characters. More on the <a href="https://github.com/roileaf/squire/wiki">wiki</a>.</sub>
 
 ## Features
 
@@ -32,23 +34,23 @@ Works with **Pathfinder 2e, Starfinder 2e, D&D 5e, Draw Steel and Daggerheart**,
 
 ## Install
 
-Discord Roller isn't in Foundry's package browser: Foundry doesn't list modules that need a separate program, and this one needs a Discord bot that you host yourself. Install it from the manifest URL instead. Updates still arrive through Foundry's module list like any other module.
+Squire isn't in Foundry's package browser: Foundry doesn't list modules that need a separate program, and this one needs a Discord bot that you host yourself. Install it from the manifest URL instead. Updates still arrive through Foundry's module list like any other module.
 
 In Foundry's **Add-on Modules → Install Module**, paste the manifest URL:
 
 ```
-https://github.com/roileaf/foundry-discord-dice-roller/releases/latest/download/module.json
+https://github.com/roileaf/squire/releases/latest/download/module.json
 ```
 
-Then set up the bot, which you host yourself: **[Installation](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Installation) → [Bot Setup](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Bot-Setup) → [Foundry Setup](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Foundry-Setup)**.
+Then set up the bot, which you host yourself: **[Installation](https://github.com/roileaf/squire/wiki/Installation) → [Bot Setup](https://github.com/roileaf/squire/wiki/Bot-Setup) → [Foundry Setup](https://github.com/roileaf/squire/wiki/Foundry-Setup)**.
 
-**On The Forge or other cloud hosting?** The bot runs elsewhere (home PC + Cloudflare Tunnel, a VPS, Railway or Fly.io; a `Dockerfile` is included). See **[Hosting](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Hosting)**.
+**On The Forge or other cloud hosting?** The bot runs elsewhere (home PC + Cloudflare Tunnel, a VPS, Railway or Fly.io; a `Dockerfile` is included). See **[Hosting](https://github.com/roileaf/squire/wiki/Hosting)**.
 
-> ⚠️ Run the bot **outside** Foundry's Data folder. Foundry serves module files publicly, so the bot's `.env` token would leak. See [Security](https://github.com/roileaf/foundry-discord-dice-roller/wiki/Security).
+> ⚠️ Run the bot **outside** Foundry's Data folder. Foundry serves module files publicly, so the bot's `.env` token would leak. See [Security](https://github.com/roileaf/squire/wiki/Security).
 
 ## Status
 
-PF2e has been played live. SF2e, D&D 5e, Draw Steel and Daggerheart have only been tested against sample data so far. [Issues and feedback welcome](https://github.com/roileaf/foundry-discord-dice-roller/issues).
+PF2e has been played live. SF2e, D&D 5e, Draw Steel and Daggerheart have only been tested against sample data so far. [Issues and feedback welcome](https://github.com/roileaf/squire/issues).
 
 ## Development
 
@@ -56,7 +58,7 @@ PF2e has been played live. SF2e, D&D 5e, Draw Steel and Daggerheart have only be
 npm test          # module helpers + bot tests
 ```
 
-The module lives in `scripts/` (system adapters in `scripts/adapters/`); the bot lives in `bot/`. See [How It Works](https://github.com/roileaf/foundry-discord-dice-roller/wiki/How-It-Works) for the architecture.
+The module lives in `scripts/` (system adapters in `scripts/adapters/`); the bot lives in `bot/`. See [How It Works](https://github.com/roileaf/squire/wiki/How-It-Works) for the architecture.
 
 ## License
 

@@ -14,7 +14,7 @@ export async function targets(scene = game.scenes.active) {
     try {
       creatureRolls = await rollables(actor);
     } catch (err) {
-      console.warn(`discord-roller | could not read rolls for ${token.name}`, err);
+      console.warn(`squire | could not read rolls for ${token.name}`, err);
     }
     const t = pf2eTarget({
       tokenId: token.id,
@@ -121,7 +121,7 @@ async function formula(fn, options = []) {
     const roll = await fn?.({ getFormula: true, options });
     return roll ? String(roll) : '';
   } catch (err) {
-    console.warn('discord-roller | could not read damage formula', err);
+    console.warn('squire | could not read damage formula', err);
     return '';
   }
 }
@@ -182,7 +182,7 @@ async function damageSpellsOf(actor) {
         const dmg = await spell.getDamage?.();
         text = dmg?.template?.damage?.roll?.formula ?? dmg?.roll?.formula ?? (dmg?.roll ? String(dmg.roll) : '');
       } catch (err) {
-        console.warn(`discord-roller | could not read damage for spell ${spell.name}`, err);
+        console.warn(`squire | could not read damage for spell ${spell.name}`, err);
       }
     }
     if (text || save) out.push({ id: spell.id, name: spell.name, damage: text, ...(save ? { save, description: spell.system?.description?.value ?? '' } : {}) });

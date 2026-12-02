@@ -1,9 +1,9 @@
-# Discord Roller bot. Configure with environment variables (see .env.example) and
+# Squire bot. Configure with environment variables (see .env.example) and
 # mount a persistent volume at /data, where the bot keeps store.json.
 #
-#   docker build -t discord-roller-bot .
-#   docker run --rm --env-file .env discord-roller-bot node src/register.js   # once, to register commands
-#   docker run -d --name discord-roller --env-file .env -v discord-roller-data:/data -p 8787:8787 --restart unless-stopped discord-roller-bot
+#   docker build -t squire-bot .
+#   docker run --rm --env-file .env squire-bot node src/register.js   # once, to register commands
+#   docker run -d --name squire --env-file .env -v squire-data:/data -p 8787:8787 --restart unless-stopped squire-bot
 FROM node:22-alpine
 
 WORKDIR /app

@@ -1,5 +1,6 @@
-export const MODULE_ID = 'discord-roller';
-export const LEGACY_ID = 'pf2e-discord-roller'; // id before the rename (settings are migrated from it)
+import { firstLegacy } from './lib/legacy.js';
+
+export const MODULE_ID = 'squire';
 
 export const getSetting = (key) => game.settings.get(MODULE_ID, key);
 export const setSetting = (key, value) => game.settings.set(MODULE_ID, key, value);
@@ -22,16 +23,16 @@ export function registerSettings(MappingApp, SearchApp) {
   game.settings.register(MODULE_ID, 'legacyMigrated', { scope: 'world', config: false, type: Boolean, default: false });
 
   game.settings.register(MODULE_ID, 'autoSync', {
-    name: 'DISCORD_ROLLER.Settings.AutoSync.Name',
-    hint: 'DISCORD_ROLLER.Settings.AutoSync.Hint',
+    name: 'SQUIRE.Settings.AutoSync.Name',
+    hint: 'SQUIRE.Settings.AutoSync.Hint',
     scope: 'world',
     config: true,
     type: Boolean,
     default: true,
   });
   game.settings.register(MODULE_ID, 'importRolls', {
-    name: 'DISCORD_ROLLER.Settings.ImportRolls.Name',
-    hint: 'DISCORD_ROLLER.Settings.ImportRolls.Hint',
+    name: 'SQUIRE.Settings.ImportRolls.Name',
+    hint: 'SQUIRE.Settings.ImportRolls.Hint',
     scope: 'world',
     config: true,
     type: Boolean,
@@ -39,8 +40,8 @@ export function registerSettings(MappingApp, SearchApp) {
   });
 
   game.settings.register(MODULE_ID, 'kingdomSync', {
-    name: 'DISCORD_ROLLER.Settings.KingdomSync.Name',
-    hint: 'DISCORD_ROLLER.Settings.KingdomSync.Hint',
+    name: 'SQUIRE.Settings.KingdomSync.Name',
+    hint: 'SQUIRE.Settings.KingdomSync.Hint',
     scope: 'world',
     config: true,
     type: Boolean,
@@ -48,8 +49,8 @@ export function registerSettings(MappingApp, SearchApp) {
   });
 
   game.settings.register(MODULE_ID, 'mapSync', {
-    name: 'DISCORD_ROLLER.Settings.MapSync.Name',
-    hint: 'DISCORD_ROLLER.Settings.MapSync.Hint',
+    name: 'SQUIRE.Settings.MapSync.Name',
+    hint: 'SQUIRE.Settings.MapSync.Hint',
     scope: 'world',
     config: true,
     type: Boolean,
@@ -58,8 +59,8 @@ export function registerSettings(MappingApp, SearchApp) {
 
   // /search: which compendiums the bot can read, and what was last uploaded.
   game.settings.register(MODULE_ID, 'searchSync', {
-    name: 'DISCORD_ROLLER.Settings.SearchSync.Name',
-    hint: 'DISCORD_ROLLER.Settings.SearchSync.Hint',
+    name: 'SQUIRE.Settings.SearchSync.Name',
+    hint: 'SQUIRE.Settings.SearchSync.Hint',
     scope: 'world',
     config: true,
     type: Boolean,
@@ -70,18 +71,18 @@ export function registerSettings(MappingApp, SearchApp) {
   game.settings.register(MODULE_ID, 'searchLast', { scope: 'world', config: false, type: Object, default: {} });
 
   game.settings.registerMenu(MODULE_ID, 'setup', {
-    name: 'DISCORD_ROLLER.Settings.Setup.Name',
-    label: 'DISCORD_ROLLER.Settings.Setup.Label',
-    hint: 'DISCORD_ROLLER.Settings.Setup.Hint',
+    name: 'SQUIRE.Settings.Setup.Name',
+    label: 'SQUIRE.Settings.Setup.Label',
+    hint: 'SQUIRE.Settings.Setup.Hint',
     icon: 'fa-brands fa-discord',
     type: MappingApp,
     restricted: true,
   });
   if (SearchApp) {
     game.settings.registerMenu(MODULE_ID, 'search', {
-      name: 'DISCORD_ROLLER.Settings.Search.Name',
-      label: 'DISCORD_ROLLER.Settings.Search.Label',
-      hint: 'DISCORD_ROLLER.Settings.Search.Hint',
+      name: 'SQUIRE.Settings.Search.Name',
+      label: 'SQUIRE.Settings.Search.Label',
+      hint: 'SQUIRE.Settings.Search.Hint',
       icon: 'fa-solid fa-magnifying-glass',
       type: SearchApp,
       restricted: true,
@@ -97,25 +98,28 @@ const parseStored = (raw) => {
   }
 };
 
+const WORLD_KEYS = ['mappings', 'channels', 'lastImportedId', 'autoSync', 'importRolls', 'kingdomSync', 'mapSync', 'searchSync', 'searchPacks', 'searchSignature', 'searchLast'];
+
 /**
- * One-time copy of settings saved under the pre-rename id (pf2e-discord-roller).
+ * One-time copy of settings saved under an older id (discord-roller, before that pf2e-discord-roller).
  * Client settings (bot URL/token) are copied in every browser that has them; world
  * settings are copied once by the primary GM.
  */
 export async function migrateLegacySettings() {
   for (const key of ['botUrl', 'botToken']) {
-    const raw = globalThis.localStorage?.getItem(`${LEGACY_ID}.${key}`);
-    if (raw !== null && raw !== undefined && !getSetting(key)) await setSetting(key, parseStored(raw));
+    const found = firstLegacy((k) => globalThis.localStorage?.getItem(k), key);
+    if (found && !getSetting(key)) await setSetting(key, parseStored(found.value));
   }
   if (!isPrimaryGM() || getSetting('legacyMigrated')) return;
   const world = game.settings.storage.get('world');
-  let copied = 0;
-  for (const key of ['mappings', 'channels', 'lastImportedId', 'autoSync', 'importRolls']) {
-    const doc = world?.getSetting?.(`${LEGACY_ID}.${key}`) ?? world?.find?.((s) => s.key === `${LEGACY_ID}.${key}`);
-    if (!doc) continue;
-    await setSetting(key, parseStored(doc.value));
-    copied++;
+  const stored = (k) => (world?.getSetting?.(k) ?? world?.find?.((s) => s.key === k))?.value;
+  const copied = [];
+  for (const key of WORLD_KEYS) {
+    const found = firstLegacy(stored, key);
+    if (!found) continue;
+    await setSetting(key, parseStored(found.value));
+    copied.push(`${found.id}.${key}`);
   }
   await setSetting('legacyMigrated', true);
-  if (copied) console.log(`${MODULE_ID} | copied ${copied} settings from ${LEGACY_ID}`);
+  if (copied.length) console.log(`${MODULE_ID} | copied ${copied.length} settings from the old module: ${copied.join(', ')}`);
 }

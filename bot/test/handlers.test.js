@@ -168,7 +168,7 @@ test('no campaigns synced yet → friendly error', async () => {
   await setup({ withWorlds: false });
   const i = roll(A, { what: 'skill:athletics' });
   await h.onCommand(i);
-  assert.equal(i.calls.replies[0].content, 'No character data yet — your GM needs to open Foundry once with the Discord Roller module enabled.');
+  assert.equal(i.calls.replies[0].content, 'No character data yet — your GM needs to open Foundry once with the Squire module enabled.');
 });
 
 test('unlinked user gets their ID', async () => {

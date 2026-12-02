@@ -1,47 +1,47 @@
-<div class="discord-roller-body">
+<div class="squire-body">
   <fieldset>
     <div class="form-group">
-      <label for="dr-bot-url">{{localize "DISCORD_ROLLER.Setup.BotUrl"}}</label>
+      <label for="dr-bot-url">{{localize "SQUIRE.Setup.BotUrl"}}</label>
       <div class="form-fields">
         <input id="dr-bot-url" type="url" name="botUrl" value="{{botUrl}}" placeholder="http://localhost:8787">
       </div>
-      <p class="hint">{{localize "DISCORD_ROLLER.Setup.BotUrlHint"}}</p>
+      <p class="hint">{{localize "SQUIRE.Setup.BotUrlHint"}}</p>
     </div>
     <div class="form-group">
-      <label for="dr-bot-token">{{localize "DISCORD_ROLLER.Setup.BotToken"}}</label>
+      <label for="dr-bot-token">{{localize "SQUIRE.Setup.BotToken"}}</label>
       <div class="form-fields">
         <input id="dr-bot-token" type="password" name="botToken" value="{{botToken}}" autocomplete="off">
       </div>
-      <p class="hint">{{localize "DISCORD_ROLLER.Setup.BotTokenHint"}}</p>
+      <p class="hint">{{localize "SQUIRE.Setup.BotTokenHint"}}</p>
     </div>
     <div class="form-group">
-      <label for="dr-channels">{{localize "DISCORD_ROLLER.Setup.Channels"}}</label>
+      <label for="dr-channels">{{localize "SQUIRE.Setup.Channels"}}</label>
       <div class="form-fields">
         <input id="dr-channels" type="text" name="channels" value="{{channels}}" placeholder="123456789012345678, …">
       </div>
-      <p class="hint">{{localize "DISCORD_ROLLER.Setup.ChannelsHint"}}</p>
+      <p class="hint">{{localize "SQUIRE.Setup.ChannelsHint"}}</p>
     </div>
   </fieldset>
 
   <fieldset>
-    <legend>{{localize "DISCORD_ROLLER.Setup.Players"}}</legend>
-    <p class="hint">{{localize "DISCORD_ROLLER.Setup.PlayersHint"}}</p>
-    <table class="discord-roller-table">
+    <legend>{{localize "SQUIRE.Setup.Players"}}</legend>
+    <p class="hint">{{localize "SQUIRE.Setup.PlayersHint"}}</p>
+    <table class="squire-table">
       <thead>
         <tr>
-          <th>{{localize "DISCORD_ROLLER.Setup.User"}}</th>
-          <th>{{localize "DISCORD_ROLLER.Setup.DiscordId"}}</th>
-          <th>{{localize "DISCORD_ROLLER.Setup.Pc"}}</th>
+          <th>{{localize "SQUIRE.Setup.User"}}</th>
+          <th>{{localize "SQUIRE.Setup.DiscordId"}}</th>
+          <th>{{localize "SQUIRE.Setup.Pc"}}</th>
         </tr>
       </thead>
       <tbody>
         {{#each rows}}
         <tr>
           <td>{{userName}}</td>
-          <td><input type="text" name="rows.{{userId}}.discordId" value="{{discordId}}" inputmode="numeric" placeholder="{{localize "DISCORD_ROLLER.Setup.DiscordIdPlaceholder"}}"></td>
+          <td><input type="text" name="rows.{{userId}}.discordId" value="{{discordId}}" inputmode="numeric" placeholder="{{localize "SQUIRE.Setup.DiscordIdPlaceholder"}}"></td>
           <td>
             <select name="rows.{{userId}}.actorId">
-              <option value="">{{localize "DISCORD_ROLLER.Setup.AssignedCharacter"}}{{#if assignedName}} ({{assignedName}}){{else}} — {{localize "DISCORD_ROLLER.Setup.None"}}{{/if}}</option>
+              <option value="">{{localize "SQUIRE.Setup.AssignedCharacter"}}{{#if assignedName}} ({{assignedName}}){{else}} — {{localize "SQUIRE.Setup.None"}}{{/if}}</option>
               {{#each actors}}
               <option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>
               {{/each}}
@@ -53,11 +53,11 @@
     </table>
   </fieldset>
 
-  <p class="discord-roller-status {{#if syncError}}error{{/if}}">{{syncStatus}}</p>
+  <p class="squire-status {{#if syncError}}error{{/if}}">{{syncStatus}}</p>
 
   <footer class="form-footer">
-    <button type="button" data-action="disconnect" data-tooltip="{{localize "DISCORD_ROLLER.Setup.DisconnectHint"}}"><i class="fa-solid fa-link-slash"></i> {{localize "DISCORD_ROLLER.Setup.Disconnect"}}</button>
-    <button type="button" data-action="syncNow"><i class="fa-solid fa-rotate"></i> {{localize "DISCORD_ROLLER.Setup.SyncNow"}}</button>
-    <button type="submit"><i class="fa-solid fa-floppy-disk"></i> {{localize "DISCORD_ROLLER.Setup.Save"}}</button>
+    <button type="button" data-action="disconnect" data-tooltip="{{localize "SQUIRE.Setup.DisconnectHint"}}"><i class="fa-solid fa-link-slash"></i> {{localize "SQUIRE.Setup.Disconnect"}}</button>
+    <button type="button" data-action="syncNow"><i class="fa-solid fa-rotate"></i> {{localize "SQUIRE.Setup.SyncNow"}}</button>
+    <button type="submit"><i class="fa-solid fa-floppy-disk"></i> {{localize "SQUIRE.Setup.Save"}}</button>
   </footer>
 </div>

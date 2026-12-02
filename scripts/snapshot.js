@@ -30,7 +30,7 @@ const activeRows = () => (getSetting('mappings') ?? []).filter((m) => String(m.d
 /** Build the v2 snapshot envelope the bot expects. Throws if the system isn't supported. */
 export async function buildSnapshot() {
   const adapter = await getAdapter(game.system.id);
-  if (!adapter) throw new Error(`Discord Roller doesn't support ${game.system.title ?? game.system.id} yet.`);
+  if (!adapter) throw new Error(`Squire doesn't support ${game.system.title ?? game.system.id} yet.`);
   const rows = activeRows();
   const actors = [];
   for (const row of rows) {
@@ -40,7 +40,7 @@ export async function buildSnapshot() {
     try {
       rollables = await adapter.rollables(actor);
     } catch (err) {
-      console.error(`discord-roller | could not read rolls for ${actor.name}`, err);
+      console.error(`squire | could not read rolls for ${actor.name}`, err);
     }
     actors.push({ actorId: actor.id, name: actor.name, img: absoluteUrl(actor.img), ownerDiscordId: String(row.discordId).trim(), rollables, ...(adapter.actorExtras?.(actor) ?? {}) });
   }
@@ -49,7 +49,7 @@ export async function buildSnapshot() {
     try {
       kingdom = await kingdomSnapshot();
     } catch (err) {
-      console.error('discord-roller | could not read the kingdom', err);
+      console.error('squire | could not read the kingdom', err);
     }
   }
   return {

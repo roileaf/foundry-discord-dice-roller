@@ -1,12 +1,12 @@
 {
-  "id": "discord-roller",
-  "title": "Discord Roller",
-  "description": "Let players roll in Discord between sessions for PF2e, SF2e, D&D 5e, Draw Steel and Daggerheart, using a stats snapshot of their character. Rolls come back into Foundry chat.",
+  "id": "squire",
+  "title": "Squire",
+  "description": "Roll from Discord, and help for the GM in Foundry. Players roll in Discord between sessions for PF2e, SF2e, D&D 5e, Draw Steel and Daggerheart, using a stats snapshot of their character. Rolls come back into Foundry chat.",
   "version": "0.3.1",
   "url": "#{URL}#",
   "manifest": "#{MANIFEST}#",
   "download": "#{DOWNLOAD}#",
-  "bugs": "https://github.com/roileaf/foundry-discord-dice-roller/issues",
+  "bugs": "https://github.com/roileaf/squire/issues",
   "authors": [
     {
       "name": "Roi Horowitz"

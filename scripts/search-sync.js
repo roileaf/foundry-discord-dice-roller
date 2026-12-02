@@ -33,12 +33,12 @@ function signature(ids) {
 
 /** Upload the chosen packs' entries to the bot. Returns { ok, entries } or { ok: false, error }. */
 export async function uploadSearchIndex({ quiet = false } = {}) {
-  if (searchState.running) return { ok: false, error: game.i18n.localize('DISCORD_ROLLER.Search.Busy') };
+  if (searchState.running) return { ok: false, error: game.i18n.localize('SQUIRE.Search.Busy') };
   searchState.running = true;
   const ids = selectedPacks();
   const world = game.world.id;
   try {
-    if (!quiet) ui.notifications.info(game.i18n.format('DISCORD_ROLLER.Search.Uploading', { packs: ids.length }));
+    if (!quiet) ui.notifications.info(game.i18n.format('SQUIRE.Search.Uploading', { packs: ids.length }));
     for (const [n, id] of ids.entries()) {
       const pack = game.packs.get(id);
       searchState.progress = { done: n, total: ids.length, label: pack.metadata.label };
@@ -52,7 +52,7 @@ export async function uploadSearchIndex({ quiet = false } = {}) {
     const res = await botRequest('POST', '/api/search/finish', { world, packs: ids });
     await setSetting('searchSignature', signature(ids));
     await setSetting('searchLast', { entries: res.entries ?? 0, packs: ids.length, at: new Date().toISOString() });
-    if (!quiet) ui.notifications.info(game.i18n.format('DISCORD_ROLLER.Search.Uploaded', { entries: res.entries ?? 0 }));
+    if (!quiet) ui.notifications.info(game.i18n.format('SQUIRE.Search.Uploaded', { entries: res.entries ?? 0 }));
     return { ok: true, entries: res.entries ?? 0 };
   } catch (err) {
     console.error(`${MODULE_ID} | search upload failed`, err);

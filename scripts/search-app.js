@@ -8,14 +8,14 @@ export class SearchApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static DEFAULT_OPTIONS = {
     id: `${MODULE_ID}-search`,
     tag: 'form',
-    classes: ['discord-roller-setup'],
-    window: { title: 'DISCORD_ROLLER.Search.Title', icon: 'fa-solid fa-magnifying-glass', resizable: true },
+    classes: ['squire-setup'],
+    window: { title: 'SQUIRE.Search.Title', icon: 'fa-solid fa-magnifying-glass', resizable: true },
     position: { width: 520, height: 640 },
     form: { handler: SearchApp.#onSubmit, closeOnSubmit: false, submitOnChange: false },
     actions: { upload: SearchApp.#onUpload },
   };
 
-  static PARTS = { form: { template: `modules/${MODULE_ID}/templates/search.hbs`, scrollable: ['.discord-roller-packs'] } };
+  static PARTS = { form: { template: `modules/${MODULE_ID}/templates/search.hbs`, scrollable: ['.squire-packs'] } };
 
   #hook = null;
 
@@ -32,10 +32,10 @@ export class SearchApp extends HandlebarsApplicationMixin(ApplicationV2) {
       groups: [...groups].map(([label, packs]) => ({ label, packs: packs.sort((a, b) => a.label.localeCompare(b.label)) })),
       running: searchState.running,
       status: searchState.running
-        ? game.i18n.format('DISCORD_ROLLER.Search.Progress', { done: progress?.done ?? 0, total: progress?.total ?? 0, label: progress?.label ?? '' })
+        ? game.i18n.format('SQUIRE.Search.Progress', { done: progress?.done ?? 0, total: progress?.total ?? 0, label: progress?.label ?? '' })
         : last.at
-          ? game.i18n.format('DISCORD_ROLLER.Search.LastUpload', { entries: last.entries, packs: last.packs, time: new Date(last.at).toLocaleString() })
-          : game.i18n.localize('DISCORD_ROLLER.Search.Never'),
+          ? game.i18n.format('SQUIRE.Search.LastUpload', { entries: last.entries, packs: last.packs, time: new Date(last.at).toLocaleString() })
+          : game.i18n.localize('SQUIRE.Search.Never'),
     };
   }
 
@@ -55,11 +55,11 @@ export class SearchApp extends HandlebarsApplicationMixin(ApplicationV2) {
       .map(([k]) => k.slice(5));
     await setSetting('searchPacks', { chosen: true, packs });
     const res = await uploadSearchIndex();
-    if (!res.ok) ui.notifications.error(`Discord Roller: ${res.error}`);
+    if (!res.ok) ui.notifications.error(`Squire: ${res.error}`);
   }
 
   static async #onUpload() {
     const res = await uploadSearchIndex();
-    if (!res.ok) ui.notifications.error(`Discord Roller: ${res.error}`);
+    if (!res.ok) ui.notifications.error(`Squire: ${res.error}`);
   }
 }

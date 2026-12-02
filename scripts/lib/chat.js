@@ -1,9 +1,10 @@
-const MODULE_ID = 'discord-roller';
-const LEGACY_ID = 'pf2e-discord-roller'; // module id before the rename; old chat cards still carry it
+import { moduleFlags } from './legacy.js';
 
-/** This module's flags on a chat message, from either the current or the pre-rename id. */
+const MODULE_ID = 'squire';
+
+/** This module's flags on a chat message, under the current id or an older one (old chat cards keep theirs). */
 export function rollFlags(message) {
-  return message?.flags?.[MODULE_ID] ?? message?.flags?.[LEGACY_ID] ?? null;
+  return moduleFlags(message, MODULE_ID);
 }
 const DEGREE_LABELS = ['Critical Failure', 'Failure', 'Success', 'Critical Success'];
 const DEGREE_CLASSES = ['criticalFailure', 'failure', 'success', 'criticalSuccess'];
@@ -127,7 +128,7 @@ export function rollChatData(roll, actorName, { formatDate = (iso) => new Date(i
   if (roll.mode) tags.push(`<span class="dr-tag">${MODE_LABELS[roll.mode] ?? escapeHtml(roll.mode)}</span>`);
   if (roll.modifier) tags.push(`<span class="dr-tag">Situational ${signed(roll.modifier)}</span>`);
   const content = [
-    `<div class="discord-roller-chat">`,
+    `<div class="squire-chat">`,
     `<header class="dr-header"><i class="fa-brands fa-discord"></i><h3>${escapeHtml(roll.label)}</h3><span class="dr-kind">${kindLabel(roll)}</span></header>`,
     roll.total === null || roll.total === undefined ? '' : `<div class="dr-dice">${diceHtml(roll)}</div><div class="dr-total">${escapeHtml(roll.total)}</div>`,
     resultHtml(roll),

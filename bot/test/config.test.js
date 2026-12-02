@@ -46,5 +46,5 @@ import { insideFoundryModule } from '../src/config.js';
 test('detects running inside a Foundry module folder', () => {
   const exists = (p) => p.split('\\').join('/').replace(/^[A-Za-z]:/, '') === '/foundry/Data/modules/pf2e-discord-roller/module.json';
   assert.equal(insideFoundryModule('/foundry/Data/modules/pf2e-discord-roller/bot', exists), true);
-  assert.equal(insideFoundryModule('/srv/discord-roller-bot', exists), false);
+  assert.equal(insideFoundryModule('/srv/squire-bot', exists), false);
 });

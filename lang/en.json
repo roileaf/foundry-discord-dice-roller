@@ -1,5 +1,5 @@
 {
-  "DISCORD_ROLLER": {
+  "SQUIRE": {
     "Settings": {
       "AutoSync": {
         "Name": "Sync character stats to Discord",
@@ -14,7 +14,7 @@
         "Hint": "With PF2e Kingmaker Tools active, send the party's kingdom sheet to the Discord bot so players can run kingdom turns there."
       },
       "Setup": {
-        "Name": "Discord Roller setup",
+        "Name": "Squire setup",
         "Label": "Set up Discord",
         "Hint": "Bot address, token and which Discord user plays which PC."
       },
@@ -33,7 +33,7 @@
       }
     },
     "Setup": {
-      "Title": "Discord Roller setup",
+      "Title": "Squire setup",
       "BotUrl": "Bot URL",
       "BotUrlHint": "Where the bot runs, e.g. http://localhost:8787 or https://my-bot.example.com",
       "BotToken": "Bot token",
@@ -55,16 +55,16 @@
       "Disconnected": "This world was removed from the Discord bot and auto-sync is off.",
       "LastSync": "Last sync: {time}",
       "NeverSynced": "Not synced yet this session",
-      "Saved": "Discord Roller settings saved."
+      "Saved": "Squire settings saved."
     },
     "Errors": {
-      "NotConfigured": "Bot URL and token are not set. Open Discord Roller setup.",
+      "NotConfigured": "Bot URL and token are not set. Open Squire setup.",
       "Unreachable": "Can't reach the bot at {url}.",
       "TokenRejected": "Bot token rejected.",
       "Http": "Bot returned an error ({status}).",
       "BadId": "\"{id}\" is not a Discord user ID (17-20 digits).",
       "BadChannel": "\"{id}\" is not a Discord channel ID (17-20 digits).",
-      "Unsupported": "Discord Roller doesn't support {system} yet, so nothing is synced for this world.",
+      "Unsupported": "Squire doesn't support {system} yet, so nothing is synced for this world.",
       "DuplicateDiscord": "Discord ID {id} is used twice.",
       "DuplicateActor": "{name} is linked to two Discord users."
     },
@@ -77,8 +77,8 @@
       "Hint": "Players can read everything in the ticked compendiums with /search in Discord, so leave out adventure content you don't want spoiled. GM-only text in descriptions is never uploaded.",
       "UploadNow": "Upload now",
       "Save": "Save and upload",
-      "Uploading": "Discord Roller: uploading {packs} compendiums for /search…",
-      "Uploaded": "Discord Roller: {entries} entries are searchable in Discord.",
+      "Uploading": "Squire: uploading {packs} compendiums for /search…",
+      "Uploaded": "Squire: {entries} entries are searchable in Discord.",
       "Busy": "An upload is already running.",
       "Progress": "Uploading {label} ({done} of {total} done)…",
       "LastUpload": "Last upload: {entries} entries from {packs} compendiums, {time}",

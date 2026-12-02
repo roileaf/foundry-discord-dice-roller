@@ -26,7 +26,7 @@ async function loadOptional(name) {
   try {
     return await loadJson(name);
   } catch (err) {
-    console.warn(`[discord-roller] Kingmaker Tools ${name}.json not loaded:`, err?.message ?? err);
+    console.warn(`[squire] Kingmaker Tools ${name}.json not loaded:`, err?.message ?? err);
     return null;
   }
 }
@@ -130,7 +130,7 @@ function sceneInfoOf(flag, byId) {
         blockLevel: occupiedBlocks(scene, entries, byId),
       };
     } catch (err) {
-      console.warn('[discord-roller] settlement scene not read:', err?.message ?? err);
+      console.warn('[squire] settlement scene not read:', err?.message ?? err);
     }
   }
   return info;
@@ -149,7 +149,7 @@ export async function kingdomSettlements(flag) {
       capital: all.find((s) => s.type === 'capital') ?? null,
     };
   } catch (err) {
-    console.warn('[discord-roller] settlements not read:', err?.message ?? err);
+    console.warn('[squire] settlements not read:', err?.message ?? err);
     return empty;
   }
 }

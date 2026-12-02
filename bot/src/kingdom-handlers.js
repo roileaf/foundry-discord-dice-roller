@@ -86,17 +86,17 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
           } catch (err) {
             // Only a gone / inaccessible message or channel is reposted; a transient error keeps the stored tracker.
             if (!GONE_CODES.has(err?.code)) {
-              log.warn?.('[discord-roller] could not edit the kingdom turn tracker, keeping it', err?.message);
+              log.warn?.('[squire] could not edit the kingdom turn tracker, keeping it', err?.message);
               return;
             }
-            log.warn?.('[discord-roller] the kingdom turn tracker is gone, reposting', err?.message);
+            log.warn?.('[squire] the kingdom turn tracker is gone, reposting', err?.message);
           }
         }
         const channel = await client.channels.fetch(channelId);
         const msg = await channel.send(payload);
         await store.setKingdomTurn(worldId, { channelId, messageId: msg.id, since });
       } catch (err) {
-        log.warn?.('[discord-roller] could not update the kingdom turn tracker', err?.message);
+        log.warn?.('[squire] could not update the kingdom turn tracker', err?.message);
       }
     };
     const next = (trackerQueue.get(worldId) ?? Promise.resolve()).then(run);
@@ -480,7 +480,7 @@ export function createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snaps
       try {
         await i.message?.edit({ components: [] });
       } catch (err) {
-        log.warn?.('[discord-roller] could not remove Fame reroll button', err?.message);
+        log.warn?.('[squire] could not remove Fame reroll button', err?.message);
       }
       await refreshGmDms(store.getRoll(id));
       await updateTracker(old.worldId, i.channelId);

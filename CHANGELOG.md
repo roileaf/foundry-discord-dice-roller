@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**Discord Roller is now Squire** (module id `squire`). It rolls from Discord and, soon, helps the GM in Foundry, so the old name no longer fit.
+
+To move over (once):
+
+1. In Foundry, uninstall **Discord Roller** and install **Squire** from the new manifest URL: `https://github.com/roileaf/squire/releases/latest/download/module.json`.
+2. In each world, enable **Squire** in **Manage Modules**. On first load it copies Discord Roller's settings (bot URL and token, player mappings, channels, sync options, searchable compendiums), so there's nothing to set up again. Old roll cards in the chat keep working.
+3. Update the bot as usual. Nothing in its `.env` changes. Its log lines now start with `[squire]`.
+
+The GitHub repository is now `roileaf/squire`; old links redirect.
+
 ## 0.8.0
 
 Update the Foundry module and the bot.

@@ -165,9 +165,11 @@ test('cards from before the rename (old module id) are still found and read', ()
   const msgs = [
     { id: 'old', flags: { 'pf2e-discord-roller': { rollId: 7, dc: 20, degree: 2 } } },
     { id: 'new', flags: { 'discord-roller': { rollId: 8 } } },
+    { id: 'squire', flags: { squire: { rollId: 9 } } },
   ];
   assert.equal(findExisting(msgs, 7).id, 'old');
   assert.equal(findExisting(msgs, 8).id, 'new');
+  assert.equal(findExisting(msgs, 9).id, 'squire');
   assert.deepEqual(rollFlags(msgs[0]), { rollId: 7, dc: 20, degree: 2 });
   assert.deepEqual(rollFlags(msgs[1]), { rollId: 8 });
   assert.equal(rollFlags({ flags: {} }), null);

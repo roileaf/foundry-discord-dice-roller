@@ -170,7 +170,7 @@ async function kingdomAction(a) {
     const whisper = ChatMessage.getWhisperRecipients('GM').map((u) => u.id);
     for (const note of notes) await ChatMessage.create({ content: note, whisper, speaker: { alias: 'Kingdom' } });
   } catch (err) {
-    console.warn('[discord-roller] kingdom ruin note not posted:', err?.message ?? err);
+    console.warn('[squire] kingdom ruin note not posted:', err?.message ?? err);
   }
 }
 
@@ -203,7 +203,7 @@ export async function processActions() {
       await run(a);
       results.push({ id: a.id, ok: true });
     } catch (err) {
-      console.warn(`discord-roller | action ${a.id} (${a.type}) failed`, err);
+      console.warn(`squire | action ${a.id} (${a.type}) failed`, err);
       results.push({ id: a.id, ok: false, error: err.message });
     }
   }
@@ -230,7 +230,7 @@ export function initOutcomeForGMs() {
   Hooks.on('renderChatMessageHTML', (message, html) => {
     const f = rollFlags(message);
     if (!f || message.blind || !game.user.isGM) return;
-    const card = html.querySelector('.discord-roller-chat');
+    const card = html.querySelector('.squire-chat, .discord-roller-chat');
     // Cards imported before group/rule were stored: read the group from the card header.
     const group = f.group ?? card?.querySelector('.dr-kind')?.textContent?.trim();
     const outcome = outcomeHtml({ ...f, group }, { gmOnly: true });
