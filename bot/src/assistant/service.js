@@ -9,6 +9,9 @@ const READY_MS = 20_000;
 const RECONNECT_MS = 5000;
 const RECONNECT_TRIES = 3;
 const STATUS_LINES = 8;
+const NOW_MS = 3 * MIN_MS;
+const NOW_LINES = 8;
+const NOW_MIN_LINES = 2;
 
 /** Rough prompt size (~4 characters per token) over every text field of a built prompt. */
 function estimateTokens(prompt) {
@@ -203,7 +206,22 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     const deep = depth === 'deep';
     const sinceMs = now() - (deep ? DEEP_WINDOW_MS : FAST_WINDOW_MS);
     const lines = transcript.lines(world, { sinceMs });
-    const prompt = buildPrompt({ question, quick, target, context, transcript: lines.length ? transcript.format(lines) : '' });
+    // The last few minutes (at most NOW_LINES lines) are "right now"; the rest is background.
+    const nowFrom = now() - NOW_MS;
+    let split = lines.length;
+    // After a quiet spell (nothing in the last few minutes) the latest NOW_MIN_LINES lines are the moment.
+    const quiet = !lines.length || lines[lines.length - 1].at < nowFrom;
+    while (split > 0 && lines.length - split < NOW_LINES && (quiet ? lines.length - split < NOW_MIN_LINES : lines[split - 1].at >= nowFrom)) split--;
+    const earlier = lines.slice(0, split);
+    const recent = lines.slice(split);
+    const prompt = buildPrompt({
+      question,
+      quick,
+      target,
+      context,
+      transcript: earlier.length ? transcript.format(earlier) : '',
+      now: recent.length ? transcript.format(recent) : '',
+    });
     onPrompt?.(estimateTokens(prompt));
     yield* llm.ask({ ...prompt, model: deep ? models.deep : models.fast, signal });
   }

@@ -110,15 +110,18 @@ export function buildContext({ world, notes, scene, combat, tokens, passages = [
 
   let remaining = budgetTokens - used;
   const blocks = [];
+  const sources = new Set();
   for (const p of scorePassages(pool, query)) {
     const block = `### ${p.title}\n${p.text}`;
     const cost = estimateTokens(block) + (blocks.length ? 1 : 0);
     if (cost > remaining) continue;
     blocks.push(block);
+    sources.add(p.title);
     remaining -= cost;
   }
   // Re-ranked per question: kept out of the cacheable stable prefix (the bot puts it after the cache breakpoint).
-  if (blocks.length) sections.push({ title: 'Story passages', text: blocks.join('\n\n'), stable: false, story: true });
+  // `sources` names the passages for the window's sources line.
+  if (blocks.length) sections.push({ title: 'Story passages', text: blocks.join('\n\n'), stable: false, story: true, sources: [...sources] });
 
   return { world, sections };
 }

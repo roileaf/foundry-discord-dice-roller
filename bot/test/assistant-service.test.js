@@ -162,7 +162,8 @@ test('ask from another world sees no transcript', async () => {
   const { assistant, transcript, prompts } = setup();
   transcript.add('w1', { userId: U1, name: 'Alice', text: 'secret', at: Date.now() });
   await collect(assistant.ask({ world: 'w2', question: 'q' }));
-  assert.match(prompts[0].volatile, /\(no transcript\)/);
+  assert.match(prompts[0].volatile, /\(no recent talk\)/);
+  assert.match(prompts[0].volatile, /Earlier table talk[^\n]*\n\(none\)/);
   assert.doesNotMatch(prompts[0].volatile, /secret/);
 });
 
@@ -510,4 +511,32 @@ test('ask reports an estimate of the prompt size', async () => {
   let tokens;
   await collect(assistant.ask({ world: 'w1', question: 'what now?', onPrompt: (t) => (tokens = t) }));
   assert.ok(Number.isInteger(tokens) && tokens > 0);
+});
+
+test('ask sends the last few minutes as Right now and older lines as earlier talk', async () => {
+  const { assistant, transcript, prompts } = setup();
+  const t = Date.now();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'we fiddle with potions', at: t - 6 * 60_000 });
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'what is that chain', at: t - 20_000 });
+  await collect(assistant.ask({ world: 'w1', question: 'q' }));
+  const v = prompts[0].volatile;
+  const nowAt = v.indexOf('Right now in the scene');
+  assert.ok(nowAt > 0);
+  assert.match(v.slice(nowAt), /what is that chain/);
+  assert.doesNotMatch(v.slice(nowAt), /potions/);
+  assert.match(v.slice(0, nowAt), /potions/);
+});
+
+test('after a quiet spell the last lines still count as Right now', async () => {
+  const { assistant, transcript, prompts } = setup();
+  const t = Date.now();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'first thing', at: t - 9 * 60_000 });
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'second thing', at: t - 8 * 60_000 });
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'last thing', at: t - 7 * 60_000 });
+  await collect(assistant.ask({ world: 'w1', question: 'q' }));
+  const v = prompts[0].volatile;
+  const nowPart = v.slice(v.indexOf('Right now in the scene'));
+  assert.match(nowPart, /second thing/);
+  assert.match(nowPart, /last thing/);
+  assert.doesNotMatch(nowPart, /first thing/);
 });

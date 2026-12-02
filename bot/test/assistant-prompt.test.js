@@ -30,7 +30,7 @@ test('stable vs volatile split', () => {
 
 test('no transcript placeholder', () => {
   const p = buildPrompt({ question: 'q', context, transcript: '' });
-  assert.ok(p.volatile.includes('(no transcript)'));
+  assert.ok(p.volatile.includes('(no recent talk)'));
 });
 
 test('missing context is handled', () => {
@@ -125,4 +125,21 @@ test('story passages go in their own block after the cached prefix', () => {
   assert.doesNotMatch(p.volatile, /STORY-TEXT/);
   assert.match(p.volatile, /COMBAT-TEXT/);
   assert.equal(buildPrompt({ question: 'q', context, transcript: '' }).story, '');
+});
+
+test('buildPrompt puts the last moments in a Right now block after earlier talk', () => {
+  const p = buildPrompt({ question: 'q', transcript: '[10:00:00] Ann: old stuff', now: '[10:05:00] Ann: what is that chain?' });
+  const earlier = p.volatile.indexOf('Earlier table talk');
+  const nowAt = p.volatile.indexOf('Right now in the scene');
+  const req = p.volatile.indexOf("GM's request");
+  assert.ok(earlier >= 0 && nowAt > earlier && req > nowAt);
+  assert.match(p.volatile.slice(nowAt, req), /what is that chain\?/);
+  assert.doesNotMatch(p.volatile.slice(earlier, nowAt), /chain/);
+});
+
+test('system prompt makes the moment the topic and the rest background', () => {
+  assert.match(SYSTEM_PROMPT, /Right now/);
+  assert.match(SYSTEM_PROMPT, /background/);
+  assert.match(SYSTEM_PROMPT, /Do not repeat/);
+  assert.match(QUICK.npc, /last thing said or done/);
 });

@@ -87,3 +87,11 @@ test('dropped notes text can still surface as a passage', () => {
   assert.ok(story && story.text.includes('xyzzyplugh'));
   assert.ok(total(ctx) <= 2000);
 });
+
+test('the story section lists the titles of the passages it carries', () => {
+  const passages = [{ id: 'a', title: 'Bokken', text: 'Bokken the hermit lives by the river.' }, { id: 'b', title: 'Stag Lord', text: 'Bandit king of the fort.' }];
+  const ctx = buildContext({ world, notes: '', scene: '', combat: '', tokens: '', passages, query: 'bokken hermit', budgetTokens: 2000 });
+  const story = ctx.sections.find((s) => s.story);
+  assert.ok(story.sources.includes('Bokken'));
+  assert.equal(story.sources.length, new Set(story.sources).size);
+});

@@ -111,3 +111,20 @@ export function formatUsage({ sent = 0, received = 0, session = 0 } = {}) {
   if (!sent && !received && !session) return '';
   return `≈${kTokens(sent)}k sent · ${kTokens(received)}k back · session ≈${kTokens(session)}k`;
 }
+
+const MAX_SOURCES = 6;
+
+/** "Scene: Hut · Bokken · +2": the context sections sent with an ask (non-empty, unique titles). */
+export function sourcesLine(sections) {
+  const titles = [
+    ...new Set(
+      (sections ?? [])
+        .filter((s) => String(s?.text ?? '').trim())
+        .flatMap((s) => (Array.isArray(s.sources) && s.sources.length ? s.sources : [s.title]))
+        .map((t) => String(t ?? '').trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (titles.length <= MAX_SOURCES) return titles.join(' · ');
+  return [...titles.slice(0, MAX_SOURCES), `+${titles.length - MAX_SOURCES}`].join(' · ');
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QUICK_HINTS, quickQuery, statusKey, answerBlocks, textDir, formatUsage } from './assistant-ui.js';
+import { QUICK_HINTS, quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine } from './assistant-ui.js';
 
 test('quickQuery searches for the NPC, actor, scene and template words, not the key', () => {
   const q = quickQuery({ quick: 'npc', target: 'Old Bokken', actorName: 'Bokken', sceneName: 'Oleg\'s Trading Post' });
@@ -79,4 +79,17 @@ test('formatUsage shows the last ask and the session total in k tokens', () => {
   assert.equal(formatUsage({ sent: 12345, received: 420, session: 48000 }), '≈12.3k sent · 0.4k back · session ≈48k');
   assert.equal(formatUsage({ sent: 800, received: 50, session: 850 }), '≈0.8k sent · 0.1k back · session ≈0.9k');
   assert.equal(formatUsage({ sent: 0, received: 0, session: 0 }), '');
+});
+
+test('sourcesLine lists unique section titles, capped', () => {
+  const s = (title) => ({ title, text: 'x' });
+  assert.equal(sourcesLine([s('Scene: Hut'), s('Bokken'), s('Bokken'), s('')]), 'Scene: Hut · Bokken');
+  assert.equal(sourcesLine([s('a'), s('b'), s('c'), s('d'), s('e'), s('f'), s('g'), s('h')]), 'a · b · c · d · e · f · +2');
+  assert.equal(sourcesLine([{ title: 'Empty', text: '' }]), '');
+  assert.equal(sourcesLine(undefined), '');
+});
+
+test('sourcesLine names the story passages instead of the story section', () => {
+  const sections = [{ title: 'Scene', text: 'x' }, { title: 'Story passages', text: 'y', story: true, sources: ['Bokken', 'Oleg\'s Trading Post', 'Bokken'] }];
+  assert.equal(sourcesLine(sections), 'Scene · Bokken · Oleg\'s Trading Post');
 });

@@ -1,7 +1,7 @@
 import { MODULE_ID, getSetting, setSetting } from './settings.js';
 import { botRequest, botStream, notifyOnce } from './api.js';
 import { appendToNotes, gatherContext } from './assistant-gather.js';
-import { quickQuery, statusKey, answerBlocks, textDir, formatUsage } from './lib/assistant-ui.js';
+import { quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine } from './lib/assistant-ui.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -83,6 +83,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
   #busy = false;
   #summarising = false;
   #usage = { sent: 0, received: 0, session: 0 };
+  #sources = '';
 
   async _prepareContext() {
     const status = this.#status;
@@ -105,6 +106,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
       busy: this.#busy,
       summarising: this.#summarising,
       usage: formatUsage(this.#usage),
+      sources: this.#sources,
       deep: this.#depth === 'deep',
       summaryDraft: this.#summaryDraft,
       hasSummary: this.#summaryDraft !== null,
@@ -198,6 +200,15 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (el) el.textContent = formatUsage(this.#usage);
   }
 
+  /** Writes the sources line (what was sent with the last ask) in place. */
+  #paintSources() {
+    const el = this.element?.querySelector('.squire-sources');
+    if (!el) return;
+    el.classList.toggle('hidden', !this.#sources);
+    const span = el.querySelector('span');
+    if (span) span.textContent = this.#sources;
+  }
+
   /** A fresh session (listen, stop, clear): the running total starts again. */
   #resetUsage() {
     this.#usage = { sent: 0, received: 0, session: 0 };
@@ -212,12 +223,16 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#controller = controller;
     const answerEl = this.#answerEl();
     if (answerEl) answerEl.replaceChildren();
+    this.#sources = '';
+    this.#paintSources();
     this.#lockForStream(true);
     this.#showThinking(true);
     let sent = 0;
     try {
       const query = quickQuery({ question, quick, target, actorName, sceneName: canvas?.scene?.name });
       const context = await gatherContext({ question: query, transcript: (this.#status?.lines ?? []).join('\n') });
+      this.#sources = sourcesLine(context?.sections);
+      this.#paintSources();
       if (controller.signal.aborted) return;
       await botStream(
         '/api/assistant/ask',
