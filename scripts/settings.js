@@ -70,6 +70,28 @@ export function registerSettings(MappingApp, SearchApp) {
   game.settings.register(MODULE_ID, 'searchSignature', { scope: 'world', config: false, type: String, default: '' });
   game.settings.register(MODULE_ID, 'searchLast', { scope: 'world', config: false, type: Object, default: {} });
 
+  // Live GM assistant (needs the bot running with ASSISTANT=on). GM-only window and button.
+  game.settings.register(MODULE_ID, 'assistant', {
+    name: 'SQUIRE.Assistant.Settings.Enabled.Name',
+    hint: 'SQUIRE.Assistant.Settings.Enabled.Hint',
+    scope: 'world',
+    config: true,
+    type: Boolean,
+    default: false,
+    requiresReload: true,
+  });
+  game.settings.register(MODULE_ID, 'assistantBudget', {
+    name: 'SQUIRE.Assistant.Settings.Budget.Name',
+    hint: 'SQUIRE.Assistant.Settings.Budget.Hint',
+    scope: 'world',
+    config: true,
+    type: Number,
+    default: 30000,
+    range: { min: 5000, max: 150000, step: 5000 },
+  });
+  game.settings.register(MODULE_ID, 'assistantPacks', { scope: 'world', config: false, type: Array, default: [] });
+  game.settings.register(MODULE_ID, 'assistantNotesId', { scope: 'world', config: false, type: String, default: '' });
+
   game.settings.registerMenu(MODULE_ID, 'setup', {
     name: 'SQUIRE.Settings.Setup.Name',
     label: 'SQUIRE.Settings.Setup.Label',

@@ -1,0 +1,41 @@
+<section class="squire-assistant-main">
+  <textarea name="question" rows="3" placeholder="{{localize "SQUIRE.Assistant.AskPlaceholder"}}">{{question}}</textarea>
+  <div class="squire-row">
+    <button type="button" data-action="ask"><i class="fa-solid fa-paper-plane"></i> {{localize "SQUIRE.Assistant.Ask"}}</button>
+    <button type="button" data-action="depth" class="squire-depth{{#if deep}} active{{/if}}">
+      {{#if deep}}<i class="fa-solid fa-brain"></i> {{localize "SQUIRE.Assistant.Deep"}}{{else}}<i class="fa-solid fa-bolt"></i> {{localize "SQUIRE.Assistant.Fast"}}{{/if}}
+    </button>
+    <button type="button" data-action="cancel" class="hidden"><i class="fa-solid fa-xmark"></i> {{localize "SQUIRE.Assistant.Cancel"}}</button>
+  </div>
+  <div class="squire-row squire-quick">
+    <button type="button" data-action="quick" data-quick="npc">{{localize "SQUIRE.Assistant.Quick.Npc"}}</button>
+    <button type="button" data-action="quick" data-quick="here">{{localize "SQUIRE.Assistant.Quick.Here"}}</button>
+    <button type="button" data-action="quick" data-quick="next">{{localize "SQUIRE.Assistant.Quick.Next"}}</button>
+    <button type="button" data-action="quick" data-quick="name">{{localize "SQUIRE.Assistant.Quick.Name"}}</button>
+  </div>
+
+  <div class="squire-answer">{{answer}}</div>
+  <div class="squire-row">
+    <button type="button" data-action="save"><i class="fa-solid fa-bookmark"></i> {{localize "SQUIRE.Assistant.Save"}}</button>
+    <button type="button" data-action="copy"><i class="fa-solid fa-copy"></i> {{localize "SQUIRE.Assistant.Copy"}}</button>
+  </div>
+
+  {{#if hasSummary}}
+  <div class="squire-assistant-summary">
+    <textarea name="summary" rows="8">{{summaryDraft}}</textarea>
+    <button type="button" data-action="approveSummary"><i class="fa-solid fa-check"></i> {{localize "SQUIRE.Assistant.ApproveSummary"}}</button>
+  </div>
+  {{else}}
+  <button type="button" data-action="endSession"><i class="fa-solid fa-flag-checkered"></i> {{localize "SQUIRE.Assistant.EndSession"}}</button>
+  {{/if}}
+
+  <details class="squire-assistant-sources">
+    <summary>{{localize "SQUIRE.Assistant.Sources"}}</summary>
+    <div class="squire-assistant-packs">
+      {{#each packs}}
+      <label class="squire-pack"><input type="checkbox" name="pack.{{id}}" {{#if checked}}checked{{/if}}> {{label}}</label>
+      {{/each}}
+    </div>
+    <button type="button" data-action="savePacks"><i class="fa-solid fa-floppy-disk"></i> {{localize "SQUIRE.Assistant.SavePacks"}}</button>
+  </details>
+</section>

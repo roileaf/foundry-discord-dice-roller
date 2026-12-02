@@ -83,6 +83,44 @@
       "Progress": "Uploading {label} ({done} of {total} done)…",
       "LastUpload": "Last upload: {entries} entries from {packs} compendiums, {time}",
       "Never": "Not uploaded yet."
+    },
+    "Assistant": {
+      "Title": "Live assistant",
+      "Listen": "Listen",
+      "Stop": "Stop",
+      "NotListening": "Not listening.",
+      "ListeningIn": "Listening in {channel} ({people} people)",
+      "AskPlaceholder": "Ask about the scene, an NPC, the rules of this world…",
+      "Ask": "Ask",
+      "Cancel": "Cancel",
+      "Fast": "Fast",
+      "Deep": "Deep",
+      "Quick": {
+        "Npc": "What would they say?",
+        "Here": "What's here?",
+        "Next": "What next?",
+        "Name": "A name"
+      },
+      "Save": "Save to memory",
+      "Copy": "Copy",
+      "Saved": "Saved to the Assistant Notes journal.",
+      "EndSession": "End session and summarise",
+      "ApproveSummary": "Save summary and stop listening",
+      "Sources": "Story compendiums",
+      "SavePacks": "Save compendiums",
+      "SttDown": "The transcriber isn't working, so the assistant can't hear the table. Check that the speech-to-text service is running.",
+      "NoToken": "Select the NPC's token first.",
+      "Off": "The bot's live assistant is off. Set ASSISTANT=on in the bot's .env and restart it.",
+      "Settings": {
+        "Enabled": {
+          "Name": "Live assistant",
+          "Hint": "Adds a GM-only button that opens the live assistant: the Discord bot listens to the voice channel and answers the GM's questions using the scene, journals and Assistant Notes. Needs the bot running with ASSISTANT=on. Players never see it."
+        },
+        "Budget": {
+          "Name": "Live assistant context size",
+          "Hint": "How many tokens of journals, notes and scene the assistant may send with each question. Larger is more thorough but slower and costlier."
+        }
+      }
     }
   }
 }

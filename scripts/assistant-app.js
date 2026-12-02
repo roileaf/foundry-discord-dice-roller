@@ -1,0 +1,294 @@
+import { MODULE_ID, getSetting, setSetting } from './settings.js';
+import { botRequest, botStream, notifyOnce } from './api.js';
+import { appendToNotes, gatherContext } from './assistant-gather.js';
+
+const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+
+const APP_ID = `${MODULE_ID}-assistant`;
+const POLL_MS = 5000;
+const STREAM_LOCKED = '[data-action="ask"], [data-action="quick"], [data-action="depth"], [data-action="save"], [data-action="copy"], [data-action="endSession"]';
+
+const t = (key) => game.i18n.localize(`SQUIRE.Assistant.${key}`);
+const world = () => game.world.id;
+
+/** GM-only window onto the bot's live assistant: listen in voice, ask, save to the notes journal. */
+export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
+  static DEFAULT_OPTIONS = {
+    id: APP_ID,
+    classes: ['squire-assistant'],
+    window: { title: 'SQUIRE.Assistant.Title', icon: 'fa-solid fa-hat-wizard', resizable: true },
+    position: { width: 460, height: 720 },
+    actions: {
+      listen: AssistantApp.#onListen,
+      stop: AssistantApp.#onStop,
+      ask: AssistantApp.#onAsk,
+      quick: AssistantApp.#onQuick,
+      depth: AssistantApp.#onDepth,
+      cancel: AssistantApp.#onCancel,
+      save: AssistantApp.#onSave,
+      copy: AssistantApp.#onCopy,
+      endSession: AssistantApp.#onEndSession,
+      approveSummary: AssistantApp.#onApproveSummary,
+      savePacks: AssistantApp.#onSavePacks,
+    },
+  };
+
+  static PARTS = {
+    status: { template: `modules/${MODULE_ID}/templates/assistant-status.hbs` },
+    main: { template: `modules/${MODULE_ID}/templates/assistant.hbs`, scrollable: ['.squire-answer', '.squire-assistant-packs'] },
+  };
+
+  #status = null;
+  #statusError = null;
+  #channels = [];
+  #channel = '';
+  #timer = null;
+
+  #question = '';
+  #answer = '';
+  #streaming = false;
+  #controller = null;
+  #depth = 'fast';
+  #summaryDraft = null;
+  #busy = false;
+
+  async _prepareContext() {
+    const status = this.#status;
+    const chosen = new Set(getSetting('assistantPacks') ?? []);
+    const packs = game.packs
+      .filter((p) => p.documentName === 'JournalEntry')
+      .map((p) => ({ id: p.collection, label: `${p.title} (${p.metadata.packageName})`, checked: chosen.has(p.collection) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    return {
+      status,
+      error: this.#statusError,
+      listening: !!status?.listening,
+      listeningIn: status?.listening ? game.i18n.format('SQUIRE.Assistant.ListeningIn', { channel: status.channel?.name ?? '?', people: status.people ?? 0 }) : '',
+      sttDown: status?.stt?.ok === false,
+      lines: status?.lines ?? [],
+      channels: this.#channels.map((c) => ({ ...c, selected: c.id === this.#channel })),
+      question: this.#question,
+      answer: this.#answer,
+      streaming: this.#streaming,
+      busy: this.#busy,
+      deep: this.#depth === 'deep',
+      summaryDraft: this.#summaryDraft,
+      hasSummary: this.#summaryDraft !== null,
+      packs,
+    };
+  }
+
+  _onFirstRender(context, options) {
+    super._onFirstRender?.(context, options);
+    this.#refresh();
+    this.#timer = setInterval(() => this.#refresh(), POLL_MS);
+  }
+
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    // Listeners go on the freshly rendered part only (the status part re-renders every poll).
+    const parts = options.parts ?? [];
+    if (parts.includes('status')) {
+      this.parts.status?.querySelector('select[name="channel"]')?.addEventListener('change', (e) => {
+        this.#channel = e.target.value;
+      });
+    }
+    if (parts.includes('main')) {
+      const main = this.parts.main;
+      main?.querySelector('textarea[name="question"]')?.addEventListener('input', (e) => {
+        this.#question = e.target.value;
+      });
+      main?.querySelector('textarea[name="summary"]')?.addEventListener('input', (e) => {
+        this.#summaryDraft = e.target.value;
+      });
+      this.#lockForStream(this.#streaming);
+    }
+  }
+
+  _onClose(options) {
+    clearInterval(this.#timer);
+    this.#timer = null;
+    this.#controller?.abort();
+    super._onClose?.(options);
+  }
+
+  /** Polls the bot status (and channels when idle) and re-renders only the status part. */
+  async #refresh() {
+    try {
+      this.#status = await botRequest('GET', `/api/assistant/status?world=${encodeURIComponent(world())}`);
+      this.#statusError = null;
+      if (!this.#status.listening) {
+        this.#channels = (await botRequest('GET', '/api/assistant/channels')).channels ?? [];
+        if (!this.#channels.some((c) => c.id === this.#channel)) this.#channel = this.#channels[0]?.id ?? '';
+      }
+      if (this.#status.stt?.ok === false) notifyOnce(t('SttDown'));
+    } catch (err) {
+      this.#status = null;
+      this.#statusError = err?.status === 404 ? t('Off') : err?.message ?? String(err);
+    }
+    if (this.rendered) this.render({ parts: ['status'] });
+  }
+
+  /** While streaming: disable ask/quick/save buttons and show Cancel, without re-rendering. */
+  #lockForStream(on) {
+    const el = this.element;
+    if (!el) return;
+    for (const b of el.querySelectorAll(STREAM_LOCKED)) b.disabled = on;
+    el.querySelector('[data-action="cancel"]')?.classList.toggle('hidden', !on);
+  }
+
+  #answerEl() {
+    return this.element?.querySelector('.squire-answer');
+  }
+
+  async #ask({ question = '', quick, target } = {}) {
+    if (this.#streaming) return;
+    this.#streaming = true;
+    this.#answer = '';
+    const controller = new AbortController();
+    this.#controller = controller;
+    const answerEl = this.#answerEl();
+    if (answerEl) answerEl.textContent = '';
+    this.#lockForStream(true);
+    try {
+      const context = await gatherContext({ question: question || quick || '', transcript: (this.#status?.lines ?? []).join('\n') });
+      if (controller.signal.aborted) return;
+      await botStream(
+        '/api/assistant/ask',
+        { world: world(), question, quick, target, depth: this.#depth, context },
+        {
+          signal: controller.signal,
+          onChunk: (text) => {
+            this.#answer += text;
+            const el = this.#answerEl();
+            if (el) el.textContent = this.#answer;
+          },
+        },
+      );
+    } catch (err) {
+      if (!controller.signal.aborted) ui.notifications.error(`Squire: ${err?.message ?? err}`);
+    } finally {
+      if (this.#controller === controller) this.#controller = null;
+      this.#streaming = false;
+      this.#lockForStream(false);
+    }
+  }
+
+  /** The selected text inside the answer, else the whole answer. */
+  #answerSelection() {
+    const el = this.#answerEl();
+    const sel = window.getSelection();
+    if (el && sel && !sel.isCollapsed && el.contains(sel.anchorNode) && el.contains(sel.focusNode)) {
+      const text = sel.toString().trim();
+      if (text) return text;
+    }
+    return this.#answer.trim();
+  }
+
+  async #withBusy(fn) {
+    if (this.#busy) return;
+    this.#busy = true;
+    try {
+      await fn();
+    } catch (err) {
+      ui.notifications.error(`Squire: ${err?.message ?? err}`);
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  static async #onListen() {
+    const channel = this.element.querySelector('select[name="channel"]')?.value || this.#channel;
+    if (!channel) return;
+    await this.#withBusy(() => botRequest('POST', '/api/assistant/listen', { world: world(), worldTitle: game.world.title, channel }));
+    await this.#refresh();
+  }
+
+  static async #onStop() {
+    await this.#withBusy(() => botRequest('POST', '/api/assistant/stop', { world: world() }));
+    await this.#refresh();
+  }
+
+  static async #onAsk() {
+    const question = (this.element.querySelector('textarea[name="question"]')?.value ?? this.#question).trim();
+    if (!question) return;
+    this.#question = question;
+    await this.#ask({ question });
+  }
+
+  static async #onQuick(event, target) {
+    const quick = target.dataset.quick;
+    if (!['npc', 'here', 'next', 'name'].includes(quick)) return;
+    let name;
+    if (quick === 'npc') {
+      const token = canvas?.tokens?.controlled?.[0];
+      name = token?.document?.name ?? token?.name;
+      if (!name) return ui.notifications.warn(t('NoToken'));
+    }
+    await this.#ask({ quick, target: name });
+  }
+
+  static #onDepth() {
+    if (this.#streaming) return;
+    this.#depth = this.#depth === 'deep' ? 'fast' : 'deep';
+    this.render({ parts: ['main'] });
+  }
+
+  static #onCancel() {
+    this.#controller?.abort();
+  }
+
+  static async #onSave() {
+    const text = this.#answerSelection();
+    if (!text) return;
+    await this.#withBusy(async () => {
+      await appendToNotes('Improvised', text);
+      ui.notifications.info(t('Saved'));
+    });
+  }
+
+  static async #onCopy() {
+    const text = this.#answerSelection();
+    if (text) await game.clipboard.copyPlainText(text);
+  }
+
+  static async #onEndSession() {
+    await this.#withBusy(async () => {
+      const { summary } = await botRequest('POST', '/api/assistant/summary', { world: world() });
+      this.#summaryDraft = String(summary ?? '');
+    });
+    this.render({ parts: ['main'] });
+  }
+
+  static async #onApproveSummary() {
+    const draft = (this.element.querySelector('textarea[name="summary"]')?.value ?? this.#summaryDraft ?? '').trim();
+    if (!draft) return;
+    await this.#withBusy(async () => {
+      await appendToNotes('Sessions', draft);
+      this.#summaryDraft = null;
+      ui.notifications.info(t('Saved'));
+      await botRequest('POST', '/api/assistant/stop', { world: world() });
+    });
+    this.render({ parts: ['main'] });
+    await this.#refresh();
+  }
+
+  static async #onSavePacks() {
+    const packs = [...this.element.querySelectorAll('input[name^="pack."]')].filter((i) => i.checked).map((i) => i.name.slice(5));
+    await setSetting('assistantPacks', packs);
+    ui.notifications.info(t('Saved'));
+  }
+}
+
+/** Opens (or focuses) the assistant window. GMs only. */
+export function openAssistant() {
+  if (!game.user?.isGM) return null;
+  const existing = foundry.applications.instances.get(APP_ID);
+  if (existing) {
+    existing.bringToFront?.();
+    return existing;
+  }
+  const app = new AssistantApp();
+  app.render({ force: true });
+  return app;
+}

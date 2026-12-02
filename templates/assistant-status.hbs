@@ -1,0 +1,30 @@
+<section class="squire-assistant-status">
+  {{#if error}}
+  <p class="squire-status error">{{error}}</p>
+  {{else if listening}}
+  <div class="squire-row">
+    <span class="squire-live"><i class="fa-solid fa-microphone"></i> {{listeningIn}}</span>
+    <button type="button" data-action="stop"><i class="fa-solid fa-stop"></i> {{localize "SQUIRE.Assistant.Stop"}}</button>
+  </div>
+  {{else if status}}
+  <div class="squire-row">
+    <span class="squire-status">{{localize "SQUIRE.Assistant.NotListening"}}</span>
+    {{#if channels.length}}
+    <select name="channel">
+      {{#each channels}}
+      <option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}} ({{members}})</option>
+      {{/each}}
+    </select>
+    <button type="button" data-action="listen"><i class="fa-solid fa-microphone"></i> {{localize "SQUIRE.Assistant.Listen"}}</button>
+    {{/if}}
+  </div>
+  {{/if}}
+  {{#if sttDown}}
+  <p class="squire-status error"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "SQUIRE.Assistant.SttDown"}}</p>
+  {{/if}}
+  {{#if lines.length}}
+  <ul class="squire-assistant-lines">
+    {{#each lines}}<li>{{this}}</li>{{/each}}
+  </ul>
+  {{/if}}
+</section>
