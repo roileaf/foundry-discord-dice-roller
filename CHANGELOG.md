@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-Update the Foundry module **and** the bot, then run `npm run register` (new command).
+Update the Foundry module **and** the bot, run `npm install` (the bot has a new package for drawing maps), then `npm run register` (new commands). Docker: rebuild the image.
+
+- **`/map`** posts the active scene in the channel with move buttons, to keep fights going between sessions:
+  - arrows move one square; **Go to…** takes a square like `F7` and finds the shortest path around walls, closed doors and enemies (allies can be passed);
+  - distances follow the scene's diagonal rule (PF2e 5/10), and the card adds up the turn's movement against the token's Speed ("2 Strides");
+  - players move their own character, the GM picks any token; **Undo**, **Whole map / Close up**, **Refresh**;
+  - moves are queued and Foundry moves the tokens when the GM opens the world.
+- New setting **Share the active scene with Discord** (on): Foundry sends the active scene's map area (background and visible tiles), walls and visible tokens. Hidden tokens and tiles are never sent; creature names only when players could see them. Square grids only.
 
 - **`/search`** looks up compendium entries from Discord: type what you're looking for in the pop-up, pick from up to 25 matches, and read the entry (traits, level, price, range, the full text and its source). **Show in channel** posts it for everyone. Works with Foundry closed.
 - Foundry uploads the searchable compendiums to the bot: on world load when the system, a compendium's package or the choice changed, or with **Upload now**. GM-only text in descriptions is never uploaded.

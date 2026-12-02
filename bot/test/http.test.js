@@ -173,3 +173,62 @@ test('disconnecting a world also forgets its search entries', async () => {
   await a.inject({ method: 'DELETE', url: '/api/snapshot/W', headers: auth });
   assert.deepEqual(search.entries('W'), []);
 });
+
+// --- /map uploads ---
+import { createMapStore } from '../src/map-store.js';
+
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+const mapScene = (extra = {}) => ({
+  sceneId: 's1',
+  name: 'Warrens',
+  grid: { size: 100, distance: 5, units: 'ft', diagonals: 4 },
+  rect: { x: 0, y: 0, width: 1000, height: 800 },
+  walls: [[400, 0, 400, 800], ['bad']],
+  tokens: [{ tokenId: 't1', actorId: 'a1', name: 'Valeros', x: 0, y: 0, w: 1, h: 1, disposition: 1, imgKey: 'v.webp', speed: 25, pc: true, junk: 1 }],
+  bgKey: 'bg1',
+  ...extra,
+});
+
+async function withMaps() {
+  const maps = await createMapStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-http-m-')));
+  return { maps, app: buildServer({ store, maps, token: TOKEN, origin: ORIGIN }) };
+}
+
+for (const url of ['/api/map/scene', '/api/map/background', '/api/map/images']) {
+  test(`POST ${url} needs the token`, async () => {
+    const { app: a } = await withMaps();
+    assert.equal((await a.inject({ method: 'POST', url, payload: {} })).statusCode, 401);
+  });
+}
+
+test('a scene upload is cleaned and asks for missing images; images are stored', async () => {
+  const { maps, app: a } = await withMaps();
+  let res = await a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene: mapScene() } });
+  assert.deepEqual(res.json(), { ok: true, needBackground: true, needImages: ['v.webp'] });
+  const map = maps.get('W');
+  assert.deepEqual(map.walls, [[400, 0, 400, 800]]);
+  assert.equal(map.tokens[0].junk, undefined);
+  assert.equal(map.tokens[0].speed, 25);
+  res = await a.inject({ method: 'POST', url: '/api/map/background', headers: auth, payload: { world: 'W', bgKey: 'bg1', data: PNG } });
+  assert.equal(res.statusCode, 200);
+  res = await a.inject({ method: 'POST', url: '/api/map/images', headers: auth, payload: { world: 'W', images: [{ key: 'v.webp', data: PNG }, { key: 'x', data: 'bm90IGFuIGltYWdl' }] } });
+  assert.equal(res.json().stored, 1);
+  res = await a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene: mapScene() } });
+  assert.deepEqual(res.json(), { ok: true, needBackground: false, needImages: [] });
+});
+
+test('map uploads reject bad scenes and non-images', async () => {
+  const { app: a } = await withMaps();
+  for (const scene of [null, mapScene({ grid: { size: 0 } }), mapScene({ rect: { x: 0, y: 0, width: 0, height: 10 } }), mapScene({ sceneId: '' })]) {
+    assert.equal((await a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene } })).statusCode, 400);
+  }
+  const bad = await a.inject({ method: 'POST', url: '/api/map/background', headers: auth, payload: { world: 'W', bgKey: 'b', data: 'bm90IGFuIGltYWdl' } });
+  assert.equal(bad.statusCode, 400);
+});
+
+test('a fresh scene upload keeps moves Foundry has not applied yet', async () => {
+  const { maps, app: a } = await withMaps();
+  await store.addAction({ worldId: 'W', type: 'moveToken', sceneId: 's1', tokenId: 't1', x: 300, y: 200 });
+  await a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene: mapScene() } });
+  assert.deepEqual([maps.get('W').tokens[0].x, maps.get('W').tokens[0].y], [300, 200]);
+});

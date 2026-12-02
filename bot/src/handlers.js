@@ -4,6 +4,7 @@ import { rollRollable, damagePartial, judge, penalty, saveMultiplier } from './r
 import { skillAction, actionEffect, defenseKey } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 import { createKingdomHandlers } from './kingdom-handlers.js';
+import { createMapHandlers } from './map-handlers.js';
 import { newDraft, formPayload, pickRolls, dcModal, readDcs, isFiltered, coveredByTarget, openKeys, measureOf } from './request-form.js';
 import { searchEntries, resultsPayload, searchModal, entryEmbed, SEARCH_MENU, SHARE_BUTTON } from './search.js';
 import { diceModal, targetModal, heroModal, modalValue, newRollDraft, rollFormPayload, rollMoreModal, readModifier, rollValues, targetable, newKingdomDraft, kingdomHubPayload, kingdomCheckPayload, kingdomMoreModal, kingdomValues } from './command-forms.js';
@@ -30,7 +31,7 @@ const row = (...buttons) => ({ type: 1, components: buttons });
 const NO_SEARCH = "Nothing to search yet for this campaign. The GM uploads the compendiums from Foundry: **Game Settings → Discord Roller → Searchable compendiums**.";
 const SEARCH_GONE = "That entry isn't searchable anymore. Run /search again.";
 
-export function createHandlers({ store, search = null, gmIds, allowedChannels = null, rng = Math.random, client, log = console }) {
+export function createHandlers({ store, search = null, maps = null, gmIds, allowedChannels = null, rng = Math.random, client, log = console }) {
   const isGm = (id) => gmIds.has(id);
   const snapshotOf = (worldId) => (worldId ? store.getSnapshot(worldId) : null);
   /** A scene creature presented like an actor, so the GM can roll for it ("npc:<tokenId>"). */
@@ -748,6 +749,7 @@ export function createHandlers({ store, search = null, gmIds, allowedChannels = 
     }
   }
 
+  const mapUi = createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, resolveActor, gmIds, UserError, ephemeral: EPHEMERAL, log });
   const kingdom = createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral: EPHEMERAL, client, log });
 
 
@@ -1185,6 +1187,9 @@ export function createHandlers({ store, search = null, gmIds, allowedChannels = 
 
     /** /search opens a pop-up; its text is looked up by onSearchModal. */
     search: (i) => i.showModal(searchModal()),
+
+    /** /map posts the active scene with move buttons. */
+    map: (i) => mapUi.command(i),
 
     async link(i) {
       const worldId = worldFor(i, { optional: true });
@@ -1681,6 +1686,7 @@ export function createHandlers({ store, search = null, gmIds, allowedChannels = 
       guard(i, async () => {
         if (String(i.customId).startsWith(SHARE_BUTTON)) return onSearchShare(i);
         const [prefix, action, id, extra, extra2] = String(i.customId).split(':');
+        if (prefix === 'dr' && action === 'map') return mapUi.button(i, id);
         if (prefix === 'dr' && action === 'f') return onCommandFormButton(i, Number(id), extra, extra2);
         if (prefix !== 'dr' || !buttonHandlers[action]) return;
         await buttonHandlers[action](i, Number(id), extra);
@@ -1689,6 +1695,7 @@ export function createHandlers({ store, search = null, gmIds, allowedChannels = 
     onSelect: (i) =>
       guard(i, async () => {
         if (String(i.customId).startsWith(SEARCH_MENU)) return onSearchPick(i);
+        if (i.customId === 'dr:mapsel') return mapUi.select(i);
         const [prefix, action, id, kind] = String(i.customId).split(':');
         if (prefix === 'dr' && action === 'area') return rollSaves(i, Number(id));
         if (prefix === 'dr' && action === 'tgt') return pickTarget(i, Number(id));
@@ -1703,6 +1710,7 @@ export function createHandlers({ store, search = null, gmIds, allowedChannels = 
       guard(i, async () => {
         const [prefix, action, id] = String(i.customId).split(':');
         if (prefix === 'dr' && action === 'fsearch') return onSearchModal(i);
+        if (prefix === 'dr' && action === 'mapgo') return mapUi.modal(i);
         if (prefix === 'dr' && action === 'rqfdc') return onFormModal(i, Number(id));
         if (prefix === 'dr' && action === 'fm') return onCommandFormModal(i, Number(id));
         if (prefix === 'dr' && ['fdice', 'ftarget', 'fhero'].includes(action)) return onCommandPopup(i, action);

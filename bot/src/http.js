@@ -37,7 +37,51 @@ function tokenMatches(header, token) {
 }
 
 /** HTTP API used by the Foundry module. Not listening; caller calls .listen(). */
-export function buildServer({ store, search = null, token, origin, logger = false, onActionsDone = () => {} }) {
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** The scene fields /map uses, checked. Null when it isn't a usable square-grid scene. */
+function cleanScene(s) {
+  const size = num(s?.grid?.size);
+  const rect = s?.rect ?? {};
+  if (!str(s?.sceneId, 100) || !size || size < 10 || [rect.x, rect.y, rect.width, rect.height].some((v) => num(v) === null) || rect.width <= 0 || rect.height <= 0) return null;
+  if ((rect.width / size) * (rect.height / size) > 250_000) return null;
+  return {
+    sceneId: s.sceneId.slice(0, 100),
+    name: str(s.name, 200) ?? 'Scene',
+    grid: { size, distance: num(s.grid.distance) ?? 5, units: str(s.grid.units, 20) ?? 'ft', diagonals: num(s.grid.diagonals) ?? 4 },
+    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    walls: (Array.isArray(s.walls) ? s.walls : []).filter((w) => Array.isArray(w) && w.length === 4 && w.every((v) => num(v) !== null)).slice(0, 20_000),
+    tokens: (Array.isArray(s.tokens) ? s.tokens : [])
+      .filter((t) => str(t?.tokenId, 100) && num(t.x) !== null && num(t.y) !== null)
+      .slice(0, 300)
+      .map((t) => ({
+        tokenId: t.tokenId,
+        actorId: str(t.actorId, 100) ?? null,
+        name: str(t.name, 100) ?? '?',
+        x: t.x,
+        y: t.y,
+        w: Math.min(10, Math.max(0.5, num(t.w) ?? 1)),
+        h: Math.min(10, Math.max(0.5, num(t.h) ?? 1)),
+        disposition: Math.max(-2, Math.min(1, Math.round(num(t.disposition) ?? 0))),
+        imgKey: str(t.imgKey, 500) ?? null,
+        speed: num(t.speed),
+        pc: !!t.pc,
+      })),
+    bgKey: str(s.bgKey, 500) ?? null,
+  };
+}
+
+/** Base64 image data → Buffer, only for JPEG, PNG and WebP. */
+function imageBuffer(data) {
+  if (typeof data !== 'string') return null;
+  const buf = Buffer.from(data.replace(/^data:[^,]*,/, ''), 'base64');
+  const jpeg = buf[0] === 0xff && buf[1] === 0xd8;
+  const png = buf[0] === 0x89 && buf.toString('latin1', 1, 4) === 'PNG';
+  const webp = buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP';
+  return jpeg || png || webp ? buf : null;
+}
+
+export function buildServer({ store, search = null, maps = null, token, origin, logger = false, onActionsDone = () => {} }) {
   const app = Fastify({ logger, bodyLimit: SNAPSHOT_LIMIT });
   const origins = String(origin ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   app.register(cors, { origin: origins, methods: ['GET', 'POST', 'DELETE'], allowedHeaders: ['authorization', 'content-type'] });
@@ -85,7 +129,39 @@ export function buildServer({ store, search = null, token, origin, logger = fals
 
   app.delete('/api/snapshot/:world', { preHandler: requireAuth }, async (req) => {
     await search?.remove(req.params.world);
+    await maps?.remove(req.params.world);
     return { ok: true, removed: await store.removeSnapshot(req.params.world) };
+  });
+
+  // /map: the active scene (light, often), then its background and token images when the bot lacks them.
+  app.post('/api/map/scene', { preHandler: requireAuth, bodyLimit: SEARCH_PART_LIMIT }, async (req, reply) => {
+    const { world, scene } = req.body ?? {};
+    if (!maps) return reply.code(404).send({ error: 'maps are not enabled' });
+    const clean = cleanScene(scene);
+    if (!str(world, 200) || !clean) return reply.code(400).send({ error: 'world and a square-grid scene (sceneId, grid.size, rect) are required' });
+    const need = await maps.setScene(world, clean);
+    // Moves made in Discord that Foundry hasn't applied yet stay where Discord put them.
+    const pending = store.pendingActions(world).filter((a) => a.type === 'moveToken' && a.sceneId === clean.sceneId);
+    for (const a of pending) await maps.placeToken(world, a.tokenId, a.x, a.y);
+    return { ok: true, ...need };
+  });
+
+  app.post('/api/map/background', { preHandler: requireAuth, bodyLimit: 3 * SEARCH_PART_LIMIT }, async (req, reply) => {
+    const { world, bgKey, data } = req.body ?? {};
+    if (!maps) return reply.code(404).send({ error: 'maps are not enabled' });
+    const buf = imageBuffer(data);
+    if (!str(world, 200) || !str(bgKey, 500) || !buf) return reply.code(400).send({ error: 'world, bgKey and a JPEG, PNG or WebP image are required' });
+    await maps.setBackground(world, bgKey, buf);
+    return { ok: true };
+  });
+
+  app.post('/api/map/images', { preHandler: requireAuth, bodyLimit: SEARCH_PART_LIMIT }, async (req, reply) => {
+    const { world, images } = req.body ?? {};
+    if (!maps) return reply.code(404).send({ error: 'maps are not enabled' });
+    if (!str(world, 200) || !Array.isArray(images)) return reply.code(400).send({ error: 'world and an images array are required' });
+    const ok = images.map((i) => ({ key: str(i?.key, 500), buffer: imageBuffer(i?.data) })).filter((i) => i.key && i.buffer);
+    await maps.addTokenImages(world, ok);
+    return { ok: true, stored: ok.length };
   });
 
   // /search: Foundry uploads the searchable compendiums pack by pack, in parts, then calls finish.

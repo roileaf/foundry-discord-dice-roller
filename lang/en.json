@@ -26,6 +26,10 @@
         "Name": "Searchable compendiums",
         "Label": "Choose compendiums",
         "Hint": "Which item compendiums /search in Discord can read."
+      },
+      "MapSync": {
+        "Name": "Share the active scene with Discord",
+        "Hint": "Send the active scene (background, visible tiles, walls and visible tokens) to the bot so players can see the map and move their tokens with /map. Hidden tokens and tiles are never sent. Square grids only."
       }
     },
     "Setup": {

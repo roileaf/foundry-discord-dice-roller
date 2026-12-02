@@ -7,6 +7,8 @@
 FROM node:22-alpine
 
 WORKDIR /app
+# A font for the /map image's grid labels and token names (Alpine has none).
+RUN apk add --no-cache font-dejavu
 ENV NODE_ENV=production \
     DATA_DIR=/data \
     PORT=8787

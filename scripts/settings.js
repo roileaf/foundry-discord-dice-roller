@@ -47,6 +47,15 @@ export function registerSettings(MappingApp, SearchApp) {
     default: true,
   });
 
+  game.settings.register(MODULE_ID, 'mapSync', {
+    name: 'DISCORD_ROLLER.Settings.MapSync.Name',
+    hint: 'DISCORD_ROLLER.Settings.MapSync.Hint',
+    scope: 'world',
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+
   // /search: which compendiums the bot can read, and what was last uploaded.
   game.settings.register(MODULE_ID, 'searchSync', {
     name: 'DISCORD_ROLLER.Settings.SearchSync.Name',

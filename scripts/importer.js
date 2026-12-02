@@ -174,7 +174,14 @@ async function kingdomAction(a) {
   }
 }
 
-const ACTIONS = { kingdom: kingdomAction, applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction, deathSave: deathSaveAction };
+/** A token moved on Discord's /map. */
+async function moveTokenAction(a) {
+  const token = game.scenes.get(a.sceneId)?.tokens.get(a.tokenId);
+  if (!token) throw new Error('token is no longer on its scene');
+  await token.update({ x: a.x, y: a.y });
+}
+
+const ACTIONS = { moveToken: moveTokenAction, kingdom: kingdomAction, applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction, deathSave: deathSaveAction };
 
 /** Carry out what Discord queued (apply damage, spend Hero Points) and report back. */
 export async function processActions() {

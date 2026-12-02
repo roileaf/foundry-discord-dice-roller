@@ -2,6 +2,7 @@ import { Client, Events, GatewayIntentBits } from 'discord.js';
 import { loadConfig, loadDotEnv, insideFoundryModule } from './config.js';
 import { createStore } from './store.js';
 import { createSearchStore } from './search-store.js';
+import { createMapStore } from './map-store.js';
 import { buildServer } from './http.js';
 import { createHandlers } from './handlers.js';
 
@@ -18,13 +19,15 @@ loadDotEnv();
 const config = loadConfig();
 const store = await createStore(config.dataDir);
 const search = await createSearchStore(config.dataDir);
+const maps = await createMapStore(config.dataDir);
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
-const handlers = createHandlers({ store, search, gmIds: config.gmIds, allowedChannels: config.allowedChannels, client });
+const handlers = createHandlers({ store, search, maps, gmIds: config.gmIds, allowedChannels: config.allowedChannels, client });
 
 const app = buildServer({
   store,
   search,
+  maps,
   token: config.foundryToken,
   origin: config.foundryOrigin,
   logger: { level: 'warn' },

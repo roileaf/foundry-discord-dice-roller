@@ -7,6 +7,7 @@ export const commands = [
   { name: 'target', description: 'GM only: set the creature attacks in this thread are against (opens a pop-up)' },
   { name: 'hero', description: 'GM only: give or take away Hero Points (opens a pop-up)' },
   { name: 'kingdom', description: 'Kingmaker kingdom turn: status, activity and event checks, GM turn steps (opens a menu)' },
+  { name: 'map', description: 'Show the battle map and move your token (walls and creatures count)' },
   { name: 'search', description: 'Look up a spell, feat, item, action or condition from the compendiums (opens a pop-up)' },
   { name: 'link', description: 'Show your Discord ID, this channel ID and your linked character' },
 ];
