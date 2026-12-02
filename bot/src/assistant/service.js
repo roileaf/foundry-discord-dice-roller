@@ -239,7 +239,9 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
       now: recent.length ? transcript.format(recent) : '',
     });
     onPrompt?.(estimateTokens(prompt));
-    yield* llm.ask({ ...prompt, model: deep ? models.deep : models.fast, signal });
+    // NPC roleplay is read aloud, so its prose quality matters more than speed: always the deep model.
+    const model = deep || quick === 'npc' ? models.deep : models.fast;
+    yield* llm.ask({ ...prompt, model, signal });
   }
 
   async function summary(world) {

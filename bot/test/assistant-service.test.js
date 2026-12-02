@@ -182,6 +182,16 @@ test('deep uses deep model', async () => {
   assert.equal(prompts[0].model, 'sonnet');
 });
 
+test('the NPC prompt always uses the deep model, keeping the fast window', async () => {
+  const { assistant, transcript, prompts } = setup();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'old talk', at: Date.now() - 20 * 60_000 });
+  await collect(assistant.ask({ world: 'w1', quick: 'npc', target: 'Bokken' }));
+  await collect(assistant.ask({ world: 'w1', quick: 'here' }));
+  assert.equal(prompts[0].model, 'sonnet');
+  assert.doesNotMatch(prompts[0].volatile, /old talk/);
+  assert.equal(prompts[1].model, 'haiku');
+});
+
 test('optout mid-session removes lines and unsubscribes', async () => {
   const { assistant, transcript, optSet } = setup();
   await assistant.listen(listenArgs());
