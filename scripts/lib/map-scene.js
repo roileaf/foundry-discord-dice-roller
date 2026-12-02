@@ -5,6 +5,27 @@ export function movementWalls(walls, { WALL, DOOR, DS }) {
   return walls.filter((w) => w.move !== WALL.NONE && !(w.door !== DOOR.NONE && w.ds === DS.OPEN)).map((w) => [...w.c]);
 }
 
+/** Walls that stop sight: [x0, y0, x1, y1, limited (1: seen through once)]. Open doors and see-through walls are left out. */
+export function sightWalls(walls, { DOOR, DS, SENSE }) {
+  return walls
+    .filter((w) => w.sight !== SENSE.NONE && !(w.door !== DOOR.NONE && w.ds === DS.OPEN))
+    .map((w) => [...w.c, w.sight === SENSE.LIMITED ? 1 : 0]);
+}
+
+/** Scene distance (grid units) → pixels. */
+const toPx = (grid, d) => (Number(d) > 0 ? Math.round((Number(d) / grid.distance) * grid.size) : 0);
+
+/**
+ * What Foundry's vision needs: { enabled (token vision), fog (remember explored areas), lit (daylight: global
+ * illumination on, darkness within its range) }.
+ */
+function visionOf(v) {
+  if (!v) return { enabled: false, fog: false, lit: true };
+  const g = v.globalLight ?? {};
+  const lit = !!g.enabled && (v.darkness ?? 0) <= (g.darkness?.max ?? 1);
+  return { enabled: !!v.tokenVision, fog: !!v.fogMode, lit };
+}
+
 /** The name players would see: PCs always; creatures only when their name shows on hover or always. */
 export function visibleName(token, { pc }, modes) {
   if (pc) return token.name;
@@ -48,6 +69,11 @@ export function sceneData(scene, { consts, modes }) {
     grid: { size: scene.grid.size, distance: scene.grid.distance, units: scene.grid.units, diagonals: scene.grid.diagonals },
     rect: { x: scene.sceneRect.x, y: scene.sceneRect.y, width: scene.sceneRect.width, height: scene.sceneRect.height },
     walls: movementWalls(scene.walls, consts),
+    sightWalls: consts.SENSE ? sightWalls(scene.walls, consts) : [],
+    vision: visionOf(scene.vision),
+    lights: (scene.lights ?? [])
+      .filter((l) => !l.hidden && Math.max(l.config?.dim ?? 0, l.config?.bright ?? 0) > 0)
+      .map((l) => ({ x: l.x, y: l.y, r: toPx(scene.grid, Math.max(l.config.dim ?? 0, l.config.bright ?? 0)), walls: l.walls !== false })),
     tokens: scene.tokens
       .filter((t) => !t.hidden)
       .map((t) => ({
@@ -65,6 +91,10 @@ export function sceneData(scene, { consts, modes }) {
         // The real name, for the GM's private menu only; owners: Discord IDs of the players who own the token.
         gmName: t.name,
         owners: (t.owners ?? []).filter((id) => /^\d{17,20}$/.test(id)),
+        // Vision in pixels: visionR -1 = sees in the dark without limit; lightR = the light the token carries.
+        sees: !!t.sight?.enabled,
+        visionR: t.sight?.range === Infinity ? -1 : toPx(scene.grid, t.sight?.range),
+        lightR: toPx(scene.grid, Math.max(t.light?.dim ?? 0, t.light?.bright ?? 0)) || null,
       })),
     bgKey: scene.bgKey,
   };

@@ -184,7 +184,10 @@ const mapScene = (extra = {}) => ({
   grid: { size: 100, distance: 5, units: 'ft', diagonals: 4 },
   rect: { x: 0, y: 0, width: 1000, height: 800 },
   walls: [[400, 0, 400, 800], ['bad']],
-  tokens: [{ tokenId: 't1', actorId: 'a1', name: 'Valeros', x: 0, y: 0, w: 1, h: 1, disposition: 1, imgKey: 'v.webp', speed: 25, pc: true, junk: 1, gmName: 'Valeros the Bold', owners: ['111111111111111111', 'bad', 5] }],
+  sightWalls: [[400, 0, 400, 800, 1], [1, 2, 3]],
+  vision: { enabled: true, fog: true, lit: false, junk: 1 },
+  lights: [{ x: 1, y: 2, r: 300, walls: false }, { x: 1, y: 2, r: -1 }],
+  tokens: [{ tokenId: 't1', actorId: 'a1', name: 'Valeros', x: 0, y: 0, w: 1, h: 1, disposition: 1, imgKey: 'v.webp', speed: 25, pc: true, junk: 1, gmName: 'Valeros the Bold', sees: true, visionR: -1, lightR: 200, owners: ['111111111111111111', 'bad', 5] }],
   bgKey: 'bg1',
   ...extra,
 });
@@ -210,6 +213,10 @@ test('a scene upload is cleaned and asks for missing images; images are stored',
   assert.equal(map.tokens[0].junk, undefined);
   assert.equal(map.tokens[0].speed, 25);
   assert.equal(map.tokens[0].gmName, 'Valeros the Bold');
+  assert.deepEqual(map.sightWalls, [[400, 0, 400, 800, 1]]);
+  assert.deepEqual(map.vision, { enabled: true, fog: true, lit: false });
+  assert.deepEqual(map.lights, [{ x: 1, y: 2, r: 300, walls: false }]);
+  assert.deepEqual([map.tokens[0].sees, map.tokens[0].visionR, map.tokens[0].lightR], [true, -1, 200]);
   assert.deepEqual(map.tokens[0].owners, ['111111111111111111']);
   res = await a.inject({ method: 'POST', url: '/api/map/background', headers: auth, payload: { world: 'W', sceneId: 's1', bgKey: 'bg1', data: PNG } });
   assert.equal(res.statusCode, 200);

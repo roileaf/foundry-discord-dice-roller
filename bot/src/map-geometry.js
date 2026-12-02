@@ -81,11 +81,11 @@ function crossesWall(map, col, row, dx, dy, fp) {
   return false;
 }
 
-/** Squares other creatures stand on: Map "col,row" → token. */
-function occupied(map, moverId) {
+/** Squares other creatures stand on: Map "col,row" → token. `ignore`: token ids left out (ones the mover can't see). */
+function occupied(map, moverId, ignore = null) {
   const cells = new Map();
   for (const t of map.tokens ?? []) {
-    if (t.tokenId === moverId) continue;
+    if (t.tokenId === moverId || ignore?.has(t.tokenId)) continue;
     const { col, row } = tokenCell(map, t);
     const fp = footprint(t);
     for (let i = 0; i < fp.w; i++) for (let j = 0; j < fp.h; j++) cells.set(`${col + i},${row + j}`, t);
@@ -174,11 +174,11 @@ class Heap {
  * The shortest legal path for a token to a square (its top-left corner lands there).
  * Returns { from, to, path: [{col,row}…], squares, feet } or { error: 'no-token' | 'outside' | 'occupied' | 'unreachable' }.
  */
-export function findPath(map, tokenId, target) {
+export function findPath(map, tokenId, target, { ignore = null } = {}) {
   const mover = (map.tokens ?? []).find((t) => t.tokenId === tokenId);
   if (!mover) return { error: 'no-token' };
   const from = tokenCell(map, mover);
-  const cells = occupied(map, tokenId);
+  const cells = occupied(map, tokenId, ignore);
   const endProblem = spaceCheck(map, mover, target.col, target.row, cells, { ending: true });
   if (endProblem) return { error: endProblem };
   if (from.col === target.col && from.row === target.row) return { from, to: target, path: [from], squares: 0, feet: 0 };
@@ -228,16 +228,18 @@ export function findPath(map, tokenId, target) {
  * One square in a direction (n, ne, e…): no detours. `diagonalsSoFar` counts the diagonals already
  * moved this streak, for the alternating rules. Returns { from, to, squares, feet } or { error }.
  */
-export function stepMove(map, tokenId, dir, diagonalsSoFar = 0) {
+export function stepMove(map, tokenId, dir, diagonalsSoFar = 0, { ignore = null } = {}) {
   const mover = (map.tokens ?? []).find((t) => t.tokenId === tokenId);
   if (!mover) return { error: 'no-token' };
   const [dx, dy] = DIRECTIONS[dir] ?? [0, 0];
   if (!dx && !dy) return { error: 'bad-direction' };
   const from = tokenCell(map, mover);
   const to = { col: from.col + dx, row: from.row + dy };
-  const problem = spaceCheck(map, mover, to.col, to.row, occupied(map, tokenId), { ending: true });
+  const problem = spaceCheck(map, mover, to.col, to.row, occupied(map, tokenId, ignore), { ending: true });
   if (problem) return { error: problem };
   if (crossesWall(map, from.col, from.row, dx, dy, footprint(mover))) return { error: 'wall' };
+  // Someone the mover couldn't see is there.
+  if (ignore?.size && spaceCheck(map, mover, to.col, to.row, occupied(map, tokenId), { ending: true })) return { error: 'bumped' };
   const squares = stepCost(map.grid.diagonals ?? DIAGONALS.ALTERNATING_1, dx !== 0 && dy !== 0, diagonalsSoFar);
   if (!Number.isFinite(squares)) return { error: 'no-diagonals' };
   return { from, to, path: [from, to], squares, feet: feetOf(map, squares) };
@@ -245,3 +247,34 @@ export function stepMove(map, tokenId, dir, diagonalsSoFar = 0) {
 
 /** How many diagonal steps a path takes (to continue the alternating count). */
 export const diagonalsIn = (path) => path.slice(1).filter((c, n) => c.col !== path[n].col && c.row !== path[n].row).length;
+
+/** Squares and feet a path costs, diagonals counted from the start of the path. */
+function pathCost(map, path) {
+  const diag = map.grid.diagonals ?? DIAGONALS.ALTERNATING_1;
+  let squares = 0;
+  let parity = 0;
+  for (let n = 1; n < path.length; n++) {
+    const isDiagonal = path[n].col !== path[n - 1].col && path[n].row !== path[n - 1].row;
+    squares += stepCost(diag, isDiagonal, parity);
+    if (isDiagonal) parity = (parity + 1) % 2;
+  }
+  return { squares, feet: feetOf(map, squares) };
+}
+
+/**
+ * Walk a path planned without some creatures (ones the mover can't see) and stop where it runs into one:
+ * the last square before it where the mover may stand. Returns { from, to, path, squares, feet, bumped }.
+ */
+export function bumpInto(map, tokenId, path) {
+  const mover = (map.tokens ?? []).find((t) => t.tokenId === tokenId);
+  const cells = occupied(map, tokenId);
+  let end = path.length - 1;
+  for (let n = 1; n < path.length; n++) {
+    if (!spaceCheck(map, mover, path[n].col, path[n].row, cells, { ending: n === path.length - 1 })) continue;
+    end = n - 1;
+    while (end > 0 && spaceCheck(map, mover, path[end].col, path[end].row, cells, { ending: true })) end--;
+    break;
+  }
+  const kept = path.slice(0, end + 1);
+  return { from: kept[0], to: kept.at(-1), path: kept, ...pathCost(map, kept), bumped: end < path.length - 1 };
+}

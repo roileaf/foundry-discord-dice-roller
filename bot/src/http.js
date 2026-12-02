@@ -51,6 +51,15 @@ function cleanScene(s) {
     grid: { size, distance: num(s.grid.distance) ?? 5, units: str(s.grid.units, 20) ?? 'ft', diagonals: num(s.grid.diagonals) ?? 4 },
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
     walls: (Array.isArray(s.walls) ? s.walls : []).filter((w) => Array.isArray(w) && w.length === 4 && w.every((v) => num(v) !== null)).slice(0, 20_000),
+    sightWalls: (Array.isArray(s.sightWalls) ? s.sightWalls : [])
+      .filter((w) => Array.isArray(w) && w.length === 5 && w.every((v) => num(v) !== null))
+      .map((w) => [w[0], w[1], w[2], w[3], w[4] ? 1 : 0])
+      .slice(0, 20_000),
+    vision: s.vision && typeof s.vision === 'object' ? { enabled: !!s.vision.enabled, fog: !!s.vision.fog, lit: s.vision.lit !== false } : { enabled: false, fog: false, lit: true },
+    lights: (Array.isArray(s.lights) ? s.lights : [])
+      .filter((l) => num(l?.x) !== null && num(l.y) !== null && num(l.r) > 0)
+      .slice(0, 500)
+      .map((l) => ({ x: l.x, y: l.y, r: l.r, walls: l.walls !== false })),
     tokens: (Array.isArray(s.tokens) ? s.tokens : [])
       .filter((t) => str(t?.tokenId, 100) && num(t.x) !== null && num(t.y) !== null)
       .slice(0, 300)
@@ -67,6 +76,9 @@ function cleanScene(s) {
         speed: num(t.speed),
         pc: !!t.pc,
         gmName: str(t.gmName, 100) ?? null,
+        sees: !!t.sees,
+        visionR: num(t.visionR) === -1 ? -1 : Math.max(0, num(t.visionR) ?? 0),
+        lightR: num(t.lightR) > 0 ? t.lightR : null,
         owners: (Array.isArray(t.owners) ? t.owners : []).filter((id) => typeof id === 'string' && /^\d{17,20}$/.test(id)).slice(0, 20),
       })),
     bgKey: str(s.bgKey, 500) ?? null,

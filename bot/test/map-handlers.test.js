@@ -246,7 +246,7 @@ test('the GM switches scenes from the panel; players cannot', async () => {
   const menu = panel.components[1].components[0];
   assert.equal(menu.custom_id, 'dr:mapgm:scene:m1');
   assert.deepEqual(menu.options.map((o) => [o.label, !!o.default]), [['Warrens Altar', true], ['Throne Room', false]]);
-  assert.equal((await panelOf(A)).components.length, 1, 'players get no scene menu');
+  assert.equal((await panelOf(A)).components.length, 1, 'players get no scene menu or full view');
 
   const player = pick('dr:mapgm:scene:m1', A, 's2');
   await h.onSelect(player);
@@ -267,5 +267,53 @@ test('the GM switches scenes from the panel; players cannot', async () => {
 });
 
 test('with one scene the GM panel has no scene menu', async () => {
-  assert.equal((await panelOf(GM)).components.length, 1);
+  const ids = (await panelOf(GM)).components.flatMap((r) => r.components.map((c) => c.custom_id));
+  assert.deepEqual(ids, ['dr:mapgm:token:m1', 'dr:map:gmview']);
+});
+
+/** The test scene with token vision on, in daylight: the wall also blocks sight, so Valeros (B2) can't see the orc (G2). */
+const withVision = () =>
+  maps.setScene('kingmaker', {
+    ...scene(),
+    sightWalls: [[400, 0, 400, 500, 0]],
+    vision: { enabled: true, fog: true, lit: true },
+    lights: [],
+    tokens: scene().tokens.map((t) => ({ ...t, sees: t.tokenId === 'tv', visionR: 0 })), // only Valeros has sight
+  });
+
+test("vision: a player's path ignores creatures they can't see and stops where it bumps into one", async () => {
+  await withVision();
+  const go = makeInteraction({ type: 'modal', customId: 'dr:mapgo', userId: A, channelId: 'kchan', fields: { cell: 'G2' } });
+  await h.onModal(go);
+  const text = go.calls.updates[0].embeds[0].description;
+  assert.match(text, /something you couldn't see/i);
+  const [col, row] = at('tv');
+  assert.ok(Math.max(Math.abs(col - 6), Math.abs(row - 1)) === 1, `next to the orc: ${col},${row}`);
+  assert.equal(moves().at(-1).tokenId, 'tv');
+});
+
+test('vision: the GM moving an unseen creature shows nothing of it in the channel, and tells the GM privately', async () => {
+  await withVision();
+  await h.onSelect(pick('dr:mapgm:token:m1', GM, 'orc'));
+  const step = press('e', GM);
+  await h.onButton(step);
+  assert.deepEqual(at('orc'), [7, 1]);
+  const pub = step.calls.updates[0];
+  assert.doesNotMatch(JSON.stringify(pub.embeds), /Creature|Warchief|moved/);
+  assert.equal(step.calls.replies.at(-1).flags, EPHEMERAL);
+  assert.match(step.calls.replies.at(-1).content, /Orc Warchief.*moved/);
+  // Fog memory: what the party saw is saved on the scene.
+  assert.ok(maps.get('kingmaker').explored?.bits);
+});
+
+test("vision: the GM's full view shows the whole map, only to them", async () => {
+  await withVision();
+  const view = press('gmview', GM);
+  await h.onButton(view);
+  const r = view.calls.replies[0];
+  assert.equal(r.flags, EPHEMERAL);
+  assert.equal(r.files[0].name, 'map.jpg');
+  const player = press('gmview', A);
+  await h.onButton(player);
+  assert.match(player.calls.replies[0].content, /Only GMs/);
 });

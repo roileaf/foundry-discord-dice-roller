@@ -1,6 +1,7 @@
 // /map: the active scene as an image in the channel, with buttons to move tokens (walls, creatures and
 // the scene's diagonal rule respected). Moves are queued for Foundry, like damage.
-import { cellLabel, cellToXY, findPath, parseCell, stepMove, tokenCell, diagonalsIn, DIRECTIONS } from './map-geometry.js';
+import { cellLabel, cellToXY, findPath, parseCell, stepMove, tokenCell, diagonalsIn, bumpInto, DIRECTIONS } from './map-geometry.js';
+import { partyVision, mergeExplored, exploredCells } from './map-vision.js';
 import { renderMap } from './map-render.js';
 import { movementText } from './map-turn.js';
 
@@ -12,6 +13,7 @@ const ERRORS = {
   unreachable: 'No way to get there: walls or enemies block every path.',
   'no-diagonals': "This scene doesn't allow diagonal moves.",
   'no-token': "That token isn't on the map anymore. Press 🔄 to refresh.",
+  bumped: "Something you couldn't see is in the way.",
 };
 const ARROWS = { nw: '↖️', n: '⬆️', ne: '↗️', w: '⬅️', e: '➡️', sw: '↙️', s: '⬇️', se: '↘️' };
 const PF2E = new Set(['pf2e', 'sf2e']);
@@ -68,6 +70,7 @@ export function gmPanel(map, scenes, publicId, picked) {
     const sceneOptions = scenes.slice(0, 25).map((sc) => ({ label: sc.name.slice(0, 100), value: sc.sceneId, ...(sc.sceneId === map.sceneId ? { default: true } : {}) }));
     rows.push(row({ type: 3, custom_id: `${GM_SCENE_MENU}${publicId}`, placeholder: 'Switch scene', options: sceneOptions }));
   }
+  rows.push(row(btn('dr:map:gmview', { emoji: '👁️', label: 'Full map (only you)' })));
   const more = (map.tokens?.length ?? 0) > 25 ? ` Only the first 25 of ${map.tokens.length} tokens fit.` : '';
   return { content: `**${map.name}**: pick the token the arrows move, or switch scene.${more}`, components: rows };
 }
@@ -135,13 +138,33 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
     }
   }
 
-  async function payload(worldId, map, view, { focus = null, status = '' } = {}) {
+  /**
+   * The public map: what the party sees (fog of war, unseen tokens left out) when the scene has token vision.
+   * `about`: the token the status line is about; when the party can't see it, the status stays out of the channel
+   * (hiddenAbout tells the caller to say it privately).
+   */
+  async function render(worldId, map, view, { focus = null, status = '', about = focus } = {}) {
+    const vis = partyVision(map);
+    let fog = null;
+    if (!vis.all) {
+      let explored = null;
+      if (map.vision?.fog) {
+        const merged = mergeExplored(map.explored, vis);
+        await maps.setExplored(worldId, map.sceneId, merged);
+        explored = exploredCells(merged, vis.cols, vis.rows);
+      }
+      fog = { visible: vis.visible, explored };
+    }
+    const hidden = vis.all ? null : new Set((map.tokens ?? []).filter((t) => !vis.tokenSeen(t.tokenId)).map((t) => t.tokenId));
+    const hiddenAbout = !!(about && hidden?.has(about));
+    if (focus && hidden?.has(focus)) focus = null;
+    if (hiddenAbout) status = '';
     const assets = await maps.assets(worldId);
-    const path = map.streak?.tokenId === focus ? map.streak.path : null;
-    const image = await renderMap(map, assets, { zoom: view.zoom, focusTokenId: focus, path });
+    const path = focus && map.streak?.tokenId === focus ? map.streak.path : null;
+    const image = await renderMap(map, assets, { zoom: view.zoom, focusTokenId: focus, path, fog, hidden });
     const system = snapshotOf(worldId)?.system;
     const lines = [status, focus && map.streak?.tokenId === focus ? turnText(map, system) : ''].filter(Boolean);
-    return {
+    const body = {
       embeds: [
         {
           title: `🗺️ ${map.name}`,
@@ -156,6 +179,24 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
       attachments: [],
       allowedMentions: { parse: [] },
     };
+    return { body, hiddenAbout, vis };
+  }
+
+  const payload = async (...args) => (await render(...args)).body;
+
+  /** Update the public map; a GM moving a token the party can't see hears about it privately. */
+  async function updateWith(i, worldId, map, view, { focus, status, gmStatus }) {
+    const { body, hiddenAbout } = await render(worldId, map, view, { focus, status });
+    await i.update(body);
+    if (hiddenAbout && gmStatus) await i.followUp({ content: `${gmStatus} (out of the party's sight; the channel didn't see it)`, flags: ephemeral });
+  }
+
+  /** Tokens a player can't see: they don't steer paths, and moving into one stops the move. GMs know everything. */
+  function unseenBy(i, map) {
+    if (isGm(i.user.id)) return null;
+    const vis = partyVision(map);
+    if (vis.all) return null;
+    return new Set((map.tokens ?? []).filter((t) => !vis.tokenSeen(t.tokenId)).map((t) => t.tokenId));
   }
 
   /** Move a token in the bot's copy of the scene, remember it for Undo, and queue it for Foundry. */
@@ -167,7 +208,8 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
     const path = continuing ? [...map.streak.path, ...res.path.slice(1)] : res.path;
     await maps.recordMove(worldId, { tokenId: token.tokenId, userId: i.user.id, from, to, feet: res.feet, diagonals: diagonalsIn(res.path), path });
     await store.addAction({ worldId, type: 'moveToken', sceneId: map.sceneId, tokenId: token.tokenId, x: to.x, y: to.y, name: token.name });
-    return `**${token.name}** moved ${res.feet} ft to **${cellLabel(res.to.col, res.to.row)}**.`;
+    const where = `moved ${res.feet} ft to **${cellLabel(res.to.col, res.to.row)}**.${res.bumped ? ' Stopped: something you couldn\'t see is in the way.' : ''}`;
+    return { status: `**${token.name}** ${where}`, gmStatus: `**${token.gmName || token.name}** ${where}` };
   }
 
   return {
@@ -197,6 +239,12 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
         if (!owned.length) throw new UserError(NOT_YOURS);
         return i.reply({ ...playerPanel(map, owned, publicId, moverOf(i, worldId, map, view).tokenId), flags: ephemeral });
       }
+      if (action === 'gmview') {
+        if (!isGm(i.user.id)) throw new UserError('Only GMs see the full map.');
+        const focus = view.picks[i.user.id] ?? null;
+        const image = await renderMap(map, await maps.assets(worldId), { zoom: 'all', focusTokenId: focus, gmNames: true });
+        return i.reply({ content: `**${map.name}** as it is: every token, real names, no fog. Only you see this.`, files: [{ attachment: image, name: 'map.jpg' }], flags: ephemeral });
+      }
       if (action === 'goto') {
         moverOf(i, worldId, map, view); // fail early if there's nothing to move
         return i.showModal(gotoModal());
@@ -218,15 +266,14 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
         if (!token) throw new UserError(ERRORS['no-token']);
         await maps.placeToken(worldId, token.tokenId, move.from.x, move.from.y);
         await store.addAction({ worldId, type: 'moveToken', sceneId: map.sceneId, tokenId: token.tokenId, x: move.from.x, y: move.from.y, name: token.name });
-        return i.update(await payload(worldId, map, view, { focus: token.tokenId, status: `↩️ Took back **${token.name}**'s last move.` }));
+        return updateWith(i, worldId, map, view, { focus: token.tokenId, status: `↩️ Took back **${token.name}**'s last move.`, gmStatus: `↩️ Took back **${token.gmName || token.name}**'s last move` });
       }
       if (!DIRECTIONS[action]) return;
       const token = moverOf(i, worldId, map, view);
       const diagonalsSoFar = map.streak?.tokenId === token.tokenId ? map.streak.diagonals : 0;
-      const res = stepMove(map, token.tokenId, action, diagonalsSoFar);
+      const res = stepMove(map, token.tokenId, action, diagonalsSoFar, { ignore: unseenBy(i, map) });
       if (res.error) throw new UserError(ERRORS[res.error] ?? "Can't move there.");
-      const status = await applyMove(i, worldId, map, token, res);
-      return i.update(await payload(worldId, map, view, { focus: token.tokenId, status }));
+      return updateWith(i, worldId, map, view, { focus: token.tokenId, ...(await applyMove(i, worldId, map, token, res)) });
     },
 
     async modal(i) {
@@ -237,11 +284,13 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
       const target = parseCell(raw);
       if (!target) throw new UserError(`"${raw.slice(0, 10)}" isn't a square. Use a letter and a number from the map edges, e.g. F7.`);
       const token = moverOf(i, worldId, map, view);
-      const res = findPath(map, token.tokenId, target);
+      const ignore = unseenBy(i, map);
+      let res = findPath(map, token.tokenId, target, { ignore });
       if (res.error) throw new UserError(res.error === 'occupied' ? 'That square is taken.' : ERRORS[res.error] ?? "Can't move there.");
       if (!res.feet) throw new UserError(`${token.name} is already there.`);
-      const status = await applyMove(i, worldId, map, token, res);
-      return i.update(await payload(worldId, map, view, { focus: token.tokenId, status }));
+      if (ignore?.size) res = bumpInto(map, token.tokenId, res.path);
+      if (!res.feet) throw new UserError(ERRORS.bumped);
+      return updateWith(i, worldId, map, view, { focus: token.tokenId, ...(await applyMove(i, worldId, map, token, res)) });
     },
 
     /** GM switches /map to another shared scene; Foundry activates it when the GM opens the world. */

@@ -120,7 +120,7 @@ async function buildScene(scene) {
       name: scene.navName || scene.name,
       grid: { size: scene.grid.size, distance: scene.grid.distance, units: scene.grid.units, diagonals: scene.grid.diagonals ?? game.settings.get('core', 'gridDiagonals') },
       sceneRect: info.rect,
-      walls: scene.walls.map((w) => ({ c: w.c, move: w.move, door: w.door, ds: w.ds })),
+      walls: scene.walls.map((w) => ({ c: w.c, move: w.move, sight: w.sight, door: w.door, ds: w.ds })),
       tokens: scene.tokens.map((t) => ({
         id: t.id,
         actorId: t.actorId,
@@ -136,11 +136,20 @@ async function buildScene(scene) {
         pc: !!t.actor?.hasPlayerOwner && pcTypes.includes(t.actor?.type),
         speed: actorSpeed(game.system.id, t.actor),
         owners: tokenOwners(t, players),
+        sight: { enabled: !!t.sight?.enabled, range: t.sight?.range ?? 0 },
+        light: { dim: t.light?.dim ?? 0, bright: t.light?.bright ?? 0 },
       })),
       bgKey: backgroundKey(info),
+      vision: {
+        tokenVision: scene.tokenVision,
+        fogMode: scene.fog?.mode ?? 0,
+        darkness: scene.environment?.darknessLevel ?? 0,
+        globalLight: { enabled: !!scene.environment?.globalLight?.enabled, darkness: { max: scene.environment?.globalLight?.darkness?.max ?? 1 } },
+      },
+      lights: scene.lights.map((l) => ({ x: l.x, y: l.y, hidden: l.hidden, walls: l.walls, config: { dim: l.config?.dim ?? 0, bright: l.config?.bright ?? 0 } })),
     },
     {
-      consts: { WALL: CONST.WALL_MOVEMENT_TYPES, DOOR: CONST.WALL_DOOR_TYPES, DS: CONST.WALL_DOOR_STATES },
+      consts: { WALL: CONST.WALL_MOVEMENT_TYPES, DOOR: CONST.WALL_DOOR_TYPES, DS: CONST.WALL_DOOR_STATES, SENSE: CONST.EDGE_SENSE_TYPES },
       modes: CONST.TOKEN_DISPLAY_MODES,
     },
   );
@@ -222,11 +231,12 @@ async function run() {
 const isShared = (scene) => !!scene && (scene.active || scene.navigation);
 
 export function initMapSync() {
-  for (const type of ['Token', 'Wall', 'Tile']) {
+  for (const type of ['Token', 'Wall', 'Tile', 'AmbientLight']) {
     for (const op of ['create', 'update', 'delete']) Hooks.on(`${op}${type}`, (doc) => isShared(doc?.parent) && scheduleMapSync(doc.parent.id));
   }
   Hooks.on('updateScene', (scene, changes) => {
     if ('active' in changes || 'navigation' in changes || 'grid' in changes) scheduleMapSync();
+    // Darkness, global light, token vision and fog changes go through the else branch.
     else if (isShared(scene)) scheduleMapSync(scene.id);
   });
   Hooks.on('createScene', (scene) => isShared(scene) && scheduleMapSync());

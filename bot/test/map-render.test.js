@@ -45,3 +45,33 @@ test('renders without a background (plain grid)', async () => {
   const buf = await renderMap(map(4, 3, [tok('pc', 1, 1)]), { background: null, tokenImages: new Map() }, {});
   assert.ok((await loadImage(buf)).width > 0);
 });
+
+test('fog: unseen squares are dark, explored ones dimmed, unseen tokens not drawn', async () => {
+  const assets = { background: await png(400, 300, '#40c040'), tokenImages: new Map([['red', await png(64, 64, '#ff0000')]]) };
+  const m = map(4, 3, [tok('pc', 0, 0), tok('orc', 3, 0, { imgKey: 'red', disposition: -1 })]);
+  const visible = new Uint8Array(12);
+  visible[0] = 1;
+  const explored = new Uint8Array(12);
+  explored[0] = explored[1] = explored[3] = 1;
+  const pixel = async (buf, col, row, off = 8) => {
+    const img = await loadImage(buf);
+    const c = createCanvas(img.width, img.height);
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const cell = 72;
+    return [...ctx.getImageData(30 + col * cell + off, 22 + row * cell + off, 1, 1).data].slice(0, 3);
+  };
+  const open = await renderMap(m, assets, {});
+  const orcOpen = await pixel(open, 3, 0, 36);
+  const fogged = await renderMap(m, assets, { fog: { visible, explored }, hidden: new Set(['orc']) });
+  const brightness = (p) => p[0] + p[1] + p[2];
+  const seen = await pixel(fogged, 0, 0);
+  const dim = await pixel(fogged, 1, 0);
+  const dark = await pixel(fogged, 2, 2);
+  assert.ok(seen[1] > 150, `seen square shows the map: ${seen}`);
+  assert.ok(brightness(dim) < brightness(seen) && brightness(dim) > brightness(dark), `explored is dimmed: ${dim}`);
+  assert.ok(brightness(dark) < 60, `unexplored is dark: ${dark}`);
+  assert.ok(orcOpen[0] > 150, 'the orc shows without fog');
+  const orcFog = await pixel(fogged, 3, 0, 36);
+  assert.ok(orcFog[0] < 100, `the orc is not drawn under fog: ${orcFog}`);
+});

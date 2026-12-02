@@ -89,7 +89,7 @@ export async function createMapStore(dataDir) {
     async setScene(worldId, scene, { current = false } = {}) {
       const w = world(worldId);
       const old = w.scenes[scene.sceneId];
-      w.scenes[scene.sceneId] = { ...scene, worldId, syncedAt: new Date().toISOString(), history: old?.history ?? [], streak: old?.streak ?? null };
+      w.scenes[scene.sceneId] = { ...scene, worldId, syncedAt: new Date().toISOString(), history: old?.history ?? [], streak: old?.streak ?? null, explored: old?.explored ?? null };
       if (current || !w.current || !w.scenes[w.current]) w.current = scene.sceneId;
       await save(worldId);
       const dir = await dirOf(worldId);
@@ -184,6 +184,14 @@ export async function createMapStore(dataDir) {
       }
       await save(worldId);
       return move;
+    },
+
+    /** Remember explored squares on a scene (fog of war). Saves only when something new was seen. */
+    async setExplored(worldId, sceneId, explored) {
+      const scene = sceneOf(worldId, sceneId);
+      if (!scene || !explored || scene.explored?.bits === explored.bits) return;
+      scene.explored = explored;
+      await save(worldId);
     },
 
     view(messageId) {

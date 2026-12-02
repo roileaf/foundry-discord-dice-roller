@@ -42,9 +42,10 @@ async function imageOf(buf) {
 
 /**
  * assets: { background: Buffer|null (an image of the scene's map area), tokenImages: Map(imgKey → Buffer) }.
- * opts: { zoom, focusTokenId, path: [{col,row}…] }. Resolves to a JPEG Buffer.
+ * opts: { zoom, focusTokenId, path: [{col,row}…], fog: { visible, explored } (Uint8Array per square; explored may be
+ * null), hidden: Set of token ids not to draw, gmNames: label tokens with their real names }. Resolves to a JPEG Buffer.
  */
-export async function renderMap(map, assets, { zoom = 'near', focusTokenId = null, path = null } = {}) {
+export async function renderMap(map, assets, { zoom = 'near', focusTokenId = null, path = null, fog = null, hidden = null, gmNames = false } = {}) {
   const view = viewport(map, { zoom, focusTokenId });
   const cell = Math.max(12, Math.min(72, Math.floor(MAX_SIDE / Math.max(view.cols, view.rows * 1.2))));
   const width = LABEL_LEFT + view.cols * cell;
@@ -79,6 +80,20 @@ export async function renderMap(map, assets, { zoom = 'near', focusTokenId = nul
     ctx.lineTo(width, LABEL_TOP + r * cell + 0.5);
   }
   ctx.stroke();
+
+  // Fog of war: squares the party can't see now are dimmed if explored, else dark.
+  if (fog?.visible) {
+    const total = gridSize(map).cols;
+    for (let r = 0; r < view.rows; r++) {
+      for (let c = 0; c < view.cols; c++) {
+        const i = (view.row + r) * total + view.col + c;
+        if (fog.visible[i]) continue;
+        ctx.fillStyle = fog.explored?.[i] ? 'rgba(10,10,14,0.6)' : '#0b0c0e';
+        const [x, y] = px(view.col + c, view.row + r);
+        ctx.fillRect(x, y, cell, cell);
+      }
+    }
+  }
 
   // Labels: letters across the top, numbers down the side (every 5th when squares are tiny).
   ctx.fillStyle = '#1e1f22';
@@ -115,7 +130,7 @@ export async function renderMap(map, assets, { zoom = 'near', focusTokenId = nul
   }
 
   // Tokens, the focused one last so it sits on top.
-  const tokens = [...(map.tokens ?? [])].sort((a, b) => (a.tokenId === focusTokenId) - (b.tokenId === focusTokenId));
+  const tokens = [...(map.tokens ?? [])].filter((t) => !hidden?.has(t.tokenId)).sort((a, b) => (a.tokenId === focusTokenId) - (b.tokenId === focusTokenId));
   for (const t of tokens) {
     const { col, row } = tokenCell(map, t);
     const w = Math.max(1, Math.round(t.w ?? 1));
@@ -140,7 +155,7 @@ export async function renderMap(map, assets, { zoom = 'near', focusTokenId = nul
       ctx.font = `bold ${Math.max(9, r * 0.8)}px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(initials(t.name), cx, cy + 1);
+      ctx.fillText(initials((gmNames && t.gmName) || t.name), cx, cy + 1);
     }
     ctx.restore();
     const focused = t.tokenId === focusTokenId;
@@ -158,7 +173,7 @@ export async function renderMap(map, assets, { zoom = 'near', focusTokenId = nul
     }
     // Name under big enough tokens.
     if (cell >= 40) {
-      const label = String(t.name ?? '').slice(0, 18);
+      const label = String((gmNames && t.gmName) || t.name || '').slice(0, 18);
       ctx.font = `bold ${Math.min(12, cell / 4)}px ${FONT}`;
       const tw = ctx.measureText(label).width + 6;
       const ly = y + h * cell - 2;

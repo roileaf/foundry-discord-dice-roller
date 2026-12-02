@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { colLabel, cellLabel, parseCell, tokenCell, findPath, stepMove, DIAGONALS, gridSize } from '../src/map-geometry.js';
+import { colLabel, cellLabel, parseCell, tokenCell, findPath, stepMove, DIAGONALS, gridSize, bumpInto } from '../src/map-geometry.js';
 
 // 10 x 8 squares of 100 px, the map starting at (200, 100) (Foundry adds padding around it).
 const base = (extra = {}) => ({
@@ -84,4 +84,25 @@ test('off the map is refused; a large creature needs room for its whole space', 
 
 test('unknown token', () => {
   assert.equal(findPath(base(), 'nope', { col: 1, row: 1 }).error, 'no-token');
+});
+
+test('creatures the mover can\'t see don\'t steer the path; the move stops where it bumps into them', () => {
+  // A corridor along row 1, closed above and below; an unseen orc stands in it at E2.
+  const walls = [[200, 200, 1200, 200], [200, 300, 1200, 300]];
+  const map = base({ walls, tokens: [tok('pc', 0, 1), tok('orc', 4, 1, { disposition: -1 })] });
+  assert.equal(findPath(map, 'pc', { col: 8, row: 1 }).error, 'unreachable', 'knowing about the orc, there is no way');
+  const unseen = new Set(['orc']);
+  const res = findPath(map, 'pc', { col: 8, row: 1 }, { ignore: unseen });
+  assert.equal(res.to.col, 8, 'planned as if the corridor were empty');
+  const bumped = bumpInto(map, 'pc', res.path);
+  assert.deepEqual(bumped.to, { col: 3, row: 1 });
+  assert.equal(bumped.feet, 15);
+  assert.equal(bumped.bumped, true);
+  // Nothing in the way: unchanged.
+  const clear = bumpInto(map, 'pc', res.path.slice(0, 3));
+  assert.equal(clear.bumped, false);
+  assert.equal(clear.feet, 10);
+  // One step into an unseen creature: "bumped", not "occupied".
+  assert.equal(stepMove(base({ tokens: [tok('pc', 3, 1), tok('orc', 4, 1, { disposition: -1 })] }), 'pc', 'e', 0, { ignore: unseen }).error, 'bumped');
+  assert.equal(stepMove(base({ tokens: [tok('pc', 3, 1), tok('orc', 4, 1, { disposition: -1 })] }), 'pc', 'e').error, 'occupied');
 });
