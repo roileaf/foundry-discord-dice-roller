@@ -220,80 +220,256 @@ body.system-sf2e :is(.squire-chat, .squire-chat) {
 }
 
 /* ---------- Live assistant window ---------- */
+.squire-assistant {
+  --sq-accent: var(--color-warm-2, #c9593f);
+  --sq-surface: color-mix(in srgb, currentColor 6%, transparent);
+  --sq-surface-2: color-mix(in srgb, currentColor 10%, transparent);
+  --sq-line: color-mix(in srgb, currentColor 18%, transparent);
+  --sq-muted: color-mix(in srgb, currentColor 60%, transparent);
+  --sq-radius: 8px;
+}
 .squire-assistant .window-content {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.5rem;
+  gap: 0.6rem;
+  padding: 0.75rem;
 }
 .squire-assistant .squire-assistant-status,
 .squire-assistant .squire-assistant-main {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.6rem;
 }
+.squire-assistant .squire-assistant-status:empty { display: none; }
 .squire-assistant .squire-assistant-main {
   flex: 1;
   min-height: 0;
 }
-.squire-assistant .squire-row {
+.squire-assistant .squire-spacer { flex: 1; }
+.squire-assistant .hidden { display: none !important; }
+.squire-assistant button { margin: 0; }
+.squire-assistant button i { margin-inline-end: 0.3rem; }
+
+/* status */
+.squire-assistant .squire-statusbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--sq-line);
+  border-radius: var(--sq-radius);
+  background: var(--sq-surface);
 }
-.squire-assistant .squire-row > button,
-.squire-assistant .squire-row > select {
-  flex: 1 1 auto;
-  width: auto;
-}
-.squire-assistant .squire-status {
-  margin: 0;
-  font-style: italic;
-}
-.squire-assistant .squire-status.error {
-  color: var(--color-level-error, #c33);
-}
-.squire-assistant .squire-live {
+.squire-assistant .squire-statusbar-text {
   flex: 1;
-  color: var(--color-level-success, #1e7d34);
+  color: var(--sq-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.squire-assistant .squire-statusbar select { flex: 0 1 45%; min-width: 0; }
+.squire-assistant .squire-dot {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--sq-muted);
+}
+.squire-assistant .squire-statusbar.live { border-color: color-mix(in srgb, #3fb950 50%, transparent); }
+.squire-assistant .squire-statusbar.live .squire-statusbar-text { color: inherit; }
+.squire-assistant .squire-statusbar.live .squire-dot {
+  background: #3fb950;
+  box-shadow: 0 0 0 0 #3fb95099;
+  animation: squire-pulse 1.8s infinite;
+}
+@keyframes squire-pulse {
+  70% { box-shadow: 0 0 0 0.45rem #3fb95000; }
+  100% { box-shadow: 0 0 0 0 #3fb95000; }
+}
+.squire-assistant .squire-callout {
+  display: flex;
+  gap: 0.55rem;
+  align-items: flex-start;
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--sq-radius);
+  border: 1px solid var(--sq-line);
+  border-inline-start: 3px solid var(--sq-accent);
+  background: var(--sq-surface);
+  font-size: var(--font-size-13, 0.85rem);
+  line-height: 1.4;
+}
+.squire-assistant .squire-callout > i { margin-top: 0.15rem; color: var(--sq-accent); }
+.squire-assistant .squire-callout.error { --sq-accent: var(--color-level-error, #e5484d); }
+.squire-assistant .squire-callout.warn { --sq-accent: var(--color-level-warning, #e5a50a); }
 .squire-assistant .squire-assistant-lines {
   margin: 0;
-  padding: 0.25rem 0.5rem;
+  padding: 0.4rem 0.6rem;
   max-height: 6rem;
   overflow-y: auto;
   list-style: none;
+  border-radius: var(--sq-radius);
+  background: var(--sq-surface);
   font-size: var(--font-size-12, 0.8rem);
-  opacity: 0.8;
+  color: var(--sq-muted);
 }
+.squire-assistant .squire-assistant-lines li + li { margin-top: 0.15rem; }
+
+/* composer */
+.squire-assistant .squire-composer {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sq-line);
+  border-radius: var(--sq-radius);
+  background: var(--sq-surface);
+  overflow: hidden;
+}
+.squire-assistant .squire-composer:focus-within {
+  border-color: var(--sq-accent);
+  box-shadow: 0 0 0 1px var(--sq-accent);
+}
+.squire-assistant .squire-composer textarea {
+  resize: none;
+  min-height: 4.5rem;
+  padding: 0.6rem 0.7rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  font-size: var(--font-size-14, 0.9rem);
+}
+.squire-assistant .squire-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem;
+  border-top: 1px solid var(--sq-line);
+}
+.squire-assistant .squire-composer-bar button { flex: none; width: auto; }
+.squire-assistant .squire-primary {
+  height: 2rem;
+  padding: 0 1rem;
+  border: 1px solid var(--sq-accent);
+  border-radius: 6px;
+  background: var(--sq-accent);
+  color: #fff;
+  font-weight: 600;
+}
+.squire-assistant .squire-primary:hover:not(:disabled) { filter: brightness(1.1); }
+.squire-assistant .squire-primary:disabled { opacity: 0.5; }
+.squire-assistant .squire-cancel { height: 2rem; padding: 0 0.8rem; }
+
+/* chips */
+.squire-assistant .squire-chip {
+  flex: none;
+  width: auto;
+  height: 1.8rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--sq-line);
+  border-radius: 999px;
+  background: transparent;
+  font-size: var(--font-size-12, 0.8rem);
+  white-space: nowrap;
+}
+.squire-assistant .squire-chip:hover:not(:disabled) { background: var(--sq-surface-2); }
 .squire-assistant .squire-depth.active {
-  outline: 1px solid var(--color-warm-2, #c9593f);
+  border-color: var(--sq-accent);
+  color: var(--sq-accent);
 }
-.squire-assistant .squire-quick button {
+.squire-assistant .squire-quick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.squire-assistant .squire-quick .squire-chip {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* answer */
+.squire-assistant .squire-answer-panel {
+  flex: 1;
+  min-height: 9rem;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sq-line);
+  border-radius: var(--sq-radius);
+  overflow: hidden;
+}
+.squire-assistant .squire-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.3rem 0.4rem 0.3rem 0.7rem;
+  border-bottom: 1px solid var(--sq-line);
+  background: var(--sq-surface);
   font-size: var(--font-size-12, 0.8rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--sq-muted);
 }
+.squire-assistant .squire-icon {
+  flex: none;
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+}
+.squire-assistant .squire-icon i { margin: 0; }
+.squire-assistant .squire-icon:hover { background: var(--sq-surface-2); }
 .squire-assistant .squire-answer {
   flex: 1;
-  min-height: 8rem;
+  min-height: 0;
   overflow-y: auto;
-  padding: 0.5rem;
-  border: 1px solid var(--color-border, #7a7971);
-  border-radius: 4px;
+  padding: 0.7rem 0.8rem;
   white-space: pre-wrap;
   user-select: text;
+  line-height: 1.5;
+  font-size: var(--font-size-14, 0.9rem);
 }
+.squire-assistant .squire-answer:empty::before {
+  content: attr(data-empty);
+  color: var(--sq-muted);
+  font-style: italic;
+}
+
+/* footer */
+.squire-assistant .squire-end {
+  height: 2rem;
+  border: 1px dashed var(--sq-line);
+  border-radius: var(--sq-radius);
+  background: transparent;
+  color: var(--sq-muted);
+}
+.squire-assistant .squire-end:hover { color: inherit; background: var(--sq-surface); }
 .squire-assistant .squire-assistant-summary {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.4rem;
 }
+.squire-assistant .squire-assistant-summary textarea { border-radius: var(--sq-radius); }
+.squire-assistant .squire-assistant-sources {
+  border: 1px solid var(--sq-line);
+  border-radius: var(--sq-radius);
+  padding: 0.4rem 0.6rem;
+}
+.squire-assistant .squire-assistant-sources summary {
+  cursor: pointer;
+  color: var(--sq-muted);
+  font-size: var(--font-size-13, 0.85rem);
+}
+.squire-assistant .squire-assistant-sources[open] summary { margin-bottom: 0.4rem; }
 .squire-assistant .squire-assistant-packs {
   display: flex;
   flex-direction: column;
+  gap: 0.15rem;
   max-height: 10rem;
   overflow-y: auto;
+  margin-bottom: 0.4rem;
 }
-.squire-assistant .hidden {
-  display: none;
-}
+.squire-assistant .squire-pack { display: flex; align-items: center; gap: 0.4rem; }
