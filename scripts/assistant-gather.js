@@ -245,6 +245,6 @@ export async function gatherContext({ question = '', transcript = '' } = {}) {
     tokens,
     passages,
     query: `${question} ${transcript}`,
-    budgetTokens: Number(getSetting('assistantBudget')) || 30000,
+    budgetTokens: Number(getSetting('assistantBudget')) || 15000,
   });
 }

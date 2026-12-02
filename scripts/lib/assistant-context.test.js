@@ -95,3 +95,20 @@ test('the story section lists the titles of the passages it carries', () => {
   assert.ok(story.sources.includes('Bokken'));
   assert.equal(story.sources.length, new Set(story.sources).size);
 });
+
+test('weak passages are left out even when the budget has room', () => {
+  const passages = [
+    { id: 'a', title: 'Bokken', text: 'Bokken the hermit alchemist wears a silver chain with a strange symbol.' },
+    { id: 'b', title: 'Hut', text: 'The hut is cluttered with bottles. A hermit lived here once.' },
+    ...Array.from({ length: 6 }, (_, i) => ({ id: `w${i}`, title: `Filler ${i}`, text: `Travel notes ${i}: a chain of hills along the river.` })),
+  ];
+  const ctx = buildContext({ world, notes: '', scene: '', combat: '', tokens: '', passages, query: 'Bokken silver chain symbol', budgetTokens: 30000 });
+  const story = ctx.sections.find((s) => s.story);
+  assert.deepEqual(story.sources, ['Bokken']);
+});
+
+test('at most 6 story passages are sent', () => {
+  const passages = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, title: `Bokken ${i}`, text: 'Bokken the hermit and his silver chain.' }));
+  const ctx = buildContext({ world, notes: '', scene: '', combat: '', tokens: '', passages, query: 'Bokken silver chain', budgetTokens: 30000 });
+  assert.equal(ctx.sections.find((s) => s.story).sources.length, 6);
+});

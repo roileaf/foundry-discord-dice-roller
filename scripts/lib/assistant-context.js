@@ -10,6 +10,8 @@ const NOTES_SHARE = 0.4;
 const SCENE_SHARE = 0.15;
 const COMBAT_SHARE = 0.1;
 const TOKENS_SHARE = 0.1;
+const RELEVANCE = 1 / 3;
+const MAX_PASSAGES = 6;
 
 export const estimateTokens = (text) => Math.ceil(String(text ?? '').length / 4);
 
@@ -111,7 +113,12 @@ export function buildContext({ world, notes, scene, combat, tokens, passages = [
   let remaining = budgetTokens - used;
   const blocks = [];
   const sources = new Set();
-  for (const p of scorePassages(pool, query)) {
+  // Only passages that really match: at least RELEVANCE of the best score, at most MAX_PASSAGES.
+  // The budget is a ceiling, not a target, so a focused question sends little.
+  const ranked = scorePassages(pool, query);
+  const floor = (ranked[0]?.score ?? 0) * RELEVANCE;
+  const relevant = ranked.filter((p) => p.score >= floor).slice(0, MAX_PASSAGES);
+  for (const p of relevant) {
     const block = `### ${p.title}\n${p.text}`;
     const cost = estimateTokens(block) + (blocks.length ? 1 : 0);
     if (cost > remaining) continue;

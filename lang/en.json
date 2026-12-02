@@ -125,7 +125,7 @@
         },
         "Budget": {
           "Name": "Live assistant context size",
-          "Hint": "How many tokens of journals, notes and scene the assistant may send with each question. Larger is more thorough but slower and costlier."
+          "Hint": "The most tokens of journals, notes and scene the assistant may send with one question. Only story passages that match the question are sent (at most 6), so most questions use less. Larger is more thorough but slower and costlier."
         }
       }
     }

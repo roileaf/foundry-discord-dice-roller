@@ -86,7 +86,7 @@ export function registerSettings(MappingApp, SearchApp) {
     scope: 'world',
     config: true,
     type: Number,
-    default: 30000,
+    default: 15000,
     range: { min: 5000, max: 150000, step: 5000 },
   });
   game.settings.register(MODULE_ID, 'assistantPacks', { scope: 'world', config: false, type: Array, default: [] });
