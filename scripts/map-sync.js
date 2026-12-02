@@ -130,16 +130,19 @@ async function buildScene(scene) {
   return { data, info };
 }
 
-/** Send the active scene; then its background and token images if the bot doesn't have them. */
-export async function syncMap() {
-  const scene = game.scenes.active;
-  if (!scene || scene.grid.type !== CONST.GRID_TYPES.SQUARE) return { ok: false, skipped: true };
+/** Scenes /map can show: the active one and those in the navigation bar, on square grids. */
+export function sharedScenes() {
+  return game.scenes.filter((s) => (s.active || s.navigation) && s.grid.type === CONST.GRID_TYPES.SQUARE);
+}
+
+/** Send one scene; then its background and token images if the bot doesn't have them. */
+async function syncScene(scene) {
   const world = game.world.id;
   const { data, info } = await buildScene(scene);
-  const need = await botRequest('POST', '/api/map/scene', { world, scene: data });
+  const need = await botRequest('POST', '/api/map/scene', { world, scene: data, active: !!scene.active });
   if (need.needBackground) {
     const image = await renderBackground(info);
-    if (image) await botRequest('POST', '/api/map/background', { world, bgKey: data.bgKey, data: image });
+    if (image) await botRequest('POST', '/api/map/background', { world, sceneId: scene.id, bgKey: data.bgKey, data: image });
   }
   let batch = [];
   let size = 0;
@@ -156,45 +159,60 @@ export async function syncMap() {
     size += image.length;
   }
   await flush();
-  return { ok: true };
+}
+
+/** Send every shared scene (or just the given ones) and tell the bot which scenes are shared. */
+export async function syncMap(sceneIds = null) {
+  const shared = sharedScenes();
+  for (const scene of shared) if (!sceneIds || sceneIds.has(scene.id)) await syncScene(scene);
+  if (!sceneIds) await botRequest('POST', '/api/map/scenes', { world: game.world.id, sceneIds: shared.map((s) => s.id) });
+  return { ok: true, scenes: shared.length };
 }
 
 let timer = null;
 let running = false;
-let again = false;
+let queued = new Set();
+let queuedAll = false;
 
-function scheduleMapSync() {
+/** Debounced sync of one scene (id) or all of them (no id). */
+function scheduleMapSync(sceneId = null) {
   if (!isPrimaryGM() || !getSetting('mapSync') || !getSetting('botUrl')) return;
+  if (sceneId) queued.add(sceneId);
+  else queuedAll = true;
   clearTimeout(timer);
   timer = setTimeout(run, DEBOUNCE_MS);
 }
 
 async function run() {
   if (running) {
-    again = true;
+    timer = setTimeout(run, DEBOUNCE_MS);
     return;
   }
   running = true;
+  const ids = queuedAll ? null : queued;
+  queued = new Set();
+  queuedAll = false;
   try {
-    await syncMap();
+    await syncMap(ids);
   } catch (err) {
     console.error(`${MODULE_ID} | map sync failed`, err);
     notifyOnce(err.message);
   } finally {
     running = false;
-    if (again) {
-      again = false;
-      scheduleMapSync();
-    }
   }
 }
 
-const onActive = (doc) => !!doc?.parent && doc.parent.id === game.scenes.active?.id;
+const isShared = (scene) => !!scene && (scene.active || scene.navigation);
 
 export function initMapSync() {
   for (const type of ['Token', 'Wall', 'Tile']) {
-    for (const op of ['create', 'update', 'delete']) Hooks.on(`${op}${type}`, (doc) => onActive(doc) && scheduleMapSync());
+    for (const op of ['create', 'update', 'delete']) Hooks.on(`${op}${type}`, (doc) => isShared(doc?.parent) && scheduleMapSync(doc.parent.id));
   }
-  Hooks.on('updateScene', (scene, changes) => (('active' in changes && scene.active) || scene.active) && scheduleMapSync());
+  Hooks.on('updateScene', (scene, changes) => {
+    if ('active' in changes || 'navigation' in changes || 'grid' in changes) scheduleMapSync();
+    else if (isShared(scene)) scheduleMapSync(scene.id);
+  });
+  Hooks.on('createScene', (scene) => isShared(scene) && scheduleMapSync());
+  Hooks.on('deleteScene', () => scheduleMapSync());
   scheduleMapSync();
 }

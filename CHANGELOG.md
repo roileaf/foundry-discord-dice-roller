@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Update the Foundry module and the bot.
+
+- **`/map` can switch scenes:** the GM's **GM: switch scene** menu lists the active scene and the scenes in Foundry's navigation bar. Picking one shows it in Discord at once, and Foundry makes it the active scene when the GM opens the world.
+- The setting is now **Share scenes with Discord**: it sends the navigation-bar scenes too (backgrounds only when they change). Activating a scene in Foundry still switches `/map`.
+
 ## 0.7.0
 
 Update the Foundry module **and** the bot, run `npm install` (the bot has a new package for drawing maps), then `npm run register` (new commands). Docker: rebuild the image.

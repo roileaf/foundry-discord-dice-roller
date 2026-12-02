@@ -67,7 +67,7 @@ test('/map posts the map image with the controls, in the channel', async () => {
 test('no scene synced: says how to share one', async () => {
   const i = makeInteraction({ commandName: 'map', userId: A, channelId: 'dchan' });
   await h.onCommand(i);
-  assert.match(i.calls.replies[0].content, /Share the active scene/);
+  assert.match(i.calls.replies[0].content, /Share scenes with Discord/);
 });
 
 test('an arrow moves the player\'s own token, queues it for Foundry and counts the turn', async () => {
@@ -173,4 +173,36 @@ test('Zoom switches between close up and the whole map', async () => {
   await h.onButton(z);
   const label = z.calls.updates[0].components.flatMap((r) => r.components).find((c) => c.custom_id === 'dr:map:zoom').label;
   assert.equal(label, 'Close up');
+});
+
+test('the GM switches scenes from the map; players cannot', async () => {
+  await maps.setScene('kingmaker', { ...scene(), sceneId: 's2', name: 'Throne Room', tokens: [tok('tv2', 4, 4, { actorId: 'valeros', name: 'Valeros', pc: true, speed: 25 })] });
+  const open = makeInteraction({ commandName: 'map', userId: GM, channelId: 'kchan' });
+  await h.onCommand(open);
+  const menu = open.calls.replies[0].components[0].components[0];
+  assert.equal(menu.custom_id, 'dr:mapscene');
+  assert.deepEqual(menu.options.map((o) => [o.label, !!o.default]), [['Warrens Altar', true], ['Throne Room', false]]);
+
+  const player = makeInteraction({ type: 'select', customId: 'dr:mapscene', userId: A, channelId: 'kchan' });
+  player.values = ['s2'];
+  await h.onSelect(player);
+  assert.match(player.calls.replies[0].content, /Only GMs/);
+
+  const gm = makeInteraction({ type: 'select', customId: 'dr:mapscene', userId: GM, channelId: 'kchan' });
+  gm.values = ['s2'];
+  await h.onSelect(gm);
+  const p = gm.calls.updates[0];
+  assert.match(p.embeds[0].title, /Throne Room/);
+  assert.match(p.embeds[0].description, /Switched to \*\*Throne Room\*\*/);
+  assert.deepEqual(store.pendingActions('kingmaker').filter((a) => a.type === 'activateScene').map((a) => a.sceneId), ['s2']);
+  // Players now move on the new scene.
+  await h.onButton(press('n', A));
+  assert.deepEqual([maps.get('kingmaker').tokens[0].x, maps.get('kingmaker').tokens[0].y], [400, 300]);
+  assert.equal(store.pendingActions('kingmaker').find((a) => a.type === 'moveToken').sceneId, 's2');
+});
+
+test('with one scene there is no scene menu', async () => {
+  const open = makeInteraction({ commandName: 'map', userId: GM, channelId: 'kchan' });
+  await h.onCommand(open);
+  assert.equal(open.calls.replies[0].components[0].components[0].custom_id, 'dr:mapsel');
 });

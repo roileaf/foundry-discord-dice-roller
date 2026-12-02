@@ -181,7 +181,14 @@ async function moveTokenAction(a) {
   await token.update({ x: a.x, y: a.y });
 }
 
-const ACTIONS = { moveToken: moveTokenAction, kingdom: kingdomAction, applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction, deathSave: deathSaveAction };
+/** The GM switched scenes on Discord's /map: make that scene the active one. */
+async function activateSceneAction(a) {
+  const scene = game.scenes.get(a.sceneId);
+  if (!scene) throw new Error('scene not found');
+  if (!scene.active) await scene.activate();
+}
+
+const ACTIONS = { activateScene: activateSceneAction, moveToken: moveTokenAction, kingdom: kingdomAction, applyDamage: applyDamageAction, heroPoint: heroPointAction, initiative: initiativeAction, recovery: recoveryAction, condition: conditionAction, deathSave: deathSaveAction };
 
 /** Carry out what Discord queued (apply damage, spend Hero Points) and report back. */
 export async function processActions() {

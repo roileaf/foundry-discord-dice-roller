@@ -3,7 +3,7 @@
 import { cellLabel, cellToXY, findPath, parseCell, stepMove, tokenCell, diagonalsIn, DIRECTIONS } from './map-geometry.js';
 import { renderMap } from './map-render.js';
 
-const NO_MAP = 'No map yet for this campaign. The GM needs **Share the active scene with Discord** on in Foundry, then opens the world.';
+const NO_MAP = 'No map yet for this campaign. The GM needs **Share scenes with Discord** on in Foundry, then opens the world.';
 const ERRORS = {
   wall: 'A wall is in the way.',
   occupied: 'Someone is already there.',
@@ -38,13 +38,17 @@ function turnText(map, system) {
   return `This turn: ${s.feet} ft of ${speed} ft Speed${extra}.`;
 }
 
-export function mapComponents(map, view) {
+export function mapComponents(map, view, scenes = []) {
   const options = (map.tokens ?? []).slice(0, 25).map((t) => ({
     label: `${t.name} (${cellLabel(tokenCell(map, t).col, tokenCell(map, t).row)})`.slice(0, 100),
     value: t.tokenId,
     description: t.pc ? 'Player character' : t.disposition === -1 ? 'Hostile' : t.disposition === 1 ? 'Friendly' : 'Neutral',
   }));
   const rows = [];
+  if (scenes.length > 1) {
+    const sceneOptions = scenes.slice(0, 25).map((sc) => ({ label: sc.name.slice(0, 100), value: sc.sceneId, ...(sc.sceneId === map.sceneId ? { default: true } : {}) }));
+    rows.push(row({ type: 3, custom_id: 'dr:mapscene', placeholder: 'GM: switch scene', options: sceneOptions }));
+  }
   if (options.length) rows.push(row({ type: 3, custom_id: 'dr:mapsel', placeholder: 'GM: pick the token to move', options }));
   rows.push(row(btn('dr:map:nw', { emoji: ARROWS.nw }), btn('dr:map:n', { emoji: ARROWS.n }), btn('dr:map:ne', { emoji: ARROWS.ne }), btn('dr:map:goto', { emoji: '📍', label: 'Go to…', style: 1 })));
   rows.push(row(btn('dr:map:w', { emoji: ARROWS.w }), btn('dr:map:refresh', { emoji: '🔄' }), btn('dr:map:e', { emoji: ARROWS.e }), btn('dr:map:undo', { emoji: '↩️', label: 'Undo' })));
@@ -102,7 +106,7 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
           footer: { text: `Moves reach Foundry when the GM opens the world · scene synced ${ago(map.syncedAt)}` },
         },
       ],
-      components: mapComponents(map, view),
+      components: mapComponents(map, view, maps.list(worldId)),
       files: [{ attachment: image, name: 'map.jpg' }],
       attachments: [],
       allowedMentions: { parse: [] },
@@ -186,6 +190,20 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
       if (!res.feet) throw new UserError(`${token.name} is already there.`);
       const status = await applyMove(i, worldId, map, token, res);
       return i.update(await payload(worldId, map, view, { focus: token.tokenId, status }));
+    },
+
+    /** GM switches /map to another shared scene; Foundry activates it when the GM opens the world. */
+    async sceneSelect(i) {
+      if (!isGm(i.user.id)) throw new UserError('Only GMs switch scenes.');
+      const worldId = worldFor(i);
+      const sceneId = i.values?.[0];
+      if (!(await maps.setCurrent(worldId, sceneId))) throw new UserError("That scene isn't shared anymore. Press 🔄 to refresh.");
+      const map = mapOf(worldId);
+      await store.addAction({ worldId, type: 'activateScene', sceneId, name: map.name });
+      const view = maps.view(i.message?.id ?? 'none');
+      view.picks = {};
+      const focus = ownToken(i, worldId, map)?.tokenId ?? null;
+      return i.update(await payload(worldId, map, view, { focus, status: `Switched to **${map.name}**. Foundry makes it the active scene when the GM opens the world.` }));
     },
 
     async select(i) {

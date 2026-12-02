@@ -28,8 +28,8 @@
         "Hint": "Which item compendiums /search in Discord can read."
       },
       "MapSync": {
-        "Name": "Share the active scene with Discord",
-        "Hint": "Send the active scene (background, visible tiles, walls and visible tokens) to the bot so players can see the map and move their tokens with /map. Hidden tokens and tiles are never sent. Square grids only."
+        "Name": "Share scenes with Discord",
+        "Hint": "Send the active scene and the scenes in the navigation bar (background, visible tiles, walls and visible tokens) to the bot, so players can see the map and move their tokens with /map, and the GM can switch scenes there. Hidden tokens and tiles are never sent. Square grids only."
       }
     },
     "Setup": {

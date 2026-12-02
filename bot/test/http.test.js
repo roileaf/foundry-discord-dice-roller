@@ -194,7 +194,7 @@ async function withMaps() {
   return { maps, app: buildServer({ store, maps, token: TOKEN, origin: ORIGIN }) };
 }
 
-for (const url of ['/api/map/scene', '/api/map/background', '/api/map/images']) {
+for (const url of ['/api/map/scene', '/api/map/background', '/api/map/images', '/api/map/scenes']) {
   test(`POST ${url} needs the token`, async () => {
     const { app: a } = await withMaps();
     assert.equal((await a.inject({ method: 'POST', url, payload: {} })).statusCode, 401);
@@ -209,7 +209,7 @@ test('a scene upload is cleaned and asks for missing images; images are stored',
   assert.deepEqual(map.walls, [[400, 0, 400, 800]]);
   assert.equal(map.tokens[0].junk, undefined);
   assert.equal(map.tokens[0].speed, 25);
-  res = await a.inject({ method: 'POST', url: '/api/map/background', headers: auth, payload: { world: 'W', bgKey: 'bg1', data: PNG } });
+  res = await a.inject({ method: 'POST', url: '/api/map/background', headers: auth, payload: { world: 'W', sceneId: 's1', bgKey: 'bg1', data: PNG } });
   assert.equal(res.statusCode, 200);
   res = await a.inject({ method: 'POST', url: '/api/map/images', headers: auth, payload: { world: 'W', images: [{ key: 'v.webp', data: PNG }, { key: 'x', data: 'bm90IGFuIGltYWdl' }] } });
   assert.equal(res.json().stored, 1);
@@ -231,4 +231,25 @@ test('a fresh scene upload keeps moves Foundry has not applied yet', async () =>
   await store.addAction({ worldId: 'W', type: 'moveToken', sceneId: 's1', tokenId: 't1', x: 300, y: 200 });
   await a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene: mapScene() } });
   assert.deepEqual([maps.get('W').tokens[0].x, maps.get('W').tokens[0].y], [300, 200]);
+});
+
+test('the active scene becomes current, unless Discord switched scenes and Foundry has not caught up', async () => {
+  const { maps, app: a } = await withMaps();
+  const up = (sceneId, active) => a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene: mapScene({ sceneId }), active } });
+  await up('s1', true);
+  await up('s2', false);
+  assert.equal(maps.get('W').sceneId, 's1');
+  await up('s2', true);
+  assert.equal(maps.get('W').sceneId, 's2');
+  await store.addAction({ worldId: 'W', type: 'activateScene', sceneId: 's1' });
+  await up('s2', true);
+  assert.equal(maps.get('W').sceneId, 's1', 'the Discord switch wins');
+});
+
+test('scenes Foundry stops sharing are forgotten', async () => {
+  const { maps, app: a } = await withMaps();
+  for (const sceneId of ['s1', 's2']) await a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene: mapScene({ sceneId }), active: sceneId === 's1' } });
+  const res = await a.inject({ method: 'POST', url: '/api/map/scenes', headers: auth, payload: { world: 'W', sceneIds: ['s2'] } });
+  assert.deepEqual(res.json(), { ok: true, scenes: 1 });
+  assert.equal(maps.get('W').sceneId, 's2');
 });

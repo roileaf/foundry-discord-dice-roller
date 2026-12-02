@@ -135,24 +135,36 @@ export function buildServer({ store, search = null, maps = null, token, origin, 
 
   // /map: the active scene (light, often), then its background and token images when the bot lacks them.
   app.post('/api/map/scene', { preHandler: requireAuth, bodyLimit: SEARCH_PART_LIMIT }, async (req, reply) => {
-    const { world, scene } = req.body ?? {};
+    const { world, scene, active } = req.body ?? {};
     if (!maps) return reply.code(404).send({ error: 'maps are not enabled' });
     const clean = cleanScene(scene);
     if (!str(world, 200) || !clean) return reply.code(400).send({ error: 'world and a square-grid scene (sceneId, grid.size, rect) are required' });
-    const need = await maps.setScene(world, clean);
+    // A scene switch made in Discord that Foundry hasn't applied yet wins over Foundry's active scene.
+    const pending = store.pendingActions(world);
+    const switchTo = pending.filter((a) => a.type === 'activateScene').at(-1)?.sceneId;
+    const current = switchTo ? switchTo === clean.sceneId : !!active;
+    const need = await maps.setScene(world, clean, { current });
+    if (switchTo) await maps.setCurrent(world, switchTo);
     // Moves made in Discord that Foundry hasn't applied yet stay where Discord put them.
-    const pending = store.pendingActions(world).filter((a) => a.type === 'moveToken' && a.sceneId === clean.sceneId);
-    for (const a of pending) await maps.placeToken(world, a.tokenId, a.x, a.y);
+    for (const a of pending.filter((x) => x.type === 'moveToken' && x.sceneId === clean.sceneId)) await maps.placeToken(world, a.tokenId, a.x, a.y, clean.sceneId);
     return { ok: true, ...need };
   });
 
   app.post('/api/map/background', { preHandler: requireAuth, bodyLimit: 3 * SEARCH_PART_LIMIT }, async (req, reply) => {
-    const { world, bgKey, data } = req.body ?? {};
+    const { world, sceneId, bgKey, data } = req.body ?? {};
     if (!maps) return reply.code(404).send({ error: 'maps are not enabled' });
     const buf = imageBuffer(data);
-    if (!str(world, 200) || !str(bgKey, 500) || !buf) return reply.code(400).send({ error: 'world, bgKey and a JPEG, PNG or WebP image are required' });
-    await maps.setBackground(world, bgKey, buf);
+    if (!str(world, 200) || !str(sceneId, 100) || !str(bgKey, 500) || !buf) return reply.code(400).send({ error: 'world, sceneId, bgKey and a JPEG, PNG or WebP image are required' });
+    await maps.setBackground(world, sceneId, bgKey, buf);
     return { ok: true };
+  });
+
+  app.post('/api/map/scenes', { preHandler: requireAuth }, async (req, reply) => {
+    const { world, sceneIds } = req.body ?? {};
+    if (!maps) return reply.code(404).send({ error: 'maps are not enabled' });
+    if (!str(world, 200) || !Array.isArray(sceneIds)) return reply.code(400).send({ error: 'world and a sceneIds array are required' });
+    await maps.keepScenes(world, sceneIds.filter((id) => typeof id === 'string'));
+    return { ok: true, scenes: maps.list(world).length };
   });
 
   app.post('/api/map/images', { preHandler: requireAuth, bodyLimit: SEARCH_PART_LIMIT }, async (req, reply) => {

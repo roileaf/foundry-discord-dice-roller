@@ -1696,6 +1696,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
       guard(i, async () => {
         if (String(i.customId).startsWith(SEARCH_MENU)) return onSearchPick(i);
         if (i.customId === 'dr:mapsel') return mapUi.select(i);
+        if (i.customId === 'dr:mapscene') return mapUi.sceneSelect(i);
         const [prefix, action, id, kind] = String(i.customId).split(':');
         if (prefix === 'dr' && action === 'area') return rollSaves(i, Number(id));
         if (prefix === 'dr' && action === 'tgt') return pickTarget(i, Number(id));
