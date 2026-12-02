@@ -89,7 +89,8 @@ test('quick npc asks for spoken lines to read aloud, no analysis', () => {
   assert.match(QUICK.npc, /quotes/);
   assert.match(QUICK.npc, /read aloud/);
   assert.match(QUICK.npc, /stage direction in parentheses/);
-  assert.match(QUICK.npc, /If pushed:/);
+  assert.doesNotMatch(QUICK.npc, /If pushed:/);
+  assert.match(QUICK.npc, /\(if pressed\)/);
   assert.match(QUICK.npc, /No analysis, labels, headings or bullets/);
 });
 

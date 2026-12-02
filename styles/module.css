@@ -444,6 +444,9 @@ body.system-sf2e :is(.squire-chat, .squire-chat) {
   font-style: italic;
   font-size: var(--font-size-13, 0.85rem);
 }
+.squire-assistant .squire-thinking:not(.hidden) + .squire-answer:empty::before {
+  content: none;
+}
 .squire-assistant .squire-progress {
   position: relative;
   height: 3px;
