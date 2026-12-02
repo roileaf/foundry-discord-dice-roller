@@ -25,16 +25,27 @@
       <button type="button" class="squire-icon" data-action="save" data-tooltip="{{localize "SQUIRE.Assistant.Save"}}" aria-label="{{localize "SQUIRE.Assistant.Save"}}"><i class="fa-solid fa-bookmark"></i></button>
       <button type="button" class="squire-icon" data-action="copy" data-tooltip="{{localize "SQUIRE.Assistant.Copy"}}" aria-label="{{localize "SQUIRE.Assistant.Copy"}}"><i class="fa-solid fa-copy"></i></button>
     </header>
-    <div class="squire-answer" data-empty="{{localize "SQUIRE.Assistant.Empty"}}">{{answer}}</div>
+    <div class="squire-thinking hidden" role="status">
+      <div class="squire-progress"></div>
+      <span>{{localize "SQUIRE.Assistant.Thinking"}}</span>
+    </div>
+    <div class="squire-answer" dir="auto" data-empty="{{localize "SQUIRE.Assistant.Empty"}}">{{answer}}</div>
   </div>
 
   {{#if hasSummary}}
   <div class="squire-assistant-summary">
-    <textarea name="summary" rows="8">{{summaryDraft}}</textarea>
+    <textarea name="summary" rows="8" dir="auto">{{summaryDraft}}</textarea>
     <button type="button" class="squire-primary" data-action="approveSummary"><i class="fa-solid fa-check"></i> {{localize "SQUIRE.Assistant.ApproveSummary"}}</button>
   </div>
   {{else}}
+  {{#if summarising}}
+  <div class="squire-end-wrap">
+    <button type="button" class="squire-end busy" data-action="endSession" disabled aria-busy="true"><i class="fa-solid fa-spinner fa-spin"></i> {{localize "SQUIRE.Assistant.Summarising"}}</button>
+    <div class="squire-progress"></div>
+  </div>
+  {{else}}
   <button type="button" class="squire-end" data-action="endSession"><i class="fa-solid fa-flag-checkered"></i> {{localize "SQUIRE.Assistant.EndSession"}}</button>
+  {{/if}}
   {{/if}}
 
   <details class="squire-assistant-sources">

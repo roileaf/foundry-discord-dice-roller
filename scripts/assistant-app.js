@@ -1,6 +1,7 @@
 import { MODULE_ID, getSetting, setSetting } from './settings.js';
 import { botRequest, botStream, notifyOnce } from './api.js';
 import { appendToNotes, gatherContext } from './assistant-gather.js';
+import { quickQuery, statusKey } from './lib/assistant-ui.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -43,6 +44,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
   #channels = [];
   #channel = '';
   #timer = null;
+  #statusKey = null;
 
   #question = '';
   #answer = '';
@@ -51,6 +53,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
   #depth = 'fast';
   #summaryDraft = null;
   #busy = false;
+  #summarising = false;
 
   async _prepareContext() {
     const status = this.#status;
@@ -71,6 +74,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
       answer: this.#answer,
       streaming: this.#streaming,
       busy: this.#busy,
+      summarising: this.#summarising,
       deep: this.#depth === 'deep',
       summaryDraft: this.#summaryDraft,
       hasSummary: this.#summaryDraft !== null,
@@ -102,6 +106,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this.#summaryDraft = e.target.value;
       });
       this.#lockForStream(this.#streaming);
+      this.#showThinking(this.#streaming && !this.#answer);
     }
   }
 
@@ -112,7 +117,10 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     super._onClose?.(options);
   }
 
-  /** Polls the bot status (and channels when idle) and re-renders only the status part. */
+  /**
+   * Polls the bot status (and channels when idle) and re-renders only the status part, and only
+   * when what it shows changed. Never while the GM has the channel picker focused (a re-render closes it).
+   */
   async #refresh() {
     try {
       this.#status = await botRequest('GET', `/api/assistant/status?world=${encodeURIComponent(world())}`);
@@ -126,14 +134,25 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#status = null;
       this.#statusError = err?.status === 404 ? t('Off') : err?.message ?? String(err);
     }
-    if (this.rendered) this.render({ parts: ['status'] });
+    if (!this.rendered) return;
+    const picker = this.parts.status?.querySelector('select[name="channel"]');
+    if (picker && picker === document.activeElement) return;
+    const key = statusKey({ status: this.#status, error: this.#statusError, channels: this.#channels, channel: this.#channel });
+    if (key === this.#statusKey) return;
+    this.#statusKey = key;
+    this.render({ parts: ['status'] });
+  }
+
+  /** Indeterminate bar + "Thinking…" in the answer panel until the first chunk arrives. */
+  #showThinking(on) {
+    this.element?.querySelector('.squire-thinking')?.classList.toggle('hidden', !on);
   }
 
   /** While streaming: disable ask/quick/save buttons and show Cancel, without re-rendering. */
   #lockForStream(on) {
     const el = this.element;
     if (!el) return;
-    for (const b of el.querySelectorAll(STREAM_LOCKED)) b.disabled = on;
+    for (const b of el.querySelectorAll(STREAM_LOCKED)) b.disabled = on || (this.#summarising && b.dataset.action === 'endSession');
     el.querySelector('[data-action="cancel"]')?.classList.toggle('hidden', !on);
   }
 
@@ -141,7 +160,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return this.element?.querySelector('.squire-answer');
   }
 
-  async #ask({ question = '', quick, target } = {}) {
+  async #ask({ question = '', quick, target, actorName } = {}) {
     if (this.#streaming) return;
     this.#streaming = true;
     this.#answer = '';
@@ -150,8 +169,10 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const answerEl = this.#answerEl();
     if (answerEl) answerEl.textContent = '';
     this.#lockForStream(true);
+    this.#showThinking(true);
     try {
-      const context = await gatherContext({ question: question || quick || '', transcript: (this.#status?.lines ?? []).join('\n') });
+      const query = quickQuery({ question, quick, target, actorName, sceneName: canvas?.scene?.name });
+      const context = await gatherContext({ question: query, transcript: (this.#status?.lines ?? []).join('\n') });
       if (controller.signal.aborted) return;
       await botStream(
         '/api/assistant/ask',
@@ -160,6 +181,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
           signal: controller.signal,
           onChunk: (text) => {
             this.#answer += text;
+            if (this.#answer) this.#showThinking(false);
             const el = this.#answerEl();
             if (el) el.textContent = this.#answer;
           },
@@ -171,6 +193,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (this.#controller === controller) this.#controller = null;
       this.#streaming = false;
       this.#lockForStream(false);
+      this.#showThinking(false);
     }
   }
 
@@ -220,12 +243,14 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const quick = target.dataset.quick;
     if (!['npc', 'here', 'next', 'name'].includes(quick)) return;
     let name;
+    let actorName;
     if (quick === 'npc') {
       const token = canvas?.tokens?.controlled?.[0];
       name = token?.document?.name ?? token?.name;
+      actorName = token?.actor?.name;
       if (!name) return ui.notifications.warn(t('NoToken'));
     }
-    await this.#ask({ quick, target: name });
+    await this.#ask({ quick, target: name, actorName });
   }
 
   static #onDepth() {
@@ -253,11 +278,19 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static async #onEndSession() {
-    await this.#withBusy(async () => {
-      const { summary } = await botRequest('POST', '/api/assistant/summary', { world: world() });
-      this.#summaryDraft = String(summary ?? '');
-    });
+    // Ignore repeat clicks while a summary (or another bot call) is running.
+    if (this.#summarising || this.#busy) return;
+    this.#summarising = true;
     this.render({ parts: ['main'] });
+    try {
+      await this.#withBusy(async () => {
+        const { summary } = await botRequest('POST', '/api/assistant/summary', { world: world() });
+        this.#summaryDraft = String(summary ?? '');
+      });
+    } finally {
+      this.#summarising = false;
+      this.render({ parts: ['main'] });
+    }
   }
 
   static async #onApproveSummary() {

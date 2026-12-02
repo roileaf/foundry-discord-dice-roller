@@ -314,6 +314,7 @@ body.system-sf2e :is(.squire-chat, .squire-chat) {
   color: var(--sq-muted);
 }
 .squire-assistant .squire-assistant-lines li + li { margin-top: 0.15rem; }
+.squire-assistant .squire-assistant-lines li { unicode-bidi: plaintext; }
 
 /* composer */
 .squire-assistant .squire-composer {
@@ -431,6 +432,40 @@ body.system-sf2e :is(.squire-chat, .squire-chat) {
   user-select: text;
   line-height: 1.5;
   font-size: var(--font-size-14, 0.9rem);
+  /* each line picks its own direction (Hebrew and English mixed) */
+  unicode-bidi: plaintext;
+}
+.squire-assistant .squire-thinking {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.7rem 0.8rem 0;
+  color: var(--sq-muted);
+  font-style: italic;
+  font-size: var(--font-size-13, 0.85rem);
+}
+.squire-assistant .squire-progress {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--sq-accent) 20%, transparent);
+}
+.squire-assistant .squire-progress::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  width: 35%;
+  border-radius: 2px;
+  background: var(--sq-accent);
+  animation: squire-indeterminate 1.2s ease-in-out infinite;
+}
+@keyframes squire-indeterminate {
+  from { left: -35%; }
+  to { left: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .squire-assistant .squire-progress::before { animation-duration: 3s; }
 }
 .squire-assistant .squire-answer:empty::before {
   content: attr(data-empty);
@@ -446,13 +481,15 @@ body.system-sf2e :is(.squire-chat, .squire-chat) {
   background: transparent;
   color: var(--sq-muted);
 }
-.squire-assistant .squire-end:hover { color: inherit; background: var(--sq-surface); }
+.squire-assistant .squire-end:hover:not(:disabled) { color: inherit; background: var(--sq-surface); }
+.squire-assistant .squire-end-wrap { display: flex; flex-direction: column; gap: 0.3rem; }
+.squire-assistant .squire-end.busy { width: 100%; cursor: progress; color: inherit; border-style: solid; }
 .squire-assistant .squire-assistant-summary {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
 }
-.squire-assistant .squire-assistant-summary textarea { border-radius: var(--sq-radius); }
+.squire-assistant .squire-assistant-summary textarea { border-radius: var(--sq-radius); unicode-bidi: plaintext; }
 .squire-assistant .squire-assistant-sources {
   border: 1px solid var(--sq-line);
   border-radius: var(--sq-radius);

@@ -58,8 +58,9 @@ test('buildContext orders sections and marks stability', () => {
   const passages = [{ id: 'a', title: 'Lair', text: 'dragon lair' }];
   const ctx = buildContext({ world, notes: 'n', scene: 's', combat: 'c', tokens: 't', passages, query: 'dragon', budgetTokens: 1000 });
   assert.deepEqual(
-    ctx.sections.map((s) => [s.title, s.stable]),
-    [['Assistant Notes', true], ['Scene', true], ['Combat', false], ['Selected and targeted', false], ['Story passages', true]],
+    // Story passages are re-ranked per question, so they sit outside the cached (stable) prefix.
+    ctx.sections.map((s) => [s.title, s.stable, !!s.story]),
+    [['Assistant Notes', true, false], ['Scene', true, false], ['Combat', false, false], ['Selected and targeted', false, false], ['Story passages', false, true]],
   );
   assert.equal(ctx.sections[4].text, '### Lair\ndragon lair');
 });

@@ -107,6 +107,8 @@
       "Empty": "Ask a question or pick a prompt above. The answer streams in here.",
       "Saved": "Saved to the Assistant Notes journal.",
       "EndSession": "End session and summarise",
+      "Summarising": "Summarising the session…",
+      "Thinking": "Thinking…",
       "ApproveSummary": "Save summary and stop listening",
       "Sources": "Story compendiums",
       "SavePacks": "Save compendiums",

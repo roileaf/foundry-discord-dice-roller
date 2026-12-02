@@ -117,7 +117,8 @@ export function buildContext({ world, notes, scene, combat, tokens, passages = [
     blocks.push(block);
     remaining -= cost;
   }
-  if (blocks.length) sections.push({ title: 'Story passages', text: blocks.join('\n\n'), stable: true });
+  // Re-ranked per question: kept out of the cacheable stable prefix (the bot puts it after the cache breakpoint).
+  if (blocks.length) sections.push({ title: 'Story passages', text: blocks.join('\n\n'), stable: false, story: true });
 
   return { world, sections };
 }
