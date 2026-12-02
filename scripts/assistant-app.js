@@ -6,7 +6,7 @@ import { quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 const APP_ID = `${MODULE_ID}-assistant`;
-const POLL_MS = 5000;
+const POLL_MS = 2000;
 const PART_CLASS = { label: 'squire-label', stage: 'squire-stage', speech: 'squire-speech' };
 
 /** Renders answer text as paragraphs and lists, each line with its own direction. Model text only ever goes in via textContent. */

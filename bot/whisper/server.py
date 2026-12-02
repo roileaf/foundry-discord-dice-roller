@@ -115,7 +115,12 @@ def main():
                 started = time.time()
                 with infer_lock:
                     segments, _info = model.transcribe(
-                        audio, language=lang, beam_size=1, vad_filter=True, condition_on_previous_text=False
+                        audio,
+                        language=lang,
+                        beam_size=1,
+                        vad_filter=True,
+                        condition_on_previous_text=False,
+                        without_timestamps=True,
                     )
                     text = " ".join(s.text.strip() for s in segments).strip()
                 # Counts and timings only, never text.

@@ -16,7 +16,8 @@ export function createVoiceReceiver({
   isOptedOut,
   nameOf,
   now = Date.now,
-  silenceMs = 700,
+  silenceMs = 500,
+  maxClipSeconds = 8,
 }) {
   const active = new Map(); // userId → { stream, discard }
   const counts = { clips: 0, dropped: 0, short: 0 };
@@ -50,8 +51,14 @@ export function createVoiceReceiver({
       end: { behavior: EndBehaviorType.AfterSilence, duration: silenceMs },
     });
     const decoder = makeDecoder();
-    const clip = createClip({ decode: (packet) => decoder.decode(packet), startedAt: now() });
+    const newClip = () => createClip({ decode: (packet) => decoder.decode(packet), startedAt: now(), maxSeconds: maxClipSeconds });
+    let clip = newClip();
     let finished = false;
+    // Clips of one speaker are transcribed one after another so their lines keep their order.
+    let chain = Promise.resolve();
+    const send = (done) => {
+      chain = chain.then(() => deliver(userId, done));
+    };
     const entry = { stream, discard: false };
     active.set(userId, entry);
 
@@ -71,7 +78,12 @@ export function createVoiceReceiver({
     };
     const onData = (packet) => {
       try {
-        if (!clip.push(packet)) stream.destroy();
+        // A long speech is cut into rolling clips so its words reach the transcript while they are still talking.
+        if (!clip.push(packet)) {
+          const full = clip;
+          clip = newClip();
+          send(full);
+        }
       } catch (err) {
         warn(err);
       }
@@ -82,7 +94,7 @@ export function createVoiceReceiver({
         counts.dropped++;
         return;
       }
-      deliver(userId, clip);
+      send(clip);
     }
 
     stream.on('data', onData);

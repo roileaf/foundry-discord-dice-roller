@@ -8,7 +8,7 @@ const U1 = '111111111111111111';
 const FRAME = Buffer.alloc(3840); // 20 ms of 48 kHz stereo s16
 const EndBehaviorType = { AfterSilence: 2 };
 
-function setup({ transcriber, isOptedOut = () => false } = {}) {
+function setup({ transcriber, isOptedOut = () => false, opts = {} } = {}) {
   const speaking = new EventEmitter();
   const streams = new Map();
   const subscribeCalls = [];
@@ -34,6 +34,7 @@ function setup({ transcriber, isOptedOut = () => false } = {}) {
     isOptedOut,
     nameOf: async (id) => `name-${id.slice(-2)}`,
     now: () => 1234,
+    ...opts,
   });
   const flush = () => new Promise((r) => setTimeout(r, 20));
   return { receiver, speaking, streams, subscribeCalls, lines, flush, deleted: () => deleted };
@@ -53,7 +54,7 @@ test('one clip becomes one line', async () => {
   await env.flush();
   assert.deepEqual(env.lines, [{ userId: U1, name: 'name-11', text: 'hello there', at: 1234 }]);
   assert.equal(env.subscribeCalls[0].options.end.behavior, EndBehaviorType.AfterSilence);
-  assert.equal(env.subscribeCalls[0].options.end.duration, 700);
+  assert.equal(env.subscribeCalls[0].options.end.duration, 500);
   assert.equal(env.deleted(), 1);
   assert.equal(env.receiver.stats().clips, 1);
 });
@@ -160,4 +161,21 @@ test('whitespace-only transcriptions produce no line', async () => {
   speak(env, U1, 50).end();
   await env.flush();
   assert.equal(env.lines.length, 0);
+});
+
+test('long speech is cut into rolling clips, in order, without ending the stream', async () => {
+  let n = 0;
+  const seen = [];
+  const env = setup({
+    transcriber: { transcribe: async (pcm) => (seen.push(pcm.length), `part ${++n}`) },
+    opts: { maxClipSeconds: 1 },
+  });
+  const s = speak(env, U1, 120); // 2.4 s of 20 ms frames
+  await env.flush();
+  assert.equal(s.destroyed, false);
+  assert.deepEqual(env.lines.map((l) => l.text), ['part 1', 'part 2']);
+  s.end();
+  await env.flush();
+  assert.deepEqual(env.lines.map((l) => l.text), ['part 1', 'part 2', 'part 3']);
+  assert.equal(env.subscribeCalls.length, 1);
 });
