@@ -123,3 +123,41 @@ test('stop destroys active streams and ignores later speech', async () => {
   assert.equal(env.lines.length, 0);
   assert.equal(env.speaking.listenerCount('start'), 0);
 });
+
+function deferredTranscriber() {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { transcriber: { transcribe: () => promise }, resolve };
+}
+
+test('a transcription in flight when the user opts out is dropped', async () => {
+  const optedOut = new Set();
+  const { transcriber, resolve } = deferredTranscriber();
+  const env = setup({ transcriber, isOptedOut: (id) => optedOut.has(id) });
+  speak(env, U1, 50).end();
+  await env.flush();
+  optedOut.add(U1);
+  env.receiver.unsubscribe(U1);
+  resolve('late words');
+  await env.flush();
+  assert.equal(env.lines.length, 0);
+  assert.equal(env.receiver.stats().dropped, 1);
+});
+
+test('a transcription in flight when stop() is called is dropped', async () => {
+  const { transcriber, resolve } = deferredTranscriber();
+  const env = setup({ transcriber });
+  speak(env, U1, 50).end();
+  await env.flush();
+  env.receiver.stop();
+  resolve('late words');
+  await env.flush();
+  assert.equal(env.lines.length, 0);
+});
+
+test('whitespace-only transcriptions produce no line', async () => {
+  const env = setup({ transcriber: { transcribe: async () => '  \n ' } });
+  speak(env, U1, 50).end();
+  await env.flush();
+  assert.equal(env.lines.length, 0);
+});

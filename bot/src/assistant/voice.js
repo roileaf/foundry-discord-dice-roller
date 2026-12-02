@@ -20,6 +20,7 @@ export function createVoiceReceiver({
 }) {
   const active = new Map(); // userId → { stream, discard }
   const counts = { clips: 0, dropped: 0, short: 0 };
+  let stopped = false;
   const warn = (err) => console.warn('[squire] assistant voice:', err?.message ?? 'error');
 
   async function deliver(userId, clip) {
@@ -31,7 +32,12 @@ export function createVoiceReceiver({
       }
       counts.clips++;
       const text = await transcriber.transcribe(pcm16k);
-      if (!text) return;
+      if (!text?.trim()) return;
+      // The user may have opted out, or listening stopped, while the transcription was in flight.
+      if (stopped || isOptedOut(userId)) {
+        counts.dropped++;
+        return;
+      }
       await onLine({ userId, name: await nameOf(userId), text, at: startedAt });
     } catch (err) {
       counts.dropped++;
@@ -108,6 +114,7 @@ export function createVoiceReceiver({
   return {
     unsubscribe,
     stop() {
+      stopped = true;
       connection.receiver.speaking.removeListener('start', onSpeaking);
       for (const userId of [...active.keys()]) unsubscribe(userId);
     },
