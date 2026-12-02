@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 Update the Foundry module **and** the bot, run `npm install` (the bot has a new package for drawing maps), then `npm run register` (new commands). Docker: rebuild the image.
 
