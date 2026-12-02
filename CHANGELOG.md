@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Update the Foundry module **and** the bot, then run `npm run register` (new command).
+
+- **`/search`** looks up compendium entries from Discord: type what you're looking for in the pop-up, pick from up to 25 matches, and read the entry (traits, level, price, range, the full text and its source). **Show in channel** posts it for everyone. Works with Foundry closed.
+- Foundry uploads the searchable compendiums to the bot: on world load when the system, a compendium's package or the choice changed, or with **Upload now**. GM-only text in descriptions is never uploaded.
+- New GM window **Game Settings → Discord Roller → Searchable compendiums** picks the compendiums. By default it's the game system's item compendiums, without effects, bestiaries and adventure content. New setting **Upload compendiums for /search** (on) turns the automatic upload off.
+
 ## 0.6.1
 
 Bot only: update your bot. No new commands, so `npm run register` isn't needed. The Foundry module is unchanged.

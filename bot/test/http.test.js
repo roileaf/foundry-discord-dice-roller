@@ -121,3 +121,55 @@ test('actions API: list pending for a world and ack with results', async () => {
   assert.equal(done[0].state, 'applied');
   assert.equal((await app.inject({ method: 'POST', url: '/api/actions/ack', payload: { results: [] }, headers: auth })).statusCode, 400);
 });
+
+// --- /search uploads ---
+import { createSearchStore } from '../src/search-store.js';
+
+async function withSearch() {
+  const search = await createSearchStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-http-s-')));
+  return { search, app: buildServer({ store, search, token: TOKEN, origin: ORIGIN }) };
+}
+
+for (const url of ['/api/search/part', '/api/search/finish']) {
+  test(`POST ${url} needs the token`, async () => {
+    const { app: a } = await withSearch();
+    assert.equal((await a.inject({ method: 'POST', url, payload: {} })).statusCode, 401);
+  });
+}
+
+test('search parts are stored cleaned, finish prunes and reports the count', async () => {
+  const { search, app: a } = await withSearch();
+  const big = { id: 'Compendium.pf2e.spells.Item.a', name: 'Fireball', pack: 'Spells', subtitle: 'Spell 3', traits: ['fire'], meta: [['Range', '500 feet']], text: 'x'.repeat(20_000), junk: { deep: 1 } };
+  let res = await a.inject({ method: 'POST', url: '/api/search/part', headers: auth, payload: { world: 'W', pack: 'pf2e.spells', part: 0, entries: [big, { name: 'no id' }] } });
+  assert.equal(res.statusCode, 200);
+  res = await a.inject({ method: 'POST', url: '/api/search/finish', headers: auth, payload: { world: 'W', packs: ['pf2e.spells'] } });
+  assert.deepEqual(res.json(), { ok: true, entries: 1, packs: 1 });
+  const stored = search.get('W', 'Compendium.pf2e.spells.Item.a');
+  assert.equal(stored.junk, undefined);
+  assert.ok(stored.text.length <= 6000);
+  assert.deepEqual(stored.meta, [['Range', '500 feet']]);
+});
+
+test('search uploads reject a bad body', async () => {
+  const { app: a } = await withSearch();
+  for (const payload of [{ pack: 'p', part: 0, entries: [] }, { world: 'W', part: 0, entries: [] }, { world: 'W', pack: 'p', part: -1, entries: [] }, { world: 'W', pack: 'p', part: 0 }]) {
+    assert.equal((await a.inject({ method: 'POST', url: '/api/search/part', headers: auth, payload })).statusCode, 400, JSON.stringify(payload));
+  }
+  assert.equal((await a.inject({ method: 'POST', url: '/api/search/finish', headers: auth, payload: { world: 'W' } })).statusCode, 400);
+});
+
+test('a search part may be bigger than a snapshot (up to 4 MB)', async () => {
+  const { app: a } = await withSearch();
+  const entries = Array.from({ length: 300 }, (_, n) => ({ id: `id${n}`, name: `N${n}`, text: 'y'.repeat(5000) }));
+  const res = await a.inject({ method: 'POST', url: '/api/search/part', headers: auth, payload: { world: 'W', pack: 'p', part: 0, entries } });
+  assert.equal(res.statusCode, 200);
+});
+
+test('disconnecting a world also forgets its search entries', async () => {
+  const { search, app: a } = await withSearch();
+  await store.setSnapshot(snap('W'));
+  await search.putPart('W', { pack: 'p', part: 0, entries: [{ id: 'x', name: 'X' }] });
+  await search.finish('W', ['p']);
+  await a.inject({ method: 'DELETE', url: '/api/snapshot/W', headers: auth });
+  assert.deepEqual(search.entries('W'), []);
+});

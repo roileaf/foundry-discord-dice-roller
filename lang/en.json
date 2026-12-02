@@ -1,10 +1,32 @@
 {
   "DISCORD_ROLLER": {
     "Settings": {
-      "AutoSync": { "Name": "Sync character stats to Discord", "Hint": "When a GM is online, send linked PCs' modifiers to the Discord bot automatically." },
-      "ImportRolls": { "Name": "Import Discord rolls into chat", "Hint": "When a GM is online, post rolls made in Discord into the Foundry chat log." },
-      "KingdomSync": { "Name": "Sync the Kingmaker kingdom to Discord", "Hint": "With PF2e Kingmaker Tools active, send the party's kingdom sheet to the Discord bot so players can run kingdom turns there." },
-      "Setup": { "Name": "Discord Roller setup", "Label": "Set up Discord", "Hint": "Bot address, token and which Discord user plays which PC." }
+      "AutoSync": {
+        "Name": "Sync character stats to Discord",
+        "Hint": "When a GM is online, send linked PCs' modifiers to the Discord bot automatically."
+      },
+      "ImportRolls": {
+        "Name": "Import Discord rolls into chat",
+        "Hint": "When a GM is online, post rolls made in Discord into the Foundry chat log."
+      },
+      "KingdomSync": {
+        "Name": "Sync the Kingmaker kingdom to Discord",
+        "Hint": "With PF2e Kingmaker Tools active, send the party's kingdom sheet to the Discord bot so players can run kingdom turns there."
+      },
+      "Setup": {
+        "Name": "Discord Roller setup",
+        "Label": "Set up Discord",
+        "Hint": "Bot address, token and which Discord user plays which PC."
+      },
+      "SearchSync": {
+        "Name": "Upload compendiums for /search",
+        "Hint": "When the game system or a searchable compendium changes, the GM's Foundry uploads the searchable compendiums to the bot so players can look them up with /search."
+      },
+      "Search": {
+        "Name": "Searchable compendiums",
+        "Label": "Choose compendiums",
+        "Hint": "Which item compendiums /search in Discord can read."
+      }
     },
     "Setup": {
       "Title": "Discord Roller setup",
@@ -45,6 +67,18 @@
     "Chat": {
       "Flavor": "🎲 Rolled in Discord · {date}",
       "Secret": "Secret"
+    },
+    "Search": {
+      "Title": "Searchable compendiums",
+      "Hint": "Players can read everything in the ticked compendiums with /search in Discord, so leave out adventure content you don't want spoiled. GM-only text in descriptions is never uploaded.",
+      "UploadNow": "Upload now",
+      "Save": "Save and upload",
+      "Uploading": "Discord Roller: uploading {packs} compendiums for /search…",
+      "Uploaded": "Discord Roller: {entries} entries are searchable in Discord.",
+      "Busy": "An upload is already running.",
+      "Progress": "Uploading {label} ({done} of {total} done)…",
+      "LastUpload": "Last upload: {entries} entries from {packs} compendiums, {time}",
+      "Never": "Not uploaded yet."
     }
   }
 }

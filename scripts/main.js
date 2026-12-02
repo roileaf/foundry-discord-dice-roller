@@ -1,14 +1,16 @@
 import { MODULE_ID, registerSettings, isPrimaryGM, migrateLegacySettings } from './settings.js';
 import { MappingApp } from './mapping-app.js';
+import { SearchApp } from './search-app.js';
+import { initSearchSync, uploadSearchIndex } from './search-sync.js';
 import { initAutoSync, syncNow } from './sync.js';
 import { initImporter, importRolls, initOutcomeForGMs } from './importer.js';
 import { buildSnapshot } from './snapshot.js';
 import { SUPPORTED_SYSTEMS } from './adapters/index.js';
 
 Hooks.once('init', () => {
-  registerSettings(MappingApp);
+  registerSettings(MappingApp, SearchApp);
   initOutcomeForGMs();
-  game.modules.get(MODULE_ID).api = { buildSnapshot, syncNow, importRolls, openSetup: () => new MappingApp().render(true) };
+  game.modules.get(MODULE_ID).api = { buildSnapshot, syncNow, importRolls, uploadSearchIndex, openSetup: () => new MappingApp().render(true) };
 });
 
 Hooks.once('ready', async () => {
@@ -19,4 +21,5 @@ Hooks.once('ready', async () => {
   await migrateLegacySettings();
   initAutoSync();
   initImporter();
+  initSearchSync();
 });

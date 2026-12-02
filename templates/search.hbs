@@ -1,0 +1,23 @@
+<div class="discord-roller-body">
+  <p class="hint">{{localize "DISCORD_ROLLER.Search.Hint"}}</p>
+  <div class="discord-roller-packs">
+    {{#each groups}}
+    <fieldset>
+      <legend>{{label}}</legend>
+      {{#each packs}}
+      <label class="discord-roller-pack">
+        <input type="checkbox" name="pack.{{id}}" {{#if checked}}checked{{/if}}>
+        {{label}}
+      </label>
+      {{/each}}
+    </fieldset>
+    {{/each}}
+  </div>
+
+  <p class="discord-roller-status">{{status}}</p>
+
+  <footer class="form-footer">
+    <button type="button" data-action="upload" {{#if running}}disabled{{/if}}><i class="fa-solid fa-upload"></i> {{localize "DISCORD_ROLLER.Search.UploadNow"}}</button>
+    <button type="submit" {{#if running}}disabled{{/if}}><i class="fa-solid fa-floppy-disk"></i> {{localize "DISCORD_ROLLER.Search.Save"}}</button>
+  </footer>
+</div>

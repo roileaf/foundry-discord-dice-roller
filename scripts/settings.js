@@ -9,7 +9,7 @@ export function isPrimaryGM() {
   return !!game.user?.isGM && !!game.users.activeGM?.isSelf;
 }
 
-export function registerSettings(MappingApp) {
+export function registerSettings(MappingApp, SearchApp) {
   // Bot connection: client scope so the token never lands in world data players can read.
   // Edited in the GM-only setup window, not the general settings list.
   game.settings.register(MODULE_ID, 'botUrl', { scope: 'client', config: false, type: String, default: '' });
@@ -47,6 +47,19 @@ export function registerSettings(MappingApp) {
     default: true,
   });
 
+  // /search: which compendiums the bot can read, and what was last uploaded.
+  game.settings.register(MODULE_ID, 'searchSync', {
+    name: 'DISCORD_ROLLER.Settings.SearchSync.Name',
+    hint: 'DISCORD_ROLLER.Settings.SearchSync.Hint',
+    scope: 'world',
+    config: true,
+    type: Boolean,
+    default: true,
+  });
+  game.settings.register(MODULE_ID, 'searchPacks', { scope: 'world', config: false, type: Object, default: { chosen: false, packs: [] } });
+  game.settings.register(MODULE_ID, 'searchSignature', { scope: 'world', config: false, type: String, default: '' });
+  game.settings.register(MODULE_ID, 'searchLast', { scope: 'world', config: false, type: Object, default: {} });
+
   game.settings.registerMenu(MODULE_ID, 'setup', {
     name: 'DISCORD_ROLLER.Settings.Setup.Name',
     label: 'DISCORD_ROLLER.Settings.Setup.Label',
@@ -55,6 +68,16 @@ export function registerSettings(MappingApp) {
     type: MappingApp,
     restricted: true,
   });
+  if (SearchApp) {
+    game.settings.registerMenu(MODULE_ID, 'search', {
+      name: 'DISCORD_ROLLER.Settings.Search.Name',
+      label: 'DISCORD_ROLLER.Settings.Search.Label',
+      hint: 'DISCORD_ROLLER.Settings.Search.Hint',
+      icon: 'fa-solid fa-magnifying-glass',
+      type: SearchApp,
+      restricted: true,
+    });
+  }
 }
 
 const parseStored = (raw) => {

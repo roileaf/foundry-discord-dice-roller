@@ -5,6 +5,7 @@ import { skillAction, actionEffect, defenseKey } from './skill-actions.js';
 import { publicRollEmbed, gmDmEmbed, gmButtons, revealText, targetLabel } from './embeds.js';
 import { createKingdomHandlers } from './kingdom-handlers.js';
 import { newDraft, formPayload, pickRolls, dcModal, readDcs, isFiltered, coveredByTarget, openKeys, measureOf } from './request-form.js';
+import { searchEntries, resultsPayload, searchModal, entryEmbed, SEARCH_MENU, SHARE_BUTTON } from './search.js';
 import { diceModal, targetModal, heroModal, modalValue, newRollDraft, rollFormPayload, rollMoreModal, readModifier, rollValues, targetable, newKingdomDraft, kingdomHubPayload, kingdomCheckPayload, kingdomMoreModal, kingdomValues } from './command-forms.js';
 
 export const EPHEMERAL = 64; // MessageFlags.Ephemeral
@@ -26,7 +27,10 @@ class UserError extends Error {}
 const button = (custom_id, label, style = 1, emoji) => ({ type: 2, style, label, custom_id, ...(emoji ? { emoji: { name: emoji } } : {}) });
 const row = (...buttons) => ({ type: 1, components: buttons });
 
-export function createHandlers({ store, gmIds, allowedChannels = null, rng = Math.random, client, log = console }) {
+const NO_SEARCH = "Nothing to search yet for this campaign. The GM uploads the compendiums from Foundry: **Game Settings → Discord Roller → Searchable compendiums**.";
+const SEARCH_GONE = "That entry isn't searchable anymore. Run /search again.";
+
+export function createHandlers({ store, search = null, gmIds, allowedChannels = null, rng = Math.random, client, log = console }) {
   const isGm = (id) => gmIds.has(id);
   const snapshotOf = (worldId) => (worldId ? store.getSnapshot(worldId) : null);
   /** A scene creature presented like an actor, so the GM can roll for it ("npc:<tokenId>"). */
@@ -969,6 +973,38 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     await i.update(renderCommandForm(draft));
   }
 
+  // --- /search: compendium entries the GM uploaded from Foundry ---
+
+  function searchableEntries(i) {
+    const entries = search?.entries(worldFor(i)) ?? [];
+    if (!entries.length) throw new UserError(NO_SEARCH);
+    return entries;
+  }
+
+  function searchEntry(i, id) {
+    const entry = search?.get(worldFor(i), id) ?? null;
+    if (!entry) throw new UserError(SEARCH_GONE);
+    return entry;
+  }
+
+  async function onSearchModal(i) {
+    const query = String(modalValue(i, 'query') ?? '').trim();
+    const matches = searchEntries(searchableEntries(i), query);
+    if (!matches.length) throw new UserError(`Nothing matches **${query.slice(0, 100)}**. Try fewer or different words.`);
+    await i.reply({ ...resultsPayload(query, matches, matches.length === 1 ? matches[0] : null), flags: EPHEMERAL });
+  }
+
+  async function onSearchPick(i) {
+    const query = String(i.customId).slice(SEARCH_MENU.length);
+    const picked = searchEntry(i, i.values?.[0]);
+    await i.update(resultsPayload(query, searchEntries(searchableEntries(i), query), picked));
+  }
+
+  async function onSearchShare(i) {
+    const entry = searchEntry(i, String(i.customId).slice(SHARE_BUTTON.length));
+    await i.reply({ embeds: [{ ...entryEmbed(entry), author: { name: `Shared by ${userName(i)}` } }], allowedMentions: { parse: [] } });
+  }
+
   /** /r, /target and /hero pop-ups were sent: run the command with their answers. */
   async function onCommandPopup(i, action) {
     if (action === 'fdice') {
@@ -1146,6 +1182,9 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
       if (!isGm(i.user.id)) fail('not-gm');
       await openRequestForm(i, worldFor(i));
     },
+
+    /** /search opens a pop-up; its text is looked up by onSearchModal. */
+    search: (i) => i.showModal(searchModal()),
 
     async link(i) {
       const worldId = worldFor(i, { optional: true });
@@ -1640,6 +1679,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
     onButton: (i) =>
       guard(i, async () => {
+        if (String(i.customId).startsWith(SHARE_BUTTON)) return onSearchShare(i);
         const [prefix, action, id, extra, extra2] = String(i.customId).split(':');
         if (prefix === 'dr' && action === 'f') return onCommandFormButton(i, Number(id), extra, extra2);
         if (prefix !== 'dr' || !buttonHandlers[action]) return;
@@ -1648,6 +1688,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
 
     onSelect: (i) =>
       guard(i, async () => {
+        if (String(i.customId).startsWith(SEARCH_MENU)) return onSearchPick(i);
         const [prefix, action, id, kind] = String(i.customId).split(':');
         if (prefix === 'dr' && action === 'area') return rollSaves(i, Number(id));
         if (prefix === 'dr' && action === 'tgt') return pickTarget(i, Number(id));
@@ -1661,6 +1702,7 @@ export function createHandlers({ store, gmIds, allowedChannels = null, rng = Mat
     onModal: (i) =>
       guard(i, async () => {
         const [prefix, action, id] = String(i.customId).split(':');
+        if (prefix === 'dr' && action === 'fsearch') return onSearchModal(i);
         if (prefix === 'dr' && action === 'rqfdc') return onFormModal(i, Number(id));
         if (prefix === 'dr' && action === 'fm') return onCommandFormModal(i, Number(id));
         if (prefix === 'dr' && ['fdice', 'ftarget', 'fhero'].includes(action)) return onCommandPopup(i, action);
