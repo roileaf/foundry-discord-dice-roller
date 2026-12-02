@@ -146,14 +146,14 @@ test('an arrow moves the player\'s own token, queues it for Foundry and counts t
   assert.deepEqual(at('tv'), [1, 2]);
   const p = i.calls.updates[0];
   assert.match(p.embeds[0].description, /\*\*Valeros\*\* moved 5 ft to \*\*B3\*\*/);
-  assert.match(p.embeds[0].description, /This turn: 5 ft of 25 ft Speed/);
+  assert.match(p.embeds[0].description, /This turn: 5 ft = 1 Stride \(1 action\), 20 ft left in it/);
   assert.deepEqual(moves().map((a) => [a.tokenId, a.x, a.y, a.sceneId]), [['tv', 100, 200, 's1']]);
   // PF2e diagonals: 5, then 10.
   await h.onButton(press('se', A));
   const third = press('se', A);
   await h.onButton(third);
   assert.match(third.calls.updates[0].embeds[0].description, /moved 10 ft/);
-  assert.match(third.calls.updates[0].embeds[0].description, /This turn: 20 ft/);
+  assert.match(third.calls.updates[0].embeds[0].description, /This turn: 20 ft = 1 Stride \(1 action\), 5 ft left/);
 });
 
 test('walls and creatures stop a step, privately', async () => {

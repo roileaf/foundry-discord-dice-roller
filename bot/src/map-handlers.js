@@ -2,6 +2,7 @@
 // the scene's diagonal rule respected). Moves are queued for Foundry, like damage.
 import { cellLabel, cellToXY, findPath, parseCell, stepMove, tokenCell, diagonalsIn, DIRECTIONS } from './map-geometry.js';
 import { renderMap } from './map-render.js';
+import { movementText } from './map-turn.js';
 
 const NO_MAP = 'No map yet for this campaign. The GM needs **Share scenes with Discord** on in Foundry, then opens the world.';
 const ERRORS = {
@@ -30,16 +31,12 @@ function ago(iso) {
   return `${Math.round(min / 1440)} days ago`;
 }
 
-/** "This turn: 30 ft of 25 ft Speed (2 Strides)". */
+/** The streak's movement in the system's terms: "This turn: 30 ft = 2 Strides (2 actions), 20 ft left in this Stride." */
 function turnText(map, system) {
   const s = map.streak;
   const t = map.tokens?.find((tok) => tok.tokenId === s?.tokenId);
   if (!s || !t) return '';
-  const speed = t.speed;
-  if (!speed) return `This turn: ${s.feet} ft.`;
-  const strides = Math.ceil(s.feet / speed);
-  const extra = s.feet > speed ? (PF2E.has(system) ? ` (${strides} Strides)` : ' (over Speed)') : '';
-  return `This turn: ${s.feet} ft of ${speed} ft Speed${extra}.`;
+  return movementText(system, { feet: s.feet, speed: t.speed, grid: map.grid });
 }
 
 const kindOf = (t) => (t.pc ? 'Player character' : t.disposition === -1 ? 'Hostile' : t.disposition === 1 ? 'Friendly' : 'Neutral');
@@ -299,7 +296,8 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
       view.picks[i.user.id] = token.tokenId;
       await editPublic(i, publicId, await payload(worldId, map, view, { focus: token.tokenId }));
       const shown = gmMenu ? gmPanel(map, maps.list(worldId), publicId, token.tokenId) : playerPanel(map, ownedTokens(i, worldId, map), publicId, token.tokenId);
-      return i.update({ ...shown, content: `The arrows now move **${gmMenu ? token.gmName || token.name : token.name}**.` });
+      const turn = map.streak?.tokenId === token.tokenId ? ` ${turnText(map, snapshotOf(worldId)?.system)}` : '';
+      return i.update({ ...shown, content: `The arrows now move **${gmMenu ? token.gmName || token.name : token.name}**.${turn}` });
     },
   };
 }

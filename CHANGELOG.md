@@ -6,6 +6,12 @@ Update the Foundry module and the bot.
 
 - **`/map` can switch scenes:** the GM's **Switch scene** menu (under **👤 Token…**) lists the active scene and the scenes in Foundry's navigation bar. Picking one shows it in Discord at once, and Foundry makes it the active scene when the GM opens the world.
 - **`/map` token menus are private:** **👤 Token…** opens a menu only you see. The GM's lists every token by its real name (a masked creature says what players see, e.g. "Creature"). A player's lists only the tokens they own in Foundry (their character, a familiar, a companion), and the arrows move only those. The map and the channel keep showing the names players may see.
+- **`/map` counts the turn in each system's terms** and says what's left:
+  - PF2e / SF2e: Strides and actions, e.g. "30 ft = 2 Strides (2 actions), 20 ft left in this Stride";
+  - D&D 5e: Speed, then the Dash action ("45 ft: needs the Dash action, 15 ft left");
+  - Draw Steel: squares for the move action, then the main action used to move;
+  - Daggerheart: range bands: within Close range (6 squares) is part of an action, beyond it may need an Agility Roll;
+  - other systems: against Speed when the token has one.
 - The setting is now **Share scenes with Discord**: it sends the navigation-bar scenes too (backgrounds only when they change). Activating a scene in Foundry still switches `/map`. It also sends each token's real name (used only in the GM's private menu) and which linked players own it; changing an actor's ownership re-syncs.
 
 ## 0.7.0
