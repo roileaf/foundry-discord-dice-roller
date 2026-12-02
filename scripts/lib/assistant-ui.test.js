@@ -69,6 +69,20 @@ test('answerBlocks does not treat a long sentence with a colon as a label', () =
   assert.deepEqual(kinds(b.parts), ['text:He says that the reason he came here today is simple: money.']);
 });
 
+test('answerBlocks makes a short line ending with a colon a heading', () => {
+  const blocks = answerBlocks('אם השחקנים שואלים למה הוא מתעניין:\nהוא מתקדם צעד ״לא לגעת.״\n\nIf they press:   \nHe flinches.');
+  assert.deepEqual(blocks.map((b) => b.type), ['h', 'p', 'h', 'p']);
+  assert.equal(blocks[0].text, 'אם השחקנים שואלים למה הוא מתעניין');
+  assert.equal(blocks[2].text, 'If they press');
+});
+
+test('answerBlocks keeps long colon lines, spoken lines and list items out of headings', () => {
+  const long = `${'word '.repeat(30)}and then:`;
+  assert.equal(answerBlocks(long)[0].type, 'p');
+  assert.equal(answerBlocks('״מה אתם רוצים:״')[0].type, 'p');
+  assert.equal(answerBlocks('- On the table:')[0].type, 'list');
+});
+
 test('textDir follows the first strong letter', () => {
   assert.equal(textDir('(מתעטש) hello'), 'rtl');
   assert.equal(textDir('- "Fine." שלום'), 'ltr');

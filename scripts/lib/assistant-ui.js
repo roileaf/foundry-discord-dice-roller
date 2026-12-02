@@ -41,6 +41,7 @@ export function textDir(text) {
   return m && /[֐-ࣿ]/.test(m[0]) ? 'rtl' : 'ltr';
 }
 
+const HEADING_MAX = 100;
 const LIST_RE =/^\s*(?:[-*•]|\d+[.)])\s+/;
 const LABEL_RE = /^([^:"“”״„()]{1,40}):\s+/;
 const QUOTE_OPEN = '"“„״';
@@ -95,6 +96,12 @@ export function answerBlocks(text) {
       continue;
     }
     list = null;
+    const line = raw.trim().replace(/\*\*/g, '');
+    // A short line ending with a colon is a branch heading ("If they press:"), unless it is speech.
+    if (line.length <= HEADING_MAX && /[:：]$/.test(line) && !/["“״]/.test(line)) {
+      blocks.push({ type: 'h', text: line.replace(/\s*[:：]$/, '') });
+      continue;
+    }
     blocks.push({ type: 'p', parts: lineParts(raw) });
   }
   return blocks;

@@ -25,6 +25,13 @@ function paintAnswer(el, text) {
   };
   const nodes = answerBlocks(text).map((b) => {
     if (b.type === 'p') return line('p', b.parts);
+    if (b.type === 'h') {
+      const h = document.createElement('h4');
+      h.className = 'squire-branch';
+      h.dir = 'auto';
+      h.textContent = b.text;
+      return h;
+    }
     const ul = document.createElement('ul');
     // dir="auto" on the list would skip its items (they carry their own dir), so take the first item's direction
     ul.dir = textDir(b.items[0]?.map((p) => p.text).join('') ?? '');
