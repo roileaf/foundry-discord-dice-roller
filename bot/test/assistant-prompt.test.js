@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SYSTEM_PROMPT, SUMMARY_SYSTEM_PROMPT, QUICK, buildPrompt, summaryPrompt } from '../src/assistant/prompt.js';
+import { SYSTEM_PROMPT, SUMMARY_SYSTEM_PROMPT, QUICK, buildPrompt, summaryPrompt, answerLanguage } from '../src/assistant/prompt.js';
 
 const context = {
   world: { title: 'Kingmaker', system: 'pf2e' },
@@ -147,4 +147,23 @@ test('system prompt makes the moment the topic and the rest background', () => {
 test('the whole answer, stage directions included, is in one language', () => {
   assert.match(SYSTEM_PROMPT, /stage directions and labels included/);
   assert.match(QUICK.npc, /stage direction in parentheses, in the same language as the lines/);
+});
+
+test('answerLanguage follows the typed question, else the table talk', () => {
+  assert.equal(answerLanguage({ question: 'איך בוקן צריך להתייחס לשרשרת?' }), 'Hebrew');
+  assert.equal(answerLanguage({ question: 'What does Bokken want?' }), 'English');
+  assert.equal(answerLanguage({ question: '', transcript: '[10:00:00] Roi: טוב, נכנסים לבקתה', now: '[10:01:00] Oded: מה זה?' }), 'Hebrew');
+  assert.equal(answerLanguage({ question: '', transcript: '', now: '' }), null);
+});
+
+test('buildPrompt ends with an explicit answer-language line', () => {
+  const p = buildPrompt({ question: 'איך בוקן מגיב?', transcript: '', now: '' });
+  assert.match(p.volatile, /Write your entire answer in Hebrew\.$/);
+  const q = buildPrompt({ quick: 'npc', target: 'Bokken', transcript: '', now: '[10:00:00] Roi: שלום לך' });
+  assert.match(q.volatile, /Write your entire answer in Hebrew\.$/);
+});
+
+test('summary is told to write in the table talk language', () => {
+  const p = summaryPrompt('[10:00:00] Roi - DM: נכנסים לבקתה של בוקן');
+  assert.match(p.volatile, /Write your entire answer in Hebrew\.$/);
 });
