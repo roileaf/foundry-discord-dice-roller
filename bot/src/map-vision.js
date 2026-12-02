@@ -115,12 +115,15 @@ export function partyVision(map) {
   const globalLit = !!map.vision.lit;
 
   // Light and darkness sources: lamps and what tokens carry.
+  // Scenes stored by older versions have lights in another shape: anything without a position and radius is skipped.
+  const fine = (...v) => v.every(Number.isFinite);
   const sources = [];
   for (const l of map.lights ?? []) {
+    if (!fine(l?.x, l?.y, l?.dim) || !(l.dim > 0)) continue;
     sources.push({ x: l.x, y: l.y, dim: l.dim, bright: l.bright ?? 0, angle: l.angle ?? 360, rotation: l.rotation ?? 0, color: l.color ?? null, negative: !!l.negative, poly: l.walls === false ? null : visibilityPolygon(l.x, l.y, lightWalls, l.dim, rect) });
   }
   for (const t of map.tokens ?? []) {
-    if (!t.light) continue;
+    if (!fine(t.light?.dim) || !(t.light.dim > 0)) continue;
     const b = body(map, t);
     const dim = t.light.dim + b.ext;
     sources.push({ x: b.x, y: b.y, dim, bright: t.light.bright ? t.light.bright + b.ext : 0, angle: t.light.angle ?? 360, rotation: t.rotation ?? 0, color: t.light.color ?? null, negative: false, poly: visibilityPolygon(b.x, b.y, lightWalls, dim, rect) });

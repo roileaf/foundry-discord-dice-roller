@@ -113,3 +113,11 @@ test('explored areas build up as an image over the map area', async () => {
   assert.ok((await shade(first, 650, 150)) < 128, 'behind the wall');
   assert.ok((await shade(both, 650, 150)) > 128 && (await shade(both, 150, 150)) > 128, 'kept and added');
 });
+
+test('a scene stored by an older version (lights without a radius, a token light as a number) still draws', async () => {
+  const dark = { enabled: true, fog: true, lit: false, darkness: 1 };
+  const old = map({ vision: dark, lights: [{ x: 250, y: 250, r: 300 }], tokens: [pc(1, 1, { light: 400 })] });
+  const v = partyVision(old);
+  assert.equal(v.lights.length, 0);
+  assert.ok(Buffer.isBuffer(await mergeExplored(old, v, null)));
+});
