@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QUICK_HINTS, quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine, campaignVocabulary } from './assistant-ui.js';
+import { QUICK_HINTS, quickQuery, quickRequest,statusKey, answerBlocks, textDir, formatUsage, sourcesLine, campaignVocabulary } from './assistant-ui.js';
 
 test('quickQuery searches for the NPC, actor, scene and template words, not the key', () => {
   const q = quickQuery({ quick: 'npc', target: 'Old Bokken', actorName: 'Bokken', sceneName: 'Oleg\'s Trading Post' });
@@ -81,6 +81,25 @@ test('answerBlocks keeps long colon lines, spoken lines and list items out of he
   assert.equal(answerBlocks(long)[0].type, 'p');
   assert.equal(answerBlocks('״מה אתם רוצים:״')[0].type, 'p');
   assert.equal(answerBlocks('- On the table:')[0].type, 'list');
+});
+
+test('answerBlocks only makes condition lines headings, not narration before speech', () => {
+  const blocks = answerBlocks('אחרי רגע הוא ממלמל, יותר לעצמו:\n\nהוא מוסיף בשקט:\n\nHe adds quietly:\n\nכשהם מאיימים עליו:\n\nWhen they threaten him:');
+  assert.deepEqual(blocks.map((b) => b.type), ['p', 'p', 'p', 'h', 'h']);
+});
+
+test('quickRequest sends the typed text with a preset button', () => {
+  const token = { name: 'Bokken', actorName: 'Bokken the Alchemist' };
+  assert.deepEqual(quickRequest({ quick: 'npc', typed: '  סלדר לובש את השרשרת ', token }), {
+    quick: 'npc', question: 'סלדר לובש את השרשרת', target: 'Bokken', actorName: 'Bokken the Alchemist',
+  });
+  assert.deepEqual(quickRequest({ quick: 'here', typed: 'they enter the hut' }), { quick: 'here', question: 'they enter the hut' });
+  assert.deepEqual(quickRequest({ quick: 'next' }), { quick: 'next', question: '' });
+});
+
+test('quickRequest needs a token for the NPC button and a known preset', () => {
+  assert.deepEqual(quickRequest({ quick: 'npc', typed: 'x' }), { error: 'NoToken' });
+  assert.equal(quickRequest({ quick: 'bogus', typed: 'x' }), null);
 });
 
 test('textDir follows the first strong letter', () => {

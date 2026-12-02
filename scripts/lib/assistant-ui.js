@@ -23,6 +23,20 @@ export function quickQuery({ question = '', quick, target, actorName, sceneName 
     .join(' ');
 }
 
+const QUICK_KEYS = ['npc', 'here', 'next', 'name'];
+
+/**
+ * What a preset button sends: the preset, the text typed in the box (as extra detail) and,
+ * for the NPC button, the selected token. Null for an unknown preset; { error } without a token.
+ */
+export function quickRequest({ quick, typed = '', token } = {}) {
+  if (!QUICK_KEYS.includes(quick)) return null;
+  const request = { quick, question: String(typed ?? '').trim() };
+  if (quick !== 'npc') return request;
+  if (!token?.name) return { error: 'NoToken' };
+  return { ...request, target: token.name, actorName: token.actorName };
+}
+
 /** A key for what the status bar shows; re-render only when it changes. */
 export function statusKey({ status, error, channels, channel } = {}) {
   return JSON.stringify([
@@ -42,6 +56,8 @@ export function textDir(text) {
 }
 
 const HEADING_MAX = 100;
+// Branch headings open with a condition ("If they press:"); narration before speech ("He adds quietly:") does not.
+const CONDITION_RE = /^(?:if|when|once|should|אם|כאשר|כש|במקרה)/i;
 const LIST_RE =/^\s*(?:[-*•]|\d+[.)])\s+/;
 const LABEL_RE = /^([^:"“”״„()]{1,40}):\s+/;
 const QUOTE_OPEN = '"“„״';
@@ -98,7 +114,7 @@ export function answerBlocks(text) {
     list = null;
     const line = raw.trim().replace(/\*\*/g, '');
     // A short line ending with a colon is a branch heading ("If they press:"), unless it is speech.
-    if (line.length <= HEADING_MAX && /[:：]$/.test(line) && !/["“״]/.test(line)) {
+    if (line.length <= HEADING_MAX && /[:：]$/.test(line) && CONDITION_RE.test(line) && !/["“״]/.test(line)) {
       blocks.push({ type: 'h', text: line.replace(/\s*[:：]$/, '') });
       continue;
     }

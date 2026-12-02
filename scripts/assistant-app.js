@@ -1,7 +1,7 @@
 import { MODULE_ID, getSetting, setSetting } from './settings.js';
 import { botRequest, botStream, notifyOnce } from './api.js';
 import { appendToNotes, gatherContext } from './assistant-gather.js';
-import { quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine, campaignVocabulary } from './lib/assistant-ui.js';
+import { quickQuery, quickRequest, statusKey, answerBlocks, textDir, formatUsage, sourcesLine, campaignVocabulary } from './lib/assistant-ui.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -337,17 +337,16 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static async #onQuick(event, target) {
-    const quick = target.dataset.quick;
-    if (!['npc', 'here', 'next', 'name'].includes(quick)) return;
-    let name;
-    let actorName;
-    if (quick === 'npc') {
-      const token = canvas?.tokens?.controlled?.[0];
-      name = token?.document?.name ?? token?.name;
-      actorName = token?.actor?.name;
-      if (!name) return ui.notifications.warn(t('NoToken'));
-    }
-    await this.#ask({ quick, target: name, actorName });
+    const selected = canvas?.tokens?.controlled?.[0];
+    const request = quickRequest({
+      quick: target.dataset.quick,
+      // What's typed in the box goes along as extra detail ("Celdar is wearing the chain").
+      typed: this.element.querySelector('textarea[name="question"]')?.value ?? '',
+      token: selected && { name: selected.document?.name ?? selected.name, actorName: selected.actor?.name },
+    });
+    if (!request) return;
+    if (request.error) return ui.notifications.warn(t(request.error));
+    await this.#ask(request);
   }
 
   static #onDepth() {
