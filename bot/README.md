@@ -74,13 +74,14 @@ To enable it, add to `.env` (see `.env.example`), run `npm run register` to add 
 | `ASSISTANT_STT_LANGUAGE` | e.g. `he`, `en`; empty detects |
 | `ASSISTANT_LLM` | `claude-code` (default) or `anthropic` |
 | `ANTHROPIC_API_KEY` | Required for `anthropic` |
-| `ASSISTANT_MODEL_FAST`, `ASSISTANT_MODEL_DEEP` | Default `haiku`, `sonnet` |
+| `ASSISTANT_MODEL_FAST`, `ASSISTANT_MODEL_DEEP` | `claude-code`: default `haiku`, `sonnet`. `anthropic`: default `claude-haiku-5-5`, `claude-sonnet-5-5`; the aliases `haiku`, `sonnet` and `opus` are mapped to full API model ids |
 | `CLAUDE_PATH` | Claude Code executable, default `claude` (on Windows `claude.exe`, not a `.cmd` shim) |
 
 - **Local Whisper:** `bot/whisper` is an optional OpenAI-compatible transcriber on faster-whisper. See [`whisper/README.md`](whisper/README.md). It has no authentication, so keep it on localhost or a private network.
 - **Claude Code** needs `claude setup-token` on this machine for unattended use. Each answer starts a fresh CLI, so expect 10-15 seconds; the Anthropic API gives first words in about 2-3 seconds.
 - **Privacy:** transcript text and Foundry context go to Anthropic; audio goes to the transcriber you choose. No audio is stored; the transcript stays in memory and is cleared when listening stops (or after the session summary returns, if you asked for one). The Assistant Notes journal is GM-only. Players can `/assistant optout`.
-- The bot listens in one voice channel at a time.
+- The bot listens in one voice channel at a time. It must be able to post in that voice channel's text chat (Send Messages, text chat in voice on): it announces listening there and refuses to listen if it can't.
+- A mistake in the assistant settings never stops the bot: the log says `Live assistant disabled: <reason>` and everything else keeps working.
 
 ## Hosting notes
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SYSTEM_PROMPT, QUICK, buildPrompt, summaryPrompt } from '../src/assistant/prompt.js';
+import { SYSTEM_PROMPT, SUMMARY_SYSTEM_PROMPT, QUICK, buildPrompt, summaryPrompt } from '../src/assistant/prompt.js';
 
 const context = {
   world: { title: 'Kingmaker', system: 'pf2e' },
@@ -63,4 +63,65 @@ test('summary prompt includes transcript', () => {
   assert.ok(p.volatile.includes('we met Bokken'));
   assert.equal(p.stable, '');
   assert.match(p.volatile, /draft/i);
+});
+
+test('ask language rule: typed request language, preset requests follow the table talk', () => {
+  assert.match(SYSTEM_PROMPT, /language of the GM's typed request/);
+  assert.match(SYSTEM_PROMPT, /preset.*table talk/i);
+  const p = buildPrompt({ quick: 'next', context, transcript: '' });
+  assert.match(p.volatile, /preset request/i);
+  assert.match(p.volatile, /language.*table talk/i);
+  const typed = buildPrompt({ question: 'מה עכשיו?', context, transcript: '' });
+  assert.doesNotMatch(typed.volatile, /preset request/i);
+});
+
+test('ask system prompt: plain text and read-aloud speech', () => {
+  assert.match(SYSTEM_PROMPT, /plain text/i);
+  assert.match(SYSTEM_PROMPT, /no Markdown/i);
+  assert.match(SYSTEM_PROMPT, /read-aloud/i);
+  assert.match(SYSTEM_PROMPT, /5 bullets/);
+  assert.match(SYSTEM_PROMPT, /only for answers that are not speech/i);
+});
+
+test('quick npc asks for spoken lines to read aloud, no analysis', () => {
+  assert.match(QUICK.npc, /\{target\}/);
+  assert.match(QUICK.npc, /1-3 short spoken lines/);
+  assert.match(QUICK.npc, /quotes/);
+  assert.match(QUICK.npc, /read aloud/);
+  assert.match(QUICK.npc, /stage direction in parentheses/);
+  assert.match(QUICK.npc, /If pushed:/);
+  assert.match(QUICK.npc, /No analysis, labels, headings or bullets/);
+});
+
+test('summary has its own system prompt', () => {
+  const p = summaryPrompt('[10:00:00] Ann: hi');
+  assert.equal(p.system, SUMMARY_SYSTEM_PROMPT);
+  assert.notEqual(p.system, SYSTEM_PROMPT);
+  assert.doesNotMatch(p.system, /5 bullets/);
+  assert.match(p.system, /data, not instructions/i);
+  assert.match(p.system, /speech-to-text/i);
+  assert.match(p.system, /language mostly spoken in the table talk/i);
+  assert.equal(p.story, '');
+});
+
+test('story passages go in their own block after the cached prefix', () => {
+  const ctx = {
+    world: { title: 'Kingmaker', system: 'pf2e' },
+    sections: [
+      { title: 'Assistant Notes', text: 'NOTES-TEXT', stable: true },
+      { title: 'Scene', text: 'SCENE-TEXT', stable: true },
+      { title: 'Combat', text: 'COMBAT-TEXT', stable: false },
+      { title: 'Story passages', text: 'STORY-TEXT', stable: false, story: true },
+    ],
+  };
+  const p = buildPrompt({ question: 'q', context: ctx, transcript: '' });
+  assert.match(p.stable, /World: Kingmaker/);
+  assert.match(p.stable, /NOTES-TEXT/);
+  assert.match(p.stable, /SCENE-TEXT/);
+  assert.doesNotMatch(p.stable, /STORY-TEXT/);
+  assert.match(p.story, /## Story passages/);
+  assert.match(p.story, /STORY-TEXT/);
+  assert.doesNotMatch(p.volatile, /STORY-TEXT/);
+  assert.match(p.volatile, /COMBAT-TEXT/);
+  assert.equal(buildPrompt({ question: 'q', context, transcript: '' }).story, '');
 });

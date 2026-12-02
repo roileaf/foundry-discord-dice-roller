@@ -45,3 +45,28 @@ test('commandsFor adds /assistant only when on', () => {
   assert.equal(on.at(-1).name, 'assistant');
   assert.deepEqual(on.at(-1).options.map((o) => o.name), ['optout', 'optin']);
 });
+
+test('assistant config: anthropic defaults to API model ids', () => {
+  const c = loadAssistantConfig({ ASSISTANT: 'on', ASSISTANT_LLM: 'anthropic', ANTHROPIC_API_KEY: 'k' });
+  assert.equal(c.llm.fast, 'claude-haiku-5-5');
+  assert.equal(c.llm.deep, 'claude-sonnet-5-5');
+});
+
+test('assistant config: anthropic maps CLI aliases to API model ids', () => {
+  const base = { ASSISTANT: 'on', ASSISTANT_LLM: 'anthropic', ANTHROPIC_API_KEY: 'k' };
+  const c = loadAssistantConfig({ ...base, ASSISTANT_MODEL_FAST: 'sonnet', ASSISTANT_MODEL_DEEP: 'opus' });
+  assert.equal(c.llm.fast, 'claude-sonnet-5-5');
+  assert.equal(c.llm.deep, 'claude-opus-5-5');
+  assert.equal(loadAssistantConfig({ ...base, ASSISTANT_MODEL_FAST: 'haiku' }).llm.fast, 'claude-haiku-5-5');
+  assert.equal(loadAssistantConfig({ ...base, ASSISTANT_MODEL_FAST: 'claude-x-1' }).llm.fast, 'claude-x-1');
+});
+
+test('assistant config: claude-code keeps aliases', () => {
+  const c = loadAssistantConfig({ ASSISTANT: 'on', ASSISTANT_MODEL_FAST: 'opus' });
+  assert.equal(c.llm.fast, 'opus');
+  assert.equal(c.llm.deep, 'sonnet');
+});
+
+test('assistant config: malformed STT url throws', () => {
+  assert.throws(() => loadAssistantConfig({ ASSISTANT: 'on', ASSISTANT_STT_URL: 'not a url' }), /ASSISTANT_STT_URL/);
+});

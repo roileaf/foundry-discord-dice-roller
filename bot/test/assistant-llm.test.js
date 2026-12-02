@@ -150,7 +150,7 @@ test('anthropic streams SSE and sends cache_control', async () => {
   assert.equal(seen.init.headers['anthropic-version'], '2023-06-01');
   const body = JSON.parse(seen.init.body);
   assert.equal(body.stream, true);
-  assert.equal(body.max_tokens, 1024);
+  assert.equal(body.max_tokens, 4096);
   assert.equal(body.model, 'claude-sonnet-4-5');
   assert.equal(body.system[0].text, 'SYS');
   assert.equal(body.system[1].text, 'STABLE');
@@ -202,4 +202,60 @@ test('anthropic health needs a key and makes no request', async () => {
   const fetch = async () => { throw new Error('no network'); };
   assert.equal((await createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch }).health()).ok, true);
   assert.equal((await createLlm({ provider: 'anthropic', apiKey: '' }, { fetch }).health()).ok, false);
+});
+
+test('anthropic puts story passages after the cache breakpoint', async () => {
+  let body;
+  const fakeFetch = async (_url, init) => { body = JSON.parse(init.body); return sseResponse([]); };
+  const llm = createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch: fakeFetch });
+  await collect(llm.ask({ ...prompt, story: 'STORY' }));
+  assert.deepEqual(body.system.map((b) => b.text), ['SYS', 'STABLE', 'STORY']);
+  assert.equal(body.system[0].cache_control, undefined);
+  assert.equal(body.system[1].cache_control.type, 'ephemeral');
+  assert.equal(body.system[2].cache_control, undefined);
+  // no stable block: story still comes last, nothing cached
+  await collect(llm.ask({ ...prompt, stable: '', story: 'STORY' }));
+  assert.deepEqual(body.system.map((b) => b.text), ['SYS', 'STORY']);
+  assert.ok(body.system.every((b) => !b.cache_control));
+});
+
+test('anthropic passes maxTokens through', async () => {
+  let body;
+  const fakeFetch = async (_url, init) => { body = JSON.parse(init.body); return sseResponse([]); };
+  const llm = createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch: fakeFetch });
+  await collect(llm.ask({ ...prompt, maxTokens: 8192 }));
+  assert.equal(body.max_tokens, 8192);
+});
+
+test('anthropic 404 names the model and the env vars', async () => {
+  const llm = createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch: async () => new Response('{"type":"error","error":{"type":"not_found_error"}}', { status: 404 }) });
+  await assert.rejects(collect(llm.ask({ ...prompt, model: 'haiku' })), (e) => {
+    assert.ok(e instanceof AssistantError);
+    assert.equal(e.status, 503);
+    assert.match(e.message, /model "haiku" not found/i);
+    assert.match(e.message, /ASSISTANT_MODEL_FAST/);
+    assert.match(e.message, /ASSISTANT_MODEL_DEEP/);
+    return true;
+  });
+});
+
+test('claude-code sends the story block on stdin between stable and volatile', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-claude-'));
+  process.env.FAKE_ARGV_FILE = path.join(dir, 'argv.json');
+  try {
+    await collect(cliLlm('deltas').ask({ ...prompt, story: 'STORY' }));
+    assert.equal(JSON.parse(readFileSync(process.env.FAKE_ARGV_FILE, 'utf8')).stdin, 'STABLE\n\nSTORY\n\nVOLATILE');
+  } finally {
+    delete process.env.FAKE_ARGV_FILE;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a prompt-too-long failure is not reported as a sign-in problem', async () => {
+  await assert.rejects(collect(cliLlm('too-long').ask(prompt)), (e) => {
+    assert.ok(e instanceof AssistantError);
+    assert.equal(e.status, 502);
+    assert.doesNotMatch(e.message, /setup-token/);
+    return true;
+  });
 });

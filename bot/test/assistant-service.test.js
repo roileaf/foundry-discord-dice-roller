@@ -303,18 +303,91 @@ test('disconnect that recovers keeps listening', async () => {
   assert.equal(assistant.status('w1').listening, true);
 });
 
-test('a failing channel.send never breaks listen', async () => {
-  const { assistant, channel } = setup();
-  channel.send = async () => {
-    throw new Error('no perms');
-  };
+const quiet = async (fn) => {
+  const warns = [];
   const warn = console.warn;
-  console.warn = () => {};
+  console.warn = (...a) => warns.push(a.join(' '));
   try {
-    assert.equal((await assistant.listen(listenArgs())).ok, true);
+    await fn();
   } finally {
     console.warn = warn;
   }
+  return warns;
+};
+
+test('listen aborts with 403 when the consent notice cannot be posted', async () => {
+  const { assistant, channel, connections, presence, transcript } = setup();
+  channel.send = async () => {
+    throw new Error('Missing Permissions');
+  };
+  await quiet(async () => {
+    await assert.rejects(assistant.listen(listenArgs()), (e) => {
+      assert.ok(e instanceof AssistantError);
+      assert.equal(e.status, 403);
+      assert.match(e.message, /must be able to post in this voice channel's chat/);
+      assert.match(e.message, /announce/);
+      return true;
+    });
+  });
+  assert.equal(connections[0].destroyed, true);
+  assert.equal(assistant.status('w1').listening, false);
+  assert.deepEqual(presence, []);
+  // the slot is free again: another world can listen
+  channel.send = async () => {};
+  assert.equal((await assistant.listen(listenArgs({ world: 'w2', worldTitle: 'Other' }))).ok, true);
+  assert.equal(transcript.lines('w1').length, 0);
+});
+
+test('a failing late-joiner notice is only logged', async () => {
+  const { assistant, channel } = setup();
+  await assistant.listen(listenArgs());
+  channel.send = async () => {
+    throw new Error('Missing Permissions');
+  };
+  const warns = await quiet(() =>
+    assistant.onVoiceStateUpdate({ channelId: null }, { channelId: VC, member: { id: U2, user: { bot: false } } }),
+  );
+  assert.equal(warns.length, 1);
+  assert.equal(assistant.status('w1').listening, true);
+});
+
+test('a synchronous throw after the claim frees the slot', async () => {
+  const { assistant, voice } = setup();
+  const join = voice.joinVoiceChannel;
+  voice.joinVoiceChannel = () => {
+    throw new Error('adapter broke');
+  };
+  await quiet(async () => {
+    await assert.rejects(assistant.listen(listenArgs()), /adapter broke/);
+  });
+  voice.joinVoiceChannel = join;
+  assert.equal((await assistant.listen(listenArgs({ world: 'w2', worldTitle: 'Other' }))).ok, true);
+});
+
+test('stop before the connection exists logs nothing', async () => {
+  const { assistant, channel } = setup();
+  let release;
+  const gateFetch = new Promise((r) => (release = r));
+  channel.guild.channels.fetch = async () => {
+    await gateFetch;
+    return null;
+  };
+  let pending;
+  const warns = await quiet(async () => {
+    pending = assistant.listen(listenArgs({ channelId: '555555555555555555' }));
+    await new Promise((r) => setImmediate(r));
+    await assistant.stop('w1');
+  });
+  release();
+  await assert.rejects(pending, (e) => e.status === 409);
+  assert.deepEqual(warns, []);
+});
+
+test('summary asks for a larger output budget', async () => {
+  const { assistant, transcript, prompts } = setup();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'a', at: Date.now() });
+  await assistant.summary('w1');
+  assert.equal(prompts[0].maxTokens, 8192);
 });
 
 test('overlapping listen calls: second world is refused while the first is joining', async () => {

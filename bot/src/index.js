@@ -5,7 +5,7 @@ import { createSearchStore } from './search-store.js';
 import { createMapStore } from './map-store.js';
 import { buildServer } from './http.js';
 import { createHandlers } from './handlers.js';
-import { loadAssistantConfig } from './assistant/config.js';
+import { readAssistantConfig, startAssistant } from './assistant/startup.js';
 
 if (insideFoundryModule(process.cwd()) && process.env.ALLOW_INSIDE_FOUNDRY !== '1') {
   console.error(
@@ -22,19 +22,14 @@ const store = await createStore(config.dataDir);
 const search = await createSearchStore(config.dataDir);
 const maps = await createMapStore(config.dataDir);
 
-const acfg = loadAssistantConfig(process.env);
+// A broken assistant config only disables the assistant (and its voice intent); the bot still starts.
+const acfg = readAssistantConfig(process.env);
 const intents = [GatewayIntentBits.Guilds];
 if (acfg.enabled) intents.push(GatewayIntentBits.GuildVoiceStates);
 const client = new Client({ intents });
 const handlers = createHandlers({ store, search, maps, gmIds: config.gmIds, allowedChannels: config.allowedChannels, client });
 
-let assistant = null;
-if (acfg.enabled) {
-  // Imported only when on, so the voice libraries never load otherwise.
-  const { createAssistantRuntime } = await import('./assistant/index.js');
-  ({ assistant } = await createAssistantRuntime({ env: process.env, client, dataDir: config.dataDir }));
-  console.log(`[squire] Live assistant on (stt: ${new URL(acfg.stt.url).host}, claude: ${acfg.llm.provider})`);
-}
+const assistant = await startAssistant({ acfg, env: process.env, client, dataDir: config.dataDir });
 
 const app = buildServer({
   store,

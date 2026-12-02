@@ -84,3 +84,27 @@ test('opt-out persists across reload and can be removed', async () => {
   assert.deepEqual(c.list(), []);
   assert.deepEqual((await fs.readdir(dir)).filter((f) => f.endsWith('.tmp')), []);
 });
+
+test('a corrupt opt-out file is treated as empty and moved aside', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dr-optout-'));
+  await fs.writeFile(path.join(dir, 'assistant-optout.json'), '{not json');
+  const warns = [];
+  const warn = console.warn;
+  console.warn = (...a) => warns.push(a.join(' '));
+  let store;
+  try {
+    store = await createOptOutStore(dir);
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(store.list(), []);
+  assert.equal(warns.length, 1);
+  assert.match(warns[0], /assistant-optout\.json/);
+  const files = await fs.readdir(dir);
+  const aside = files.filter((f) => f.startsWith('assistant-optout.json.corrupt-'));
+  assert.equal(aside.length, 1);
+  assert.equal(await fs.readFile(path.join(dir, aside[0]), 'utf8'), '{not json');
+  assert.equal(files.includes('assistant-optout.json'), false);
+  await store.set(U1, true);
+  assert.deepEqual((await createOptOutStore(dir)).list(), [U1]);
+});

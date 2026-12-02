@@ -9,6 +9,7 @@ const READY_MS = 20_000;
 const RECONNECT_MS = 5000;
 const RECONNECT_TRIES = 3;
 const STATUS_LINES = 8;
+const SUMMARY_MAX_TOKENS = 8192; // a whole session (up to 4 h) under five headings
 
 const warn = (err) => console.warn('[squire] assistant:', err?.message ?? 'error');
 
@@ -77,20 +78,33 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     }
     if (session) await stop(world);
     // Claim the single session slot before any await so overlapping calls see it.
-    const current = { world, worldTitle, pending: true, channel: null, connection: null, receiver: null, summaryPending: 0 };
+    const current = { world, worldTitle, pending: true, closed: false, channel: null, connection: null, receiver: null, summaryPending: 0 };
     session = current;
-    const abandon = () => {
+    try {
+      return await join(current, channelId);
+    } catch (err) {
+      // Anything thrown after the claim (sync throws included) frees the slot and tears down.
       if (session === current) session = null;
-      return safe(() => current.connection?.destroy());
-    };
+      await close(current);
+      throw err;
+    }
+  }
+
+  /** Tears a session's voice side down once (stop and a failed listen may both reach it). */
+  async function close(current) {
+    if (current.closed) return;
+    current.closed = true;
+    await safe(() => current.receiver?.stop());
+    await safe(() => current.connection?.destroy());
+  }
+
+  async function join(current, channelId) {
+    const { world, worldTitle } = current;
     const cancelled = () => new AssistantError('Listening was stopped before it started.', 409);
 
     const channel = await fetchChannel(channelId).catch(() => null);
     if (session !== current) throw cancelled();
-    if (!channel) {
-      await abandon();
-      throw new AssistantError('Voice channel not found.', 404);
-    }
+    if (!channel) throw new AssistantError('Voice channel not found.', 404);
 
     const connection = voice.joinVoiceChannel({
       channelId: channel.id,
@@ -103,13 +117,22 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     try {
       await voice.entersState(connection, voice.VoiceConnectionStatus.Ready, READY_MS);
     } catch {
-      await abandon();
+      if (session !== current) throw cancelled();
       throw new AssistantError('Could not join the voice channel in time.', 504);
     }
-    if (session !== current) {
-      await safe(() => connection.destroy());
-      throw cancelled();
+    if (session !== current) throw cancelled();
+
+    // Players must be told before anyone is transcribed: no notice, no listening.
+    try {
+      await channel.send(consentNotice(worldTitle));
+    } catch (err) {
+      warn(err);
+      throw new AssistantError(
+        "Squire must be able to post in this voice channel's chat to announce that it is listening. Give it Send Messages there (and turn on text chat in voice channels), then try again.",
+        403,
+      );
     }
+    if (session !== current) throw cancelled();
 
     const guild = channel.guild;
     const receiver = createVoiceReceiver({
@@ -133,8 +156,6 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     });
     Object.assign(current, { channel, receiver, pending: false });
     watchConnection(current);
-
-    await safe(() => channel.send(consentNotice(worldTitle)));
     await setPresence({ activities: [{ name: 'Listening for the GM', type: 2 }] });
     return { ok: true, channel: { id: channel.id, name: channel.name } };
   }
@@ -143,8 +164,7 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     if (!session || session.world !== world) return;
     const current = session;
     session = null;
-    await safe(() => current.receiver?.stop());
-    await safe(() => current.connection.destroy());
+    await close(current);
     await setPresence({ activities: [] });
     if (!current.summaryPending) transcript.clear(world);
   }
@@ -177,7 +197,7 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     if (holder) holder.summaryPending++;
     try {
       let text = '';
-      for await (const chunk of llm.ask({ ...summaryPrompt(transcript.format(lines)), model: models.deep })) text += chunk;
+      for await (const chunk of llm.ask({ ...summaryPrompt(transcript.format(lines)), model: models.deep, maxTokens: SUMMARY_MAX_TOKENS })) text += chunk;
       return text;
     } finally {
       if (holder) holder.summaryPending--;

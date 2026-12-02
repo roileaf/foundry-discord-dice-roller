@@ -8,12 +8,14 @@ export class AssistantError extends Error {
   }
 }
 
-const AUTH_RE = /login|auth|token|expired/i;
+// Sign-in failures only; must not match e.g. "Prompt is too long: N tokens".
+const AUTH_RE = /not logged in|log ?in|authenticat|oauth|expired|setup-token|invalid api key/i;
+const ASK_MAX_TOKENS = 4096;
 const NOT_FOUND = 'Claude Code was not found. Install it on the bot machine or set CLAUDE_PATH.';
 const NOT_SIGNED_IN = 'Claude Code is not signed in or its sign-in expired. Run "claude setup-token" on the bot machine.';
 
 // Claude Code CLI, streaming. The prompt goes on stdin; never use a shell.
-async function* askClaudeCode({ claudePath, claudeArgs, spawn }, { system, stable, volatile, model, signal }) {
+async function* askClaudeCode({ claudePath, claudeArgs, spawn }, { system, stable, story, volatile, model, signal }) {
   const args = [
     ...claudeArgs,
     '-p', '--model', model,
@@ -91,7 +93,7 @@ async function* askClaudeCode({ claudePath, claudeArgs, spawn }, { system, stabl
   }
 
   try {
-    child.stdin?.end(`${stable}\n\n${volatile}`);
+    child.stdin?.end([stable, story, volatile].filter(Boolean).join('\n\n'));
     for (;;) {
       if (queue.length) { yield queue.shift(); continue; }
       if (finished) break;
@@ -131,9 +133,11 @@ function claudeCodeHealth({ claudePath, claudeArgs, spawn }) {
   });
 }
 
-async function* askAnthropic({ apiKey, fetch }, { system, stable, volatile, model, signal }) {
+async function* askAnthropic({ apiKey, fetch }, { system, stable, story, volatile, model, maxTokens = ASK_MAX_TOKENS, signal }) {
+  // Cache breakpoint after rules + world/notes/scene only; story passages change per question, so they follow it.
   const systemBlocks = [{ type: 'text', text: system }];
   if (stable) systemBlocks.push({ type: 'text', text: stable, cache_control: { type: 'ephemeral' } });
+  if (story) systemBlocks.push({ type: 'text', text: story });
   let res;
   try {
     res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -145,7 +149,7 @@ async function* askAnthropic({ apiKey, fetch }, { system, stable, volatile, mode
       },
       body: JSON.stringify({
         model,
-        max_tokens: 1024,
+        max_tokens: maxTokens,
         stream: true,
         system: systemBlocks,
         messages: [{ role: 'user', content: volatile }],
@@ -157,6 +161,12 @@ async function* askAnthropic({ apiKey, fetch }, { system, stable, volatile, mode
     throw new AssistantError('Could not reach the Anthropic API.', 502);
   }
   if (res.status === 401) throw new AssistantError('The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.', 503);
+  if (res.status === 404) {
+    throw new AssistantError(
+      `Anthropic model "${model}" not found. Set ASSISTANT_MODEL_FAST / ASSISTANT_MODEL_DEEP to an Anthropic API model id (for example claude-haiku-5-5).`,
+      503,
+    );
+  }
   if (!res.ok) throw new AssistantError(`Anthropic API error ${res.status}.`, 502);
   if (!res.body) return;
 
