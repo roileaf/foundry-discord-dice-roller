@@ -23,7 +23,7 @@ export const SUMMARY_SYSTEM_PROMPT = [
 ].join('\n');
 
 export const QUICK = {
-  npc: 'What would {target} say right now? Reply with 1-3 short spoken lines in their own voice, each in quotes, ready to read aloud at the table. Each line may start with one short stage direction in parentheses. The last line may instead be what they say if pressed, starting with the stage direction (if pressed). No analysis, labels, headings or bullets.',
+  npc: 'What would {target} say right now? Reply with 1-3 short spoken lines in their own voice, each in quotes, ready to read aloud at the table. Each line may start with one short stage direction in parentheses. The last line may instead be what they say if pressed, starting with the stage direction (if pressed), written in the language of the answer. No analysis, labels, headings or bullets.',
   here: 'What is here, and what could the party find or notice?',
   next: 'What could happen next?',
   name: 'Suggest a fitting name (and a one-line description)',

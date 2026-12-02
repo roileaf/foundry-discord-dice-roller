@@ -1,12 +1,39 @@
 import { MODULE_ID, getSetting, setSetting } from './settings.js';
 import { botRequest, botStream, notifyOnce } from './api.js';
 import { appendToNotes, gatherContext } from './assistant-gather.js';
-import { quickQuery, statusKey } from './lib/assistant-ui.js';
+import { quickQuery, statusKey, answerBlocks, textDir } from './lib/assistant-ui.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 const APP_ID = `${MODULE_ID}-assistant`;
 const POLL_MS = 5000;
+const PART_CLASS = { label: 'squire-label', stage: 'squire-stage', speech: 'squire-speech' };
+
+/** Renders answer text as paragraphs and lists, each line with its own direction. Model text only ever goes in via textContent. */
+function paintAnswer(el, text) {
+  const line = (tag, parts) => {
+    const node = document.createElement(tag);
+    node.dir = 'auto';
+    for (const p of parts) {
+      const span = document.createElement('span');
+      if (PART_CLASS[p.kind]) span.className = PART_CLASS[p.kind];
+      span.textContent = p.text;
+      node.append(span);
+    }
+    if (parts.some((p) => p.kind === 'speech')) node.classList.add('squire-say');
+    return node;
+  };
+  const nodes = answerBlocks(text).map((b) => {
+    if (b.type === 'p') return line('p', b.parts);
+    const ul = document.createElement('ul');
+    // dir="auto" on the list would skip its items (they carry their own dir), so take the first item's direction
+    ul.dir = textDir(b.items[0]?.map((p) => p.text).join('') ?? '');
+    ul.append(...b.items.map((parts) => line('li', parts)));
+    return ul;
+  });
+  el.replaceChildren(...nodes);
+}
+
 const STREAM_LOCKED = '[data-action="ask"], [data-action="quick"], [data-action="depth"], [data-action="save"], [data-action="copy"], [data-action="endSession"]';
 
 const t = (key) => game.i18n.localize(`SQUIRE.Assistant.${key}`);
@@ -107,6 +134,8 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
       });
       this.#lockForStream(this.#streaming);
       this.#showThinking(this.#streaming && !this.#answer);
+      const answerEl = this.#answerEl();
+      if (answerEl) paintAnswer(answerEl, this.#answer);
     }
   }
 
@@ -167,7 +196,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const controller = new AbortController();
     this.#controller = controller;
     const answerEl = this.#answerEl();
-    if (answerEl) answerEl.textContent = '';
+    if (answerEl) answerEl.replaceChildren();
     this.#lockForStream(true);
     this.#showThinking(true);
     try {
@@ -183,7 +212,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
             this.#answer += text;
             if (this.#answer) this.#showThinking(false);
             const el = this.#answerEl();
-            if (el) el.textContent = this.#answer;
+            if (el) paintAnswer(el, this.#answer);
           },
         },
       );

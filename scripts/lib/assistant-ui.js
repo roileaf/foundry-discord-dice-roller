@@ -34,3 +34,68 @@ export function statusKey({ status, error, channels, channel } = {}) {
     channel ?? '',
   ]);
 }
+
+/** 'rtl' when the first strong letter is Hebrew/Arabic, else 'ltr'. */
+export function textDir(text) {
+  const m = /[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]|[֐-ࣿ]/.exec(String(text ?? ''));
+  return m && /[֐-ࣿ]/.test(m[0]) ? 'rtl' : 'ltr';
+}
+
+const LIST_RE =/^\s*(?:[-*•]|\d+[.)])\s+/;
+const LABEL_RE = /^([^:"“”״„()]{1,40}):\s+/;
+const QUOTE_OPEN = '"“„״';
+const QUOTE_CLOSE = '"”״“';
+
+/** Splits one line into label / stage direction / speech / text parts. */
+function lineParts(line) {
+  let rest = line.replace(/\*\*/g, '').trim();
+  const parts = [];
+  const label = LABEL_RE.exec(rest);
+  if (label && label[1].trim().split(/\s+/).length <= 5) {
+    parts.push({ kind: 'label', text: `${label[1].trim()}:` });
+    rest = ` ${rest.slice(label[0].length)}`;
+  }
+  let text = '';
+  const flush = () => { if (text) parts.push({ kind: 'text', text }); text = ''; };
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i];
+    const prev = i === 0 ? ' ' : rest[i - 1];
+    const atStart = /[\s(—-]/.test(prev);
+    if (ch === '(') {
+      const end = rest.indexOf(')', i);
+      if (end > i) { flush(); parts.push({ kind: 'stage', text: rest.slice(i, end + 1) }); i = end; continue; }
+    }
+    if (QUOTE_OPEN.includes(ch) && atStart) {
+      let end = -1;
+      for (let j = i + 1; j < rest.length; j++) {
+        const next = rest[j + 1] ?? ' ';
+        if (QUOTE_CLOSE.includes(rest[j]) && /[\s.,!?;:)—-]/.test(next)) { end = j; break; }
+      }
+      if (end > i + 1) { flush(); parts.push({ kind: 'speech', text: rest.slice(i, end + 1) }); i = end; continue; }
+    }
+    text += ch;
+  }
+  flush();
+  return parts;
+}
+
+/**
+ * Turns a plain-text answer into display blocks: paragraphs (one per line) and
+ * lists (runs of "- " lines), each split into label / stage / speech / text parts.
+ * Plain data only; the window renders it with textContent.
+ */
+export function answerBlocks(text) {
+  const blocks = [];
+  let list = null;
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    if (!raw.trim()) { list = null; continue; }
+    if (LIST_RE.test(raw)) {
+      if (!list) { list = { type: 'list', items: [] }; blocks.push(list); }
+      list.items.push(lineParts(raw.replace(LIST_RE, '')));
+      continue;
+    }
+    list = null;
+    blocks.push({ type: 'p', parts: lineParts(raw) });
+  }
+  return blocks;
+}

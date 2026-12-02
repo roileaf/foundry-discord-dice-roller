@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QUICK_HINTS, quickQuery, statusKey } from './assistant-ui.js';
+import { QUICK_HINTS, quickQuery, statusKey, answerBlocks, textDir } from './assistant-ui.js';
 
 test('quickQuery searches for the NPC, actor, scene and template words, not the key', () => {
   const q = quickQuery({ quick: 'npc', target: 'Old Bokken', actorName: 'Bokken', sceneName: 'Oleg\'s Trading Post' });
@@ -32,4 +32,45 @@ test('statusKey changes only when what the status bar shows changes', () => {
   assert.notEqual(statusKey({ status: { ...status, lines: ['[10:00:00] Ann: hi'] }, error: null, channels }), k);
   assert.notEqual(statusKey({ status: null, error: 'down', channels }), k);
   assert.notEqual(statusKey({ status, error: null, channels, channel: 'x' }), k);
+});
+
+const kinds = (parts) => parts.map((p) => `${p.kind}:${p.text}`);
+
+test('answerBlocks splits stage directions and spoken lines', () => {
+  const blocks = answerBlocks('(wipes his hands) "Fine. Fine." He sighs.\n\n(if pressed) "Not one step closer!"');
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].type, 'p');
+  assert.deepEqual(kinds(blocks[0].parts), ['stage:(wipes his hands)', 'text: ', 'speech:"Fine. Fine."', 'text: He sighs.']);
+  assert.deepEqual(kinds(blocks[1].parts), ['stage:(if pressed)', 'text: ', 'speech:"Not one step closer!"']);
+});
+
+test('answerBlocks handles Hebrew quote marks but not gershayim inside words', () => {
+  const [b] = answerBlocks('(מתעטש) ״טוב. חול.״ אמר צה״ל');
+  assert.deepEqual(kinds(b.parts), ['stage:(מתעטש)', 'text: ', 'speech:״טוב. חול.״', 'text: אמר צה״ל']);
+});
+
+test('answerBlocks groups dash lines into a list with bold labels', () => {
+  const blocks = answerBlocks('Bokken\'s hut: small and smoky.\n- On the table: bottles of all kinds.\n- The task: three potions.\n- plain item');
+  assert.deepEqual(blocks.map((b) => b.type), ['p', 'list']);
+  assert.deepEqual(kinds(blocks[0].parts), ['label:Bokken\'s hut:', 'text: small and smoky.']);
+  assert.equal(blocks[1].items.length, 3);
+  assert.deepEqual(kinds(blocks[1].items[0]), ['label:On the table:', 'text: bottles of all kinds.']);
+  assert.deepEqual(kinds(blocks[1].items[2]), ['text:plain item']);
+});
+
+test('answerBlocks drops stray Markdown bold markers and blank lines', () => {
+  const blocks = answerBlocks('**Bokken:** hello\n\n\n');
+  assert.equal(blocks.length, 1);
+  assert.deepEqual(kinds(blocks[0].parts), ['label:Bokken:', 'text: hello']);
+});
+
+test('answerBlocks does not treat a long sentence with a colon as a label', () => {
+  const [b] = answerBlocks('He says that the reason he came here today is simple: money.');
+  assert.deepEqual(kinds(b.parts), ['text:He says that the reason he came here today is simple: money.']);
+});
+
+test('textDir follows the first strong letter', () => {
+  assert.equal(textDir('(מתעטש) hello'), 'rtl');
+  assert.equal(textDir('- "Fine." שלום'), 'ltr');
+  assert.equal(textDir('123 ...'), 'ltr');
 });
