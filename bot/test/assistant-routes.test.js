@@ -180,3 +180,24 @@ test('world and question validated', async () => {
   assert.equal((await post('/api/assistant/summary', {})).statusCode, 400);
   assert.equal((await post('/api/assistant/listen', { world: 'A', worldTitle: 'T' })).statusCode, 400);
 });
+
+test('clear empties the world transcript', async () => {
+  let cleared;
+  const app = await server(fake({ clear: (w) => (cleared = w) }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/clear', headers: auth, payload: { world: 'A' } });
+  assert.deepEqual(res.json(), { ok: true });
+  assert.equal(cleared, 'A');
+  assert.equal((await app.inject({ method: 'POST', url: '/api/assistant/clear', headers: auth, payload: {} })).statusCode, 400);
+});
+
+test('ask sends the prompt size as an exposed header', async () => {
+  const app = await server(fake({
+    ask: async function* ({ onPrompt }) {
+      onPrompt?.(1234);
+      yield 'a';
+    },
+  }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/ask', headers: { ...auth, origin: ORIGIN }, payload: { world: 'A', question: 'q' } });
+  assert.equal(res.headers['x-squire-prompt-tokens'], '1234');
+  assert.match(String(res.headers['access-control-expose-headers']), /x-squire-prompt-tokens/i);
+});

@@ -45,8 +45,9 @@ export async function botRequest(method, path, body) {
 }
 
 /** POST to a streaming bot route; calls onChunk(text) as the reply arrives. Abort with signal. */
-export async function botStream(path, body, { onChunk, signal } = {}) {
+export async function botStream(path, body, { onChunk, onResponse, signal } = {}) {
   const res = await send('POST', path, body, signal);
+  onResponse?.(res);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   try {

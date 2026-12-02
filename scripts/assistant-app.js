@@ -1,7 +1,7 @@
 import { MODULE_ID, getSetting, setSetting } from './settings.js';
 import { botRequest, botStream, notifyOnce } from './api.js';
 import { appendToNotes, gatherContext } from './assistant-gather.js';
-import { quickQuery, statusKey, answerBlocks, textDir } from './lib/assistant-ui.js';
+import { quickQuery, statusKey, answerBlocks, textDir, formatUsage } from './lib/assistant-ui.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -49,6 +49,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     actions: {
       listen: AssistantApp.#onListen,
       stop: AssistantApp.#onStop,
+      clearTranscript: AssistantApp.#onClearTranscript,
       ask: AssistantApp.#onAsk,
       quick: AssistantApp.#onQuick,
       depth: AssistantApp.#onDepth,
@@ -81,6 +82,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
   #summaryDraft = null;
   #busy = false;
   #summarising = false;
+  #usage = { sent: 0, received: 0, session: 0 };
 
   async _prepareContext() {
     const status = this.#status;
@@ -102,6 +104,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
       streaming: this.#streaming,
       busy: this.#busy,
       summarising: this.#summarising,
+      usage: formatUsage(this.#usage),
       deep: this.#depth === 'deep',
       summaryDraft: this.#summaryDraft,
       hasSummary: this.#summaryDraft !== null,
@@ -189,6 +192,18 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return this.element?.querySelector('.squire-answer');
   }
 
+  /** Writes the usage readout in place (no re-render). */
+  #paintUsage() {
+    const el = this.element?.querySelector('.squire-usage');
+    if (el) el.textContent = formatUsage(this.#usage);
+  }
+
+  /** A fresh session (listen, stop, clear): the running total starts again. */
+  #resetUsage() {
+    this.#usage = { sent: 0, received: 0, session: 0 };
+    this.#paintUsage();
+  }
+
   async #ask({ question = '', quick, target, actorName } = {}) {
     if (this.#streaming) return;
     this.#streaming = true;
@@ -199,6 +214,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (answerEl) answerEl.replaceChildren();
     this.#lockForStream(true);
     this.#showThinking(true);
+    let sent = 0;
     try {
       const query = quickQuery({ question, quick, target, actorName, sceneName: canvas?.scene?.name });
       const context = await gatherContext({ question: query, transcript: (this.#status?.lines ?? []).join('\n') });
@@ -208,6 +224,9 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
         { world: world(), question, quick, target, depth: this.#depth, context },
         {
           signal: controller.signal,
+          onResponse: (res) => {
+            sent = Number(res.headers?.get?.('x-squire-prompt-tokens')) || 0;
+          },
           onChunk: (text) => {
             this.#answer += text;
             if (this.#answer) this.#showThinking(false);
@@ -223,6 +242,11 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#streaming = false;
       this.#lockForStream(false);
       this.#showThinking(false);
+      if (sent) {
+        const received = Math.ceil(this.#answer.length / 4);
+        this.#usage = { sent, received, session: this.#usage.session + sent + received };
+        this.#paintUsage();
+      }
     }
   }
 
@@ -253,11 +277,20 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const channel = this.element.querySelector('select[name="channel"]')?.value || this.#channel;
     if (!channel) return;
     await this.#withBusy(() => botRequest('POST', '/api/assistant/listen', { world: world(), worldTitle: game.world.title, channel }));
+    this.#resetUsage();
     await this.#refresh();
   }
 
   static async #onStop() {
     await this.#withBusy(() => botRequest('POST', '/api/assistant/stop', { world: world() }));
+    this.#resetUsage();
+    await this.#refresh();
+  }
+
+  /** Empties the transcript (fresh audio context) while listening carries on. */
+  static async #onClearTranscript() {
+    await this.#withBusy(() => botRequest('POST', '/api/assistant/clear', { world: world() }));
+    this.#resetUsage();
     await this.#refresh();
   }
 

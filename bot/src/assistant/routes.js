@@ -42,6 +42,13 @@ export function registerAssistantRoutes(app, { assistant, requireAuth }) {
     return { ok: true };
   }));
 
+  app.post('/api/assistant/clear', { preHandler: requireAuth }, guard(async (req, reply) => {
+    const world = req.body?.world;
+    if (!text(world, MAX_WORLD)) return bad(reply, 'world is required');
+    await assistant.clear(world);
+    return { ok: true };
+  }));
+
   app.get('/api/assistant/status', { preHandler: requireAuth }, guard(async (req, reply) => {
     const world = req.query?.world;
     if (!text(world, MAX_WORLD)) return bad(reply, 'world is required');
@@ -62,6 +69,7 @@ export function registerAssistantRoutes(app, { assistant, requireAuth }) {
     }
 
     const controller = new AbortController();
+    let promptTokens = 0;
     // The response's close (not the request's, which fires once the body is read) means the client went away.
     reply.raw.on('close', () => {
       if (!reply.raw.writableFinished) controller.abort();
@@ -75,6 +83,9 @@ export function registerAssistantRoutes(app, { assistant, requireAuth }) {
         depth: depth === 'deep' ? 'deep' : 'fast',
         context: context && typeof context === 'object' ? context : {},
         signal: controller.signal,
+        onPrompt: (tokens) => {
+          promptTokens = tokens;
+        },
       })
       [Symbol.asyncIterator]();
 
@@ -90,7 +101,14 @@ export function registerAssistantRoutes(app, { assistant, requireAuth }) {
       reply.hijack();
       const raw = reply.raw;
       // The CORS plugin already put its headers on the reply; carry them onto the raw response.
-      raw.writeHead(200, { ...reply.getHeaders(), 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      raw.writeHead(200, {
+        ...reply.getHeaders(),
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'no-store',
+        // Estimated prompt size, for the window's usage readout.
+        'x-squire-prompt-tokens': String(promptTokens),
+        'access-control-expose-headers': 'x-squire-prompt-tokens',
+      });
       try {
         while (!step.done && !raw.destroyed) {
           raw.write(step.value);

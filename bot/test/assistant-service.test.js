@@ -495,3 +495,19 @@ test('concurrent summaries keep the transcript until the last one returns', asyn
   await p2;
   assert.equal(transcript.lines('w1').length, 0);
 });
+
+test('clear empties the transcript without stopping', async () => {
+  const { assistant, transcript } = setup();
+  await assistant.listen(listenArgs());
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'old talk', at: Date.now() });
+  assistant.clear('w1');
+  assert.equal(transcript.lines('w1').length, 0);
+  assert.equal(assistant.status('w1').listening, true);
+});
+
+test('ask reports an estimate of the prompt size', async () => {
+  const { assistant } = setup();
+  let tokens;
+  await collect(assistant.ask({ world: 'w1', question: 'what now?', onPrompt: (t) => (tokens = t) }));
+  assert.ok(Number.isInteger(tokens) && tokens > 0);
+});

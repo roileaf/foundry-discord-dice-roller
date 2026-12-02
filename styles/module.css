@@ -422,6 +422,14 @@ body.system-sf2e :is(.squire-chat, .squire-chat) {
   background: transparent;
 }
 .squire-assistant .squire-icon i { margin: 0; }
+.squire-assistant .squire-usage {
+  margin-inline-end: 0.3rem;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .squire-assistant .squire-icon:hover { background: var(--sq-surface-2); }
 .squire-assistant .squire-answer {
   flex: 1;

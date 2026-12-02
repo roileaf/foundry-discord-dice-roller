@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QUICK_HINTS, quickQuery, statusKey, answerBlocks, textDir } from './assistant-ui.js';
+import { QUICK_HINTS, quickQuery, statusKey, answerBlocks, textDir, formatUsage } from './assistant-ui.js';
 
 test('quickQuery searches for the NPC, actor, scene and template words, not the key', () => {
   const q = quickQuery({ quick: 'npc', target: 'Old Bokken', actorName: 'Bokken', sceneName: 'Oleg\'s Trading Post' });
@@ -73,4 +73,10 @@ test('textDir follows the first strong letter', () => {
   assert.equal(textDir('(מתעטש) hello'), 'rtl');
   assert.equal(textDir('- "Fine." שלום'), 'ltr');
   assert.equal(textDir('123 ...'), 'ltr');
+});
+
+test('formatUsage shows the last ask and the session total in k tokens', () => {
+  assert.equal(formatUsage({ sent: 12345, received: 420, session: 48000 }), '≈12.3k sent · 0.4k back · session ≈48k');
+  assert.equal(formatUsage({ sent: 800, received: 50, session: 850 }), '≈0.8k sent · 0.1k back · session ≈0.9k');
+  assert.equal(formatUsage({ sent: 0, received: 0, session: 0 }), '');
 });

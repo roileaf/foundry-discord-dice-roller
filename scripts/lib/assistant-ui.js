@@ -99,3 +99,15 @@ export function answerBlocks(text) {
   }
   return blocks;
 }
+
+const kTokens = (n) => {
+  let v = Math.round(n / 100) / 10;
+  if (v === 0 && n > 0) v = 0.1;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+};
+
+/** The usage readout: last ask's estimated tokens sent/back and the running session total. */
+export function formatUsage({ sent = 0, received = 0, session = 0 } = {}) {
+  if (!sent && !received && !session) return '';
+  return `≈${kTokens(sent)}k sent · ${kTokens(received)}k back · session ≈${kTokens(session)}k`;
+}

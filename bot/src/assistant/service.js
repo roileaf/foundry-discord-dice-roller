@@ -9,6 +9,18 @@ const READY_MS = 20_000;
 const RECONNECT_MS = 5000;
 const RECONNECT_TRIES = 3;
 const STATUS_LINES = 8;
+
+/** Rough prompt size (~4 characters per token) over every text field of a built prompt. */
+function estimateTokens(prompt) {
+  let chars = 0;
+  const walk = (v) => {
+    if (typeof v === 'string') chars += v.length;
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(prompt);
+  return Math.ceil(chars / 4);
+}
 const SUMMARY_MAX_TOKENS = 8192; // a whole session (up to 4 h) under five headings
 
 const warn = (err) => console.warn('[squire] assistant:', err?.message ?? 'error');
@@ -182,11 +194,17 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     };
   }
 
-  async function* ask({ world, question, quick, target, depth, context, signal }) {
+  /** Empties this world's transcript; listening (if any) carries on. */
+  function clear(world) {
+    transcript.clear(world);
+  }
+
+  async function* ask({ world, question, quick, target, depth, context, signal, onPrompt }) {
     const deep = depth === 'deep';
     const sinceMs = now() - (deep ? DEEP_WINDOW_MS : FAST_WINDOW_MS);
     const lines = transcript.lines(world, { sinceMs });
     const prompt = buildPrompt({ question, quick, target, context, transcript: lines.length ? transcript.format(lines) : '' });
+    onPrompt?.(estimateTokens(prompt));
     yield* llm.ask({ ...prompt, model: deep ? models.deep : models.fast, signal });
   }
 
@@ -233,5 +251,5 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     });
   }
 
-  return { channels, listen, stop, status, ask, summary, onVoiceStateUpdate, onCommand };
+  return { channels, listen, stop, clear, status, ask, summary, onVoiceStateUpdate, onCommand };
 }

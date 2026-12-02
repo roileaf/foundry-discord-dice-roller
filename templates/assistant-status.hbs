@@ -5,6 +5,7 @@
   <div class="squire-statusbar live">
     <span class="squire-dot"></span>
     <span class="squire-statusbar-text"><i class="fa-solid fa-microphone"></i> {{listeningIn}}</span>
+    <button type="button" class="squire-icon" data-action="clearTranscript" data-tooltip="{{localize "SQUIRE.Assistant.ClearTranscript"}}" aria-label="{{localize "SQUIRE.Assistant.ClearTranscript"}}"><i class="fa-solid fa-eraser"></i></button>
     <button type="button" class="squire-chip" data-action="stop"><i class="fa-solid fa-stop"></i> {{localize "SQUIRE.Assistant.Stop"}}</button>
   </div>
   {{else if status}}
