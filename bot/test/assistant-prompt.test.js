@@ -89,6 +89,9 @@ test('answers follow the style of the GM journals: prose, not bullets', () => {
   assert.match(SYSTEM_PROMPT, /if the party asks/i);
   assert.match(SYSTEM_PROMPT, /״/);
   assert.match(SYSTEM_PROMPT, /own line, ending with a colon/);
+  assert.match(SYSTEM_PROMPT, /at most 3 short paragraphs/);
+  assert.doesNotMatch(SYSTEM_PROMPT, /2-4 short paragraphs/);
+  assert.match(QUICK.npc, /at most 3/);
 });
 
 test('quick npc asks for a roleplay passage to read aloud, no analysis', () => {
