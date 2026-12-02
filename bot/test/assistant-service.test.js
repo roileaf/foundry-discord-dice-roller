@@ -1,0 +1,307 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { createAssistant } from '../src/assistant/service.js';
+import { createTranscript } from '../src/assistant/transcript.js';
+import { AssistantError } from '../src/assistant/llm.js';
+
+const U1 = '111111111111111111';
+const U2 = '222222222222222222';
+const VC = '333333333333333333';
+
+const VoiceConnectionStatus = { Ready: 'ready', Disconnected: 'disconnected', Signalling: 'signalling', Connecting: 'connecting' };
+
+function setup({ entersState, members } = {}) {
+  const sent = [];
+  const presence = [];
+  const channel = {
+    id: VC,
+    name: 'Table',
+    isVoiceBased: () => true,
+    members: new Map(members ?? [[U1, { id: U1, user: { bot: false } }], ['bot', { id: 'bot', user: { bot: true } }]]),
+    send: async (text) => sent.push(text),
+  };
+  const guild = {
+    id: '444444444444444444',
+    voiceAdapterCreator: () => {},
+    channels: { cache: new Map([[VC, channel]]), fetch: async () => null },
+    members: { fetch: async (id) => ({ displayName: id === U1 ? 'Alice' : 'Bob' }) },
+  };
+  channel.guild = guild;
+  const client = {
+    guilds: { cache: new Map([[guild.id, guild]]) },
+    user: { setPresence: (p) => presence.push(p) },
+  };
+  const unsub = [];
+  const connections = [];
+  const voice = {
+    VoiceConnectionStatus,
+    EndBehaviorType: { AfterSilence: 1 },
+    entersState: entersState ?? (async () => {}),
+    joinVoiceChannel(opts) {
+      const connection = new EventEmitter();
+      connection.opts = opts;
+      connection.destroyed = false;
+      connection.destroy = () => {
+        connection.destroyed = true;
+      };
+      connection.receiver = { speaking: new EventEmitter(), subscribe: () => new EventEmitter() };
+      connections.push(connection);
+      return connection;
+    },
+  };
+  const prompts = [];
+  const gate = { wait: null };
+  const llm = {
+    provider: 'fake',
+    async *ask(args) {
+      prompts.push(args);
+      if (gate.wait) await gate.wait;
+      yield 'one ';
+      yield 'two';
+    },
+  };
+  const transcript = createTranscript();
+  const optSet = [];
+  const optOut = { has: () => false, set: async (id, v) => optSet.push([id, v]), list: () => [] };
+  const assistant = createAssistant({
+    client,
+    voice,
+    makeDecoder: () => ({ decode: () => Buffer.alloc(0), delete() {} }),
+    transcriber: { transcribe: async () => null, status: () => ({ ok: true }) },
+    llm,
+    transcript,
+    optOut,
+    models: { fast: 'haiku', deep: 'sonnet' },
+  });
+  return { assistant, sent, presence, voice, connections, prompts, transcript, optSet, channel, unsub, gate };
+}
+
+const listenArgs = (extra) => ({ world: 'w1', worldTitle: 'Kingmaker', channelId: VC, ...extra });
+const collect = async (it) => {
+  let out = '';
+  for await (const c of it) out += c;
+  return out;
+};
+
+test('channels lists voice channels with human members', async () => {
+  const { assistant } = setup();
+  assert.deepEqual(await assistant.channels(), [{ id: VC, name: 'Table', members: 1 }]);
+});
+
+test('listen posts the consent notice and sets presence', async () => {
+  const { assistant, sent, presence, connections } = setup();
+  const res = await assistant.listen(listenArgs());
+  assert.equal(res.ok, true);
+  assert.equal(connections[0].opts.selfDeaf, false);
+  assert.equal(connections[0].opts.selfMute, true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /Squire is listening/);
+  assert.match(sent[0], /\*Kingmaker\*/);
+  assert.match(sent[0], /`\/assistant optout`/);
+  assert.deepEqual(presence[0], { activities: [{ name: 'Listening for the GM', type: 2 }] });
+  assert.equal(assistant.status('w1').listening, true);
+});
+
+test('listen times out with 504 when never Ready', async () => {
+  const { assistant, connections } = setup({ entersState: async () => Promise.reject(new Error('x')) });
+  await assert.rejects(assistant.listen(listenArgs()), (e) => e instanceof AssistantError && e.status === 504);
+  assert.equal(connections[0].destroyed, true);
+});
+
+test('listen from another world is refused with 409', async () => {
+  const { assistant } = setup();
+  await assistant.listen(listenArgs());
+  await assert.rejects(
+    assistant.listen(listenArgs({ world: 'w2', worldTitle: 'Other' })),
+    (e) => e.status === 409 && e.message === 'already listening for Kingmaker',
+  );
+});
+
+test('same world listening again stops the first session', async () => {
+  const { assistant, connections } = setup();
+  await assistant.listen(listenArgs());
+  await assistant.listen(listenArgs());
+  assert.equal(connections[0].destroyed, true);
+  assert.equal(assistant.status('w1').listening, true);
+});
+
+test('status for another world shows nothing', async () => {
+  const { assistant, transcript } = setup();
+  await assistant.listen(listenArgs());
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'hi', at: Date.now() });
+  const s = assistant.status('w2');
+  assert.equal(s.listening, false);
+  assert.deepEqual(s.lines, []);
+  assert.equal(assistant.status('w1').lines.length, 1);
+});
+
+test('ask uses fast model and includes transcript', async () => {
+  const { assistant, transcript, prompts } = setup();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'we open the door', at: Date.now() });
+  const out = await collect(assistant.ask({ world: 'w1', question: 'what now?' }));
+  assert.equal(out, 'one two');
+  assert.equal(prompts[0].model, 'haiku');
+  assert.match(prompts[0].volatile, /\[/);
+  assert.match(prompts[0].volatile, /Alice/);
+  assert.match(prompts[0].volatile, /we open the door/);
+});
+
+test('ask from another world sees no transcript', async () => {
+  const { assistant, transcript, prompts } = setup();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'secret', at: Date.now() });
+  await collect(assistant.ask({ world: 'w2', question: 'q' }));
+  assert.match(prompts[0].volatile, /\(no transcript\)/);
+  assert.doesNotMatch(prompts[0].volatile, /secret/);
+});
+
+test('fast window excludes lines older than 10 minutes, deep includes them', async () => {
+  const { assistant, transcript, prompts } = setup();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'old talk', at: Date.now() - 20 * 60_000 });
+  await collect(assistant.ask({ world: 'w1', question: 'q' }));
+  await collect(assistant.ask({ world: 'w1', question: 'q', depth: 'deep' }));
+  assert.doesNotMatch(prompts[0].volatile, /old talk/);
+  assert.match(prompts[1].volatile, /old talk/);
+});
+
+test('deep uses deep model', async () => {
+  const { assistant, prompts } = setup();
+  await collect(assistant.ask({ world: 'w1', question: 'q', depth: 'deep' }));
+  assert.equal(prompts[0].model, 'sonnet');
+});
+
+test('optout mid-session removes lines and unsubscribes', async () => {
+  const { assistant, transcript, optSet } = setup();
+  await assistant.listen(listenArgs());
+  const now = Date.now();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'a', at: now });
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'b', at: now });
+  transcript.add('w1', { userId: U2, name: 'Bob', text: 'c', at: now });
+  // Spy on the receiver through the connection's speaking emitter: unsubscribe of an inactive user is a no-op,
+  // so also verify the service-level effects.
+  const replies = [];
+  await assistant.onCommand({
+    user: { id: U1 },
+    options: { getSubcommand: () => 'optout' },
+    reply: async (r) => replies.push(r),
+  });
+  assert.deepEqual(optSet, [[U1, true]]);
+  assert.equal(transcript.lines('w1').filter((l) => l.userId === U1).length, 0);
+  assert.equal(transcript.lines('w1').length, 1);
+  assert.equal(replies[0].flags, 64);
+  assert.match(replies[0].content, /2/);
+});
+
+test('optout unsubscribes an actively speaking user', async () => {
+  const { assistant, connections } = setup();
+  await assistant.listen(listenArgs());
+  const stream = new EventEmitter();
+  let destroyed = false;
+  stream.destroy = () => {
+    destroyed = true;
+    stream.emit('close');
+  };
+  connections[0].receiver.subscribe = () => stream;
+  connections[0].receiver.speaking.emit('start', U1);
+  await assistant.onCommand({ user: { id: U1 }, options: { getSubcommand: () => 'optout' }, reply: async () => {} });
+  assert.equal(destroyed, true);
+});
+
+test('optin clears the opt-out', async () => {
+  const { assistant, optSet } = setup();
+  const replies = [];
+  await assistant.onCommand({ user: { id: U1 }, options: { getSubcommand: () => 'optin' }, reply: async (r) => replies.push(r) });
+  assert.deepEqual(optSet, [[U1, false]]);
+  assert.equal(replies[0].flags, 64);
+});
+
+test('late joiner gets a mention notice', async () => {
+  const { assistant, sent } = setup();
+  await assistant.listen(listenArgs());
+  sent.length = 0;
+  await assistant.onVoiceStateUpdate(
+    { channelId: null },
+    { channelId: VC, member: { id: U2, user: { bot: false } } },
+  );
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], new RegExp(`<@${U2}>`));
+  assert.match(sent[0], /Squire is listening/);
+  // bots and other channels are ignored
+  await assistant.onVoiceStateUpdate({ channelId: null }, { channelId: VC, member: { id: 'b', user: { bot: true } } });
+  await assistant.onVoiceStateUpdate({ channelId: null }, { channelId: 'other', member: { id: U2, user: { bot: false } } });
+  assert.equal(sent.length, 1);
+});
+
+test('stop clears transcript and presence; summary before stop keeps it until returned', async () => {
+  const { assistant, transcript, presence, connections, gate } = setup();
+  await assistant.listen(listenArgs());
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'a', at: Date.now() });
+  await assistant.stop('w1');
+  assert.equal(connections[0].destroyed, true);
+  assert.deepEqual(presence.at(-1), { activities: [] });
+  assert.equal(transcript.lines('w1').length, 0);
+  assert.equal(assistant.status('w1').listening, false);
+
+  // summary requested, then stop while it runs
+  await assistant.listen(listenArgs());
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'b', at: Date.now() });
+  let release;
+  gate.wait = new Promise((r) => (release = r));
+  const p = assistant.summary('w1');
+  await assistant.stop('w1');
+  assert.equal(transcript.lines('w1').length, 1);
+  release();
+  assert.equal(await p, 'one two');
+  assert.equal(transcript.lines('w1').length, 0);
+});
+
+test('summary on empty transcript is 400', async () => {
+  const { assistant } = setup();
+  await assert.rejects(assistant.summary('w1'), (e) => e.status === 400 && e.message === 'Nothing was transcribed yet.');
+});
+
+test('summary uses the deep model', async () => {
+  const { assistant, transcript, prompts } = setup();
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'a', at: Date.now() });
+  await assistant.summary('w1');
+  assert.equal(prompts[0].model, 'sonnet');
+});
+
+test('disconnect that cannot recover stops listening', async () => {
+  let calls = 0;
+  const { assistant, connections } = setup({
+    entersState: async (_c, status) => {
+      if (status === VoiceConnectionStatus.Ready) return;
+      calls++;
+      throw new Error('timeout');
+    },
+  });
+  await assistant.listen(listenArgs());
+  connections[0].emit('stateChange', {}, { status: VoiceConnectionStatus.Disconnected });
+  for (let i = 0; i < 20 && assistant.status('w1').listening; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(assistant.status('w1').listening, false);
+  assert.equal(calls, 6); // 3 tries x (Signalling + Connecting)
+  assert.equal(connections[0].destroyed, true);
+});
+
+test('disconnect that recovers keeps listening', async () => {
+  const { assistant, connections } = setup();
+  await assistant.listen(listenArgs());
+  connections[0].emit('stateChange', {}, { status: VoiceConnectionStatus.Disconnected });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(assistant.status('w1').listening, true);
+});
+
+test('a failing channel.send never breaks listen', async () => {
+  const { assistant, channel } = setup();
+  channel.send = async () => {
+    throw new Error('no perms');
+  };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.equal((await assistant.listen(listenArgs())).ok, true);
+  } finally {
+    console.warn = warn;
+  }
+});

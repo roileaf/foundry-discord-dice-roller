@@ -1,0 +1,197 @@
+import { AssistantError } from './llm.js';
+import { buildPrompt, summaryPrompt } from './prompt.js';
+import { createVoiceReceiver } from './voice.js';
+
+const MIN_MS = 60_000;
+const FAST_WINDOW_MS = 10 * MIN_MS;
+const DEEP_WINDOW_MS = 30 * MIN_MS;
+const READY_MS = 20_000;
+const RECONNECT_MS = 5000;
+const RECONNECT_TRIES = 3;
+const STATUS_LINES = 8;
+
+const warn = (err) => console.warn('[squire] assistant:', err?.message ?? 'error');
+
+const consentNotice = (worldTitle) =>
+  `🎙️ **Squire is listening** for the GM's assistant in this voice channel (started for *${worldTitle}*). Speech is turned into text for the GM only; no audio is recorded and the text is deleted when the session ends. Don't want to be transcribed? Use \`/assistant optout\`.`;
+
+const humans = (channel) => [...(channel?.members?.values?.() ?? [])].filter((m) => !m.user?.bot);
+
+export function createAssistant({ client, voice, makeDecoder, transcriber, llm, transcript, optOut, models, now = Date.now }) {
+  let session = null; // { world, worldTitle, channel, connection, receiver, summaryPending }
+
+  async function safe(fn) {
+    try {
+      return await fn();
+    } catch (err) {
+      warn(err);
+      return undefined;
+    }
+  }
+
+  const setPresence = (data) => safe(async () => client.user?.setPresence(data));
+
+  async function fetchChannel(channelId) {
+    for (const guild of client.guilds.cache.values()) {
+      const channel = guild.channels.cache.get(channelId) ?? (await guild.channels.fetch(channelId).catch(() => null));
+      if (channel) return channel;
+    }
+    return null;
+  }
+
+  async function channels(guildId) {
+    const out = [];
+    for (const guild of client.guilds.cache.values()) {
+      if (guildId && guild.id !== guildId) continue;
+      for (const channel of guild.channels.cache.values()) {
+        if (!channel.isVoiceBased?.()) continue;
+        const members = humans(channel).length;
+        if (members > 0) out.push({ id: channel.id, name: channel.name, members });
+      }
+    }
+    return out;
+  }
+
+  function watchConnection(current) {
+    const { connection } = current;
+    connection.on('stateChange', async (_old, next) => {
+      if (next.status !== voice.VoiceConnectionStatus.Disconnected) return;
+      for (let i = 0; i < RECONNECT_TRIES; i++) {
+        try {
+          await Promise.any([
+            voice.entersState(connection, voice.VoiceConnectionStatus.Signalling, RECONNECT_MS),
+            voice.entersState(connection, voice.VoiceConnectionStatus.Connecting, RECONNECT_MS),
+          ]);
+          return; // reconnecting by itself
+        } catch {
+          // try again
+        }
+      }
+      if (session === current) await safe(() => stop(current.world));
+    });
+  }
+
+  async function listen({ world, worldTitle, channelId }) {
+    if (session && session.world !== world) {
+      throw new AssistantError(`already listening for ${session.worldTitle}`, 409);
+    }
+    if (session) await stop(world);
+    const channel = await fetchChannel(channelId);
+    if (!channel) throw new AssistantError('Voice channel not found.', 404);
+
+    const connection = voice.joinVoiceChannel({
+      channelId: channel.id,
+      guildId: channel.guild.id,
+      adapterCreator: channel.guild.voiceAdapterCreator,
+      selfDeaf: false,
+      selfMute: true,
+    });
+    try {
+      await voice.entersState(connection, voice.VoiceConnectionStatus.Ready, READY_MS);
+    } catch {
+      safe(() => connection.destroy());
+      throw new AssistantError('Could not join the voice channel in time.', 504);
+    }
+
+    const guild = channel.guild;
+    const receiver = createVoiceReceiver({
+      connection,
+      EndBehaviorType: voice.EndBehaviorType,
+      makeDecoder,
+      transcriber,
+      onLine: (line) => transcript.add(world, line),
+      isOptedOut: (id) => optOut.has(id),
+      nameOf: async (id) => {
+        try {
+          return (await guild.members.fetch(id))?.displayName || 'Someone';
+        } catch {
+          return 'Someone';
+        }
+      },
+      now,
+    });
+    const current = { world, worldTitle, channel, connection, receiver, summaryPending: false };
+    session = current;
+    watchConnection(current);
+
+    await safe(() => channel.send(consentNotice(worldTitle)));
+    await setPresence({ activities: [{ name: 'Listening for the GM', type: 2 }] });
+    return { ok: true, channel: { id: channel.id, name: channel.name } };
+  }
+
+  async function stop(world) {
+    if (!session || session.world !== world) return;
+    const current = session;
+    session = null;
+    await safe(() => current.receiver.stop());
+    await safe(() => current.connection.destroy());
+    await setPresence({ activities: [] });
+    if (!current.summaryPending) transcript.clear(world);
+  }
+
+  function status(world) {
+    const mine = session?.world === world ? session : null;
+    return {
+      listening: !!mine,
+      channel: mine ? { id: mine.channel.id, name: mine.channel.name } : null,
+      people: mine ? humans(mine.channel).length : 0,
+      optedOut: optOut.list().length,
+      stt: transcriber.status(),
+      llm: { provider: llm.provider },
+      lines: mine ? transcript.lines(world).slice(-STATUS_LINES).map((l) => transcript.format([l])) : [],
+    };
+  }
+
+  async function* ask({ world, question, quick, target, depth, context, signal }) {
+    const deep = depth === 'deep';
+    const sinceMs = now() - (deep ? DEEP_WINDOW_MS : FAST_WINDOW_MS);
+    const lines = transcript.lines(world, { sinceMs });
+    const prompt = buildPrompt({ question, quick, target, context, transcript: lines.length ? transcript.format(lines) : '' });
+    yield* llm.ask({ ...prompt, model: deep ? models.deep : models.fast, signal });
+  }
+
+  async function summary(world) {
+    const lines = transcript.lines(world);
+    if (!lines.length) throw new AssistantError('Nothing was transcribed yet.', 400);
+    const holder = session?.world === world ? session : null;
+    if (holder) holder.summaryPending = true;
+    try {
+      let text = '';
+      for await (const chunk of llm.ask({ ...summaryPrompt(transcript.format(lines)), model: models.deep })) text += chunk;
+      return text;
+    } finally {
+      if (holder) holder.summaryPending = false;
+      if (!session || session.world !== world) {
+        transcript.clear(world);
+      }
+    }
+  }
+
+  async function onVoiceStateUpdate(oldState, newState) {
+    await safe(async () => {
+      if (!session || newState.channelId !== session.channel.id || oldState.channelId === newState.channelId) return;
+      const member = newState.member;
+      if (!member || member.user?.bot) return;
+      await session.channel.send(`<@${member.id}> ${consentNotice(session.worldTitle)}`);
+    });
+  }
+
+  async function onCommand(interaction) {
+    const reply = (content) => interaction.reply({ content, flags: 64 });
+    await safe(async () => {
+      const id = interaction.user.id;
+      const sub = interaction.options.getSubcommand();
+      if (sub === 'optout') {
+        await optOut.set(id, true);
+        session?.receiver.unsubscribe(id);
+        const removed = transcript.removeUser(id);
+        await reply(`You are opted out. ${removed} of your transcript line${removed === 1 ? '' : 's'} deleted.`);
+      } else if (sub === 'optin') {
+        await optOut.set(id, false);
+        await reply('You are opted in again. Squire may transcribe you when it is listening.');
+      }
+    });
+  }
+
+  return { channels, listen, stop, status, ask, summary, onVoiceStateUpdate, onCommand };
+}
