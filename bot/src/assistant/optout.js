@@ -1,17 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-
-async function renameWithRetry(from, to) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await fs.rename(from, to);
-    } catch (err) {
-      // Windows can briefly lock the target (antivirus, indexer).
-      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
-      await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
-    }
-  }
-}
+import { writeFileAtomic } from '../fs-atomic.js';
 
 /** Opted-out Discord user ids, persisted to assistant-optout.json (ids only). */
 export async function createOptOutStore(dataDir) {
@@ -26,13 +15,10 @@ export async function createOptOutStore(dataDir) {
   }
 
   let chain = Promise.resolve();
-  let tmpCounter = 0;
   function persist() {
     const json = JSON.stringify([...ids]);
     const next = chain.then(async () => {
-      const tmp = `${file}.${process.pid}.${tmpCounter++}.tmp`;
-      await fs.writeFile(tmp, json);
-      await renameWithRetry(tmp, file);
+      await writeFileAtomic(file, json);
     });
     chain = next.catch(() => {});
     return next;

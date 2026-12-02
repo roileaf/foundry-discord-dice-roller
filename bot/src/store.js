@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeFileAtomic } from './fs-atomic.js';
 
 const PRUNE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -16,18 +17,6 @@ function migrate(data) {
   return data;
 }
 
-async function renameWithRetry(from, to) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await fs.rename(from, to);
-    } catch (err) {
-      // Windows can briefly lock the target (antivirus, indexer).
-      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
-      await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
-    }
-  }
-}
-
 /** JSON-file store. All mutations persist atomically (write temp + rename), serialized. */
 export async function createStore(dataDir) {
   await fs.mkdir(dataDir, { recursive: true });
@@ -41,13 +30,10 @@ export async function createStore(dataDir) {
   }
 
   let chain = Promise.resolve();
-  let tmpCounter = 0;
   function persist() {
     const json = JSON.stringify(data);
     const next = chain.then(async () => {
-      const tmp = `${file}.${process.pid}.${tmpCounter++}.tmp`;
-      await fs.writeFile(tmp, json);
-      await renameWithRetry(tmp, file);
+      await writeFileAtomic(file, json);
     });
     chain = next.catch(() => {});
     return next;
