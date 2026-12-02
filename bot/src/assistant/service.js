@@ -76,8 +76,21 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
       throw new AssistantError(`already listening for ${session.worldTitle}`, 409);
     }
     if (session) await stop(world);
-    const channel = await fetchChannel(channelId);
-    if (!channel) throw new AssistantError('Voice channel not found.', 404);
+    // Claim the single session slot before any await so overlapping calls see it.
+    const current = { world, worldTitle, pending: true, channel: null, connection: null, receiver: null, summaryPending: 0 };
+    session = current;
+    const abandon = () => {
+      if (session === current) session = null;
+      return safe(() => current.connection?.destroy());
+    };
+    const cancelled = () => new AssistantError('Listening was stopped before it started.', 409);
+
+    const channel = await fetchChannel(channelId).catch(() => null);
+    if (session !== current) throw cancelled();
+    if (!channel) {
+      await abandon();
+      throw new AssistantError('Voice channel not found.', 404);
+    }
 
     const connection = voice.joinVoiceChannel({
       channelId: channel.id,
@@ -86,11 +99,16 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
       selfDeaf: false,
       selfMute: true,
     });
+    current.connection = connection; // stop() during the join destroys it
     try {
       await voice.entersState(connection, voice.VoiceConnectionStatus.Ready, READY_MS);
     } catch {
-      safe(() => connection.destroy());
+      await abandon();
       throw new AssistantError('Could not join the voice channel in time.', 504);
+    }
+    if (session !== current) {
+      await safe(() => connection.destroy());
+      throw cancelled();
     }
 
     const guild = channel.guild;
@@ -99,7 +117,10 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
       EndBehaviorType: voice.EndBehaviorType,
       makeDecoder,
       transcriber,
-      onLine: (line) => transcript.add(world, line),
+      // Only the live session may add lines (stop/opt-out can land while a name lookup is in flight).
+      onLine: (line) => {
+        if (session === current && !optOut.has(line.userId)) transcript.add(world, line);
+      },
       isOptedOut: (id) => optOut.has(id),
       nameOf: async (id) => {
         try {
@@ -110,8 +131,7 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
       },
       now,
     });
-    const current = { world, worldTitle, channel, connection, receiver, summaryPending: false };
-    session = current;
+    Object.assign(current, { channel, receiver, pending: false });
     watchConnection(current);
 
     await safe(() => channel.send(consentNotice(worldTitle)));
@@ -123,14 +143,14 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     if (!session || session.world !== world) return;
     const current = session;
     session = null;
-    await safe(() => current.receiver.stop());
+    await safe(() => current.receiver?.stop());
     await safe(() => current.connection.destroy());
     await setPresence({ activities: [] });
     if (!current.summaryPending) transcript.clear(world);
   }
 
   function status(world) {
-    const mine = session?.world === world ? session : null;
+    const mine = session && !session.pending && session.world === world ? session : null;
     return {
       listening: !!mine,
       channel: mine ? { id: mine.channel.id, name: mine.channel.name } : null,
@@ -154,22 +174,22 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     const lines = transcript.lines(world);
     if (!lines.length) throw new AssistantError('Nothing was transcribed yet.', 400);
     const holder = session?.world === world ? session : null;
-    if (holder) holder.summaryPending = true;
+    if (holder) holder.summaryPending++;
     try {
       let text = '';
       for await (const chunk of llm.ask({ ...summaryPrompt(transcript.format(lines)), model: models.deep })) text += chunk;
       return text;
     } finally {
-      if (holder) holder.summaryPending = false;
-      if (!session || session.world !== world) {
-        transcript.clear(world);
-      }
+      if (holder) holder.summaryPending--;
+      // Clear once nothing else is summarising and this session is over (compare sessions, not worlds).
+      const over = holder ? session !== holder : session?.world !== world;
+      if (over && !(holder?.summaryPending > 0)) transcript.clear(world);
     }
   }
 
   async function onVoiceStateUpdate(oldState, newState) {
     await safe(async () => {
-      if (!session || newState.channelId !== session.channel.id || oldState.channelId === newState.channelId) return;
+      if (!session || session.pending || newState.channelId !== session.channel.id || oldState.channelId === newState.channelId) return;
       const member = newState.member;
       if (!member || member.user?.bot) return;
       await session.channel.send(`<@${member.id}> ${consentNotice(session.worldTitle)}`);
@@ -183,7 +203,7 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
       const sub = interaction.options.getSubcommand();
       if (sub === 'optout') {
         await optOut.set(id, true);
-        session?.receiver.unsubscribe(id);
+        session?.receiver?.unsubscribe(id);
         const removed = transcript.removeUser(id);
         await reply(`You are opted out. ${removed} of your transcript line${removed === 1 ? '' : 's'} deleted.`);
       } else if (sub === 'optin') {

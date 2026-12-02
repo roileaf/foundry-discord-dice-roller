@@ -12,6 +12,7 @@ const VC = '333333333333333333';
 const VoiceConnectionStatus = { Ready: 'ready', Disconnected: 'disconnected', Signalling: 'signalling', Connecting: 'connecting' };
 
 function setup({ entersState, members } = {}) {
+  const nameGate = { wait: null };
   const sent = [];
   const presence = [];
   const channel = {
@@ -25,7 +26,12 @@ function setup({ entersState, members } = {}) {
     id: '444444444444444444',
     voiceAdapterCreator: () => {},
     channels: { cache: new Map([[VC, channel]]), fetch: async () => null },
-    members: { fetch: async (id) => ({ displayName: id === U1 ? 'Alice' : 'Bob' }) },
+    members: {
+      fetch: async (id) => {
+        if (nameGate.wait) await nameGate.wait;
+        return { displayName: id === U1 ? 'Alice' : 'Bob' };
+      },
+    },
   };
   channel.guild = guild;
   const client = {
@@ -63,18 +69,23 @@ function setup({ entersState, members } = {}) {
   };
   const transcript = createTranscript();
   const optSet = [];
-  const optOut = { has: () => false, set: async (id, v) => optSet.push([id, v]), list: () => [] };
+  const optedOut = new Set();
+  const optOut = { has: (id) => optedOut.has(id), set: async (id, v) => {
+      optSet.push([id, v]);
+      if (v) optedOut.add(id);
+      else optedOut.delete(id);
+    }, list: () => [] };
   const assistant = createAssistant({
     client,
     voice,
-    makeDecoder: () => ({ decode: () => Buffer.alloc(0), delete() {} }),
-    transcriber: { transcribe: async () => null, status: () => ({ ok: true }) },
+    makeDecoder: () => ({ decode: () => Buffer.alloc(48000 * 4), delete() {} }),
+    transcriber: { transcribe: async () => 'hello', status: () => ({ ok: true }) },
     llm,
     transcript,
     optOut,
     models: { fast: 'haiku', deep: 'sonnet' },
   });
-  return { assistant, sent, presence, voice, connections, prompts, transcript, optSet, channel, unsub, gate };
+  return { assistant, sent, presence, voice, connections, prompts, transcript, optSet, channel, unsub, gate, nameGate };
 }
 
 const listenArgs = (extra) => ({ world: 'w1', worldTitle: 'Kingmaker', channelId: VC, ...extra });
@@ -304,4 +315,110 @@ test('a failing channel.send never breaks listen', async () => {
   } finally {
     console.warn = warn;
   }
+});
+
+test('overlapping listen calls: second world is refused while the first is joining', async () => {
+  let release;
+  const wait = new Promise((r) => (release = r));
+  const { assistant, connections } = setup({ entersState: () => wait });
+  const first = assistant.listen(listenArgs());
+  await assert.rejects(assistant.listen(listenArgs({ world: 'w2', worldTitle: 'Other' })), (e) => e.status === 409);
+  release();
+  await first;
+  assert.equal(connections.length, 1);
+  assert.equal(assistant.status('w1').listening, true);
+});
+
+test('overlapping listen for the same world leaves a single live connection', async () => {
+  let release;
+  const wait = new Promise((r) => (release = r));
+  const { assistant, connections } = setup({ entersState: () => wait });
+  const first = assistant.listen(listenArgs());
+  const second = assistant.listen(listenArgs());
+  release();
+  const results = await Promise.allSettled([first, second]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(connections.filter((c) => !c.destroyed).length, 1);
+  assert.equal(assistant.status('w1').listening, true);
+});
+
+test('stop during a pending listen abandons the join', async () => {
+  let release;
+  const wait = new Promise((r) => (release = r));
+  const { assistant, connections, sent } = setup({ entersState: () => wait });
+  const pending = assistant.listen(listenArgs());
+  await new Promise((r) => setImmediate(r));
+  await assistant.stop('w1');
+  release();
+  await assert.rejects(pending, (e) => e.status === 409);
+  assert.equal(connections[0].destroyed, true);
+  assert.equal(assistant.status('w1').listening, false);
+  assert.equal(sent.length, 0);
+});
+
+async function speak(connections, user) {
+  const stream = new EventEmitter();
+  stream.destroy = () => stream.emit('close');
+  connections[0].receiver.subscribe = () => stream;
+  connections[0].receiver.speaking.emit('start', user);
+  stream.emit('data', Buffer.alloc(1));
+  stream.emit('end');
+}
+
+test('a line finishing after stop is not added to the transcript', async () => {
+  const { assistant, transcript, connections, nameGate } = setup();
+  await assistant.listen(listenArgs());
+  let release;
+  nameGate.wait = new Promise((r) => (release = r));
+  await speak(connections, U1);
+  await new Promise((r) => setImmediate(r));
+  await assistant.stop('w1');
+  release();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(transcript.lines('w1').length, 0);
+});
+
+test('a line finishing after opt-out is not added to the transcript', async () => {
+  const { assistant, transcript, connections, nameGate } = setup();
+  await assistant.listen(listenArgs());
+  let release;
+  nameGate.wait = new Promise((r) => (release = r));
+  await speak(connections, U1);
+  await new Promise((r) => setImmediate(r));
+  await assistant.onCommand({ user: { id: U1 }, options: { getSubcommand: () => 'optout' }, reply: async () => {} });
+  release();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(transcript.lines('w1').length, 0);
+});
+
+test('a summary from an old session clears after re-listen on the same world', async () => {
+  const { assistant, transcript, gate } = setup();
+  await assistant.listen(listenArgs());
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'a', at: Date.now() });
+  let release;
+  gate.wait = new Promise((r) => (release = r));
+  const p = assistant.summary('w1');
+  await assistant.stop('w1');
+  await assistant.listen(listenArgs());
+  release();
+  await p;
+  assert.equal(transcript.lines('w1').length, 0);
+});
+
+test('concurrent summaries keep the transcript until the last one returns', async () => {
+  const { assistant, transcript, gate } = setup();
+  await assistant.listen(listenArgs());
+  transcript.add('w1', { userId: U1, name: 'Alice', text: 'a', at: Date.now() });
+  let release1, release2;
+  gate.wait = new Promise((r) => (release1 = r));
+  const p1 = assistant.summary('w1');
+  gate.wait = new Promise((r) => (release2 = r));
+  const p2 = assistant.summary('w1');
+  await assistant.stop('w1');
+  release1();
+  await p1;
+  assert.equal(transcript.lines('w1').length, 1);
+  release2();
+  await p2;
+  assert.equal(transcript.lines('w1').length, 0);
 });
