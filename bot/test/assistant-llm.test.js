@@ -1,0 +1,187 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createLlm, AssistantError } from '../src/assistant/llm.js';
+
+const fixture = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
+const prompt = { system: 'SYS', stable: 'STABLE', volatile: 'VOLATILE', model: 'haiku' };
+
+function cliLlm(mode, extra = {}) {
+  process.env.FAKE_MODE = mode;
+  return createLlm({ provider: 'claude-code', claudePath: process.execPath, claudeArgs: [fixture], ...extra }, { spawn });
+}
+
+async function collect(iterable) {
+  const out = [];
+  for await (const t of iterable) out.push(t);
+  return out;
+}
+
+test('streams text deltas', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-claude-'));
+  process.env.FAKE_ARGV_FILE = path.join(dir, 'argv.json');
+  try {
+    const out = await collect(cliLlm('deltas').ask(prompt));
+    assert.deepEqual(out, ['Hel', 'lo']);
+    const { argv, stdin } = JSON.parse(readFileSync(process.env.FAKE_ARGV_FILE, 'utf8'));
+    for (const flag of ['-p', '--strict-mcp-config', '--tools', '--include-partial-messages', '--no-session-persistence', '--verbose']) {
+      assert.ok(argv.includes(flag), flag);
+    }
+    assert.equal(argv[argv.indexOf('--tools') + 1], '');
+    assert.equal(argv[argv.indexOf('--setting-sources') + 1], '');
+    assert.equal(argv[argv.indexOf('--model') + 1], 'haiku');
+    assert.equal(argv[argv.indexOf('--system-prompt') + 1], 'SYS');
+    assert.equal(argv[argv.indexOf('--output-format') + 1], 'stream-json');
+    assert.equal(stdin, 'STABLE\n\nVOLATILE');
+  } finally {
+    delete process.env.FAKE_ARGV_FILE;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('falls back to result text', async () => {
+  assert.deepEqual(await collect(cliLlm('result-only').ask(prompt)), ['Final text']);
+});
+
+test('non-zero exit with auth text names setup-token', async () => {
+  await assert.rejects(collect(cliLlm('auth-fail').ask(prompt)), (e) => {
+    assert.ok(e instanceof AssistantError);
+    assert.equal(e.status, 503);
+    assert.match(e.message, /claude setup-token/);
+    return true;
+  });
+});
+
+test('spawn ENOENT gives a fix-naming error', async () => {
+  const llm = createLlm({ provider: 'claude-code', claudePath: 'definitely-not-claude-xyz' }, { spawn });
+  await assert.rejects(collect(llm.ask(prompt)), (e) => {
+    assert.ok(e instanceof AssistantError);
+    assert.equal(e.status, 503);
+    assert.match(e.message, /CLAUDE_PATH/);
+    return true;
+  });
+});
+
+test('aborting the iterator kills the child', async () => {
+  let child;
+  const spy = (...args) => { child = spawn(...args); return child; };
+  const llm = createLlm({ provider: 'claude-code', claudePath: process.execPath, claudeArgs: [fixture] }, { spawn: spy });
+  process.env.FAKE_MODE = 'hang';
+  for await (const chunk of llm.ask(prompt)) {
+    assert.equal(chunk, 'first');
+    break;
+  }
+  const deadline = Date.now() + 2000;
+  while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.ok(child.exitCode !== null || child.signalCode !== null, 'child exited');
+});
+
+test('abort signal kills the child and ends the stream', async () => {
+  let child;
+  const spy = (...args) => { child = spawn(...args); return child; };
+  const llm = createLlm({ provider: 'claude-code', claudePath: process.execPath, claudeArgs: [fixture] }, { spawn: spy });
+  process.env.FAKE_MODE = 'hang';
+  const ac = new AbortController();
+  const out = [];
+  for await (const chunk of llm.ask({ ...prompt, signal: ac.signal })) {
+    out.push(chunk);
+    ac.abort();
+  }
+  assert.deepEqual(out, ['first']);
+  const deadline = Date.now() + 2000;
+  while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.ok(child.exitCode !== null || child.signalCode !== null, 'child exited');
+});
+
+test('claude-code health runs --version', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fake-claude-'));
+  process.env.FAKE_ARGV_FILE = path.join(dir, 'argv.json');
+  try {
+    assert.equal((await cliLlm('deltas').health()).ok, true);
+    assert.ok(JSON.parse(readFileSync(process.env.FAKE_ARGV_FILE, 'utf8')).argv.includes('--version'));
+    const missing = createLlm({ provider: 'claude-code', claudePath: 'definitely-not-claude-xyz' }, { spawn });
+    assert.equal((await missing.health()).ok, false);
+  } finally {
+    delete process.env.FAKE_ARGV_FILE;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function sseResponse(chunks, status = 200) {
+  const enc = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      for (const c of chunks) controller.enqueue(enc.encode(c));
+      controller.close();
+    },
+  });
+  return new Response(body, { status, headers: { 'content-type': 'text/event-stream' } });
+}
+
+test('anthropic streams SSE and sends cache_control', async () => {
+  const ev = (text) => `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })}\n\n`;
+  const second = ev('lo');
+  let seen;
+  const fakeFetch = async (url, init) => {
+    seen = { url, init };
+    return sseResponse([
+      'event: message_start\ndata: {"type":"message_start"}\n\n',
+      ev('Hel'),
+      second.slice(0, 30),
+      second.slice(30),
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ]);
+  };
+  const llm = createLlm({ provider: 'anthropic', apiKey: 'test-key' }, { fetch: fakeFetch });
+  const out = await collect(llm.ask({ ...prompt, model: 'claude-sonnet-4-5' }));
+  assert.deepEqual(out, ['Hel', 'lo']);
+  assert.equal(seen.url, 'https://api.anthropic.com/v1/messages');
+  assert.equal(seen.init.method, 'POST');
+  assert.equal(seen.init.headers['x-api-key'], 'test-key');
+  assert.equal(seen.init.headers['anthropic-version'], '2023-06-01');
+  const body = JSON.parse(seen.init.body);
+  assert.equal(body.stream, true);
+  assert.equal(body.max_tokens, 1024);
+  assert.equal(body.model, 'claude-sonnet-4-5');
+  assert.equal(body.system[0].text, 'SYS');
+  assert.equal(body.system[1].text, 'STABLE');
+  assert.equal(body.system[1].cache_control.type, 'ephemeral');
+  assert.deepEqual(body.messages, [{ role: 'user', content: 'VOLATILE' }]);
+});
+
+test('anthropic omits the cached block when stable is empty', async () => {
+  let body;
+  const fakeFetch = async (_url, init) => { body = JSON.parse(init.body); return sseResponse([]); };
+  const llm = createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch: fakeFetch });
+  await collect(llm.ask({ ...prompt, stable: '' }));
+  assert.equal(body.system.length, 1);
+});
+
+test('anthropic 401 names the key', async () => {
+  const llm = createLlm({ provider: 'anthropic', apiKey: 'bad' }, { fetch: async () => new Response('{}', { status: 401 }) });
+  await assert.rejects(collect(llm.ask(prompt)), (e) => {
+    assert.ok(e instanceof AssistantError);
+    assert.equal(e.status, 503);
+    assert.match(e.message, /ANTHROPIC_API_KEY/);
+    return true;
+  });
+});
+
+test('anthropic other errors carry the status', async () => {
+  const llm = createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch: async () => new Response('{}', { status: 529 }) });
+  await assert.rejects(collect(llm.ask(prompt)), (e) => e.status === 502 && /529/.test(e.message));
+});
+
+test('anthropic health needs a key and makes no request', async () => {
+  const fetch = async () => { throw new Error('no network'); };
+  assert.equal((await createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch }).health()).ok, true);
+  assert.equal((await createLlm({ provider: 'anthropic', apiKey: '' }, { fetch }).health()).ok, false);
+});

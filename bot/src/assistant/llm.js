@@ -1,0 +1,201 @@
+import { spawn as nodeSpawn } from 'node:child_process';
+
+export class AssistantError extends Error {
+  constructor(message, status = 502) {
+    super(message);
+    this.name = 'AssistantError';
+    this.status = status;
+  }
+}
+
+const AUTH_RE = /login|auth|token|expired/i;
+const NOT_FOUND = 'Claude Code was not found. Install it on the bot machine or set CLAUDE_PATH.';
+const NOT_SIGNED_IN = 'Claude Code is not signed in or its sign-in expired. Run "claude setup-token" on the bot machine.';
+
+// Claude Code CLI, streaming. The prompt goes on stdin; never use a shell.
+async function* askClaudeCode({ claudePath, claudeArgs, spawn }, { system, stable, volatile, model, signal }) {
+  const args = [
+    ...claudeArgs,
+    '-p', '--model', model,
+    '--strict-mcp-config', '--setting-sources', '',
+    '--no-session-persistence', '--tools', '',
+    '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
+    '--system-prompt', system,
+  ];
+  const child = spawn(claudePath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+
+  const queue = [];
+  let wake = null;
+  let finished = false;
+  let spawnError = null;
+  let exitCode = null;
+  let exitSignal = null;
+  let stderr = '';
+  let buffer = '';
+  let gotDelta = false;
+  let resultText = '';
+  let aborted = false;
+  const notify = () => { if (wake) { const w = wake; wake = null; w(); } };
+  const kill = () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGTERM'); } catch { /* already gone */ }
+    }
+  };
+  const onAbort = () => { aborted = true; kill(); };
+
+  const handleLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let msg;
+    try { msg = JSON.parse(trimmed); } catch { return; }
+    if (msg?.type === 'stream_event' && msg.event?.type === 'content_block_delta' && msg.event.delta?.type === 'text_delta') {
+      const text = msg.event.delta.text;
+      if (text) { gotDelta = true; queue.push(text); }
+    } else if (msg?.type === 'result' && typeof msg.result === 'string') {
+      resultText = msg.result;
+    }
+  };
+
+  child.on('error', (err) => { spawnError = err; finished = true; notify(); });
+  child.on('close', (code, sig) => {
+    if (buffer) { handleLine(buffer); buffer = ''; }
+    exitCode = code; exitSignal = sig; finished = true; notify();
+  });
+  child.stdout?.on('data', (chunk) => {
+    buffer += chunk.toString('utf8');
+    let nl;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      handleLine(buffer.slice(0, nl));
+      buffer = buffer.slice(nl + 1);
+    }
+    notify();
+  });
+  // stderr is only used to classify errors; it may echo prompt text, so it is never logged.
+  child.stderr?.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk.toString('utf8'); });
+  child.stdin?.on('error', () => {});
+
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+
+  try {
+    child.stdin?.end(`${stable}\n\n${volatile}`);
+    for (;;) {
+      if (queue.length) { yield queue.shift(); continue; }
+      if (finished) break;
+      await new Promise((r) => { wake = r; });
+    }
+    if (spawnError) {
+      if (spawnError.code === 'ENOENT') throw new AssistantError(NOT_FOUND, 503);
+      throw new AssistantError('Claude Code could not be started.', 502);
+    }
+    if (aborted) return;
+    if (exitCode !== 0) {
+      if (AUTH_RE.test(stderr) || AUTH_RE.test(resultText)) throw new AssistantError(NOT_SIGNED_IN, 503);
+      throw new AssistantError(`Claude Code failed (exit ${exitCode ?? exitSignal}).`, 502);
+    }
+    if (!gotDelta && resultText) yield resultText;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    kill();
+  }
+}
+
+function claudeCodeHealth({ claudePath, claudeArgs, spawn }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
+    let child;
+    try {
+      child = spawn(claudePath, [...claudeArgs, '--version'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      return resolve({ ok: false, detail: 'Claude Code could not be started.' });
+    }
+    const timer = setTimeout(() => { try { child.kill('SIGTERM'); } catch { /* gone */ } done({ ok: false, detail: 'Claude Code --version timed out.' }); }, 10000);
+    child.stdout?.resume();
+    child.stderr?.resume();
+    child.on('error', (err) => done({ ok: false, detail: err.code === 'ENOENT' ? NOT_FOUND : 'Claude Code could not be started.' }));
+    child.on('close', (code) => done(code === 0 ? { ok: true, detail: 'Claude Code found.' } : { ok: false, detail: `Claude Code --version failed (exit ${code}).` }));
+  });
+}
+
+async function* askAnthropic({ apiKey, fetch }, { system, stable, volatile, model, signal }) {
+  const systemBlocks = [{ type: 'text', text: system }];
+  if (stable) systemBlocks.push({ type: 'text', text: stable, cache_control: { type: 'ephemeral' } });
+  let res;
+  try {
+    res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 1024,
+        stream: true,
+        system: systemBlocks,
+        messages: [{ role: 'user', content: volatile }],
+      }),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) return;
+    throw new AssistantError('Could not reach the Anthropic API.', 502);
+  }
+  if (res.status === 401) throw new AssistantError('The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.', 503);
+  if (!res.ok) throw new AssistantError(`Anthropic API error ${res.status}.`, 502);
+  if (!res.body) return;
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const parse = (line) => {
+    if (!line.startsWith('data:')) return null;
+    try {
+      const msg = JSON.parse(line.slice(5).trim());
+      if (msg?.type === 'content_block_delta' && typeof msg.delta?.text === 'string') return msg.delta.text;
+    } catch { /* ignore */ }
+    return null;
+  };
+  try {
+    for (;;) {
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (err) {
+        if (signal?.aborted) return;
+        throw new AssistantError('The Anthropic stream was interrupted.', 502);
+      }
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        const text = parse(buffer.slice(0, nl).replace(/\r$/, ''));
+        buffer = buffer.slice(nl + 1);
+        if (text) yield text;
+      }
+    }
+    const tail = parse(buffer.trim());
+    if (tail) yield tail;
+  } finally {
+    try { await reader.cancel(); } catch { /* already closed */ }
+  }
+}
+
+export function createLlm(llmConfig = {}, { spawn = nodeSpawn, fetch = globalThis.fetch } = {}) {
+  const { provider, apiKey, claudePath = 'claude', claudeArgs = [] } = llmConfig;
+  if (provider === 'anthropic') {
+    return {
+      ask: (req) => askAnthropic({ apiKey, fetch }, req),
+      health: async () => (apiKey ? { ok: true, detail: 'API key configured.' } : { ok: false, detail: 'ANTHROPIC_API_KEY is not set.' }),
+    };
+  }
+  const cli = { claudePath: claudePath || 'claude', claudeArgs, spawn };
+  return {
+    ask: (req) => askClaudeCode(cli, req),
+    health: () => claudeCodeHealth(cli),
+  };
+}
