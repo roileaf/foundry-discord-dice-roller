@@ -110,7 +110,7 @@ jobs:
             lang/                                \
             assets/                              \
             bot/                                 \
-            --exclude '*.test.js' 'bot/test/*' 'bot/node_modules/*' 'bot/data/*' 'bot/.env'
+            --exclude '*.test.js' 'bot/test/*' 'bot/node_modules/*' 'bot/data/*' 'bot/.env' 'bot/whisper/.venv/*'
 
       - name: Update Release With Files
         id: create_version_release

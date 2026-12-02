@@ -60,6 +60,28 @@ If Foundry is served over **https**, the bot URL has to be **https** too, becaus
 
 If you open Foundry at a public address (e.g. `https://you.duckdns.org:30000`) and the bot runs on `localhost`, Chrome may ask once to allow **local network access**. Allow it, or the first sync fails with "Can't reach the bot".
 
+## Live GM assistant (optional)
+
+A GM-only helper in Foundry that listens to the game's Discord voice channel and answers the GM's questions. It is off unless `ASSISTANT=on`: with it off, no voice code is loaded and there is no `/assistant` command. Full guide: the wiki's [Live Assistant](https://github.com/roileaf/squire/wiki/Live-Assistant) page.
+
+To enable it, add to `.env` (see `.env.example`), run `npm run register` to add `/assistant`, and restart:
+
+| Variable | Meaning |
+|---|---|
+| `ASSISTANT` | `on` to enable |
+| `ASSISTANT_STT_URL` | Speech-to-text server, default `http://127.0.0.1:8790` |
+| `ASSISTANT_STT_KEY`, `ASSISTANT_STT_MODEL` | Optional, for a cloud transcriber |
+| `ASSISTANT_STT_LANGUAGE` | e.g. `he`, `en`; empty detects |
+| `ASSISTANT_LLM` | `claude-code` (default) or `anthropic` |
+| `ANTHROPIC_API_KEY` | Required for `anthropic` |
+| `ASSISTANT_MODEL_FAST`, `ASSISTANT_MODEL_DEEP` | Default `haiku`, `sonnet` |
+| `CLAUDE_PATH` | Claude Code executable, default `claude` (on Windows `claude.exe`, not a `.cmd` shim) |
+
+- **Local Whisper:** `bot/whisper` is an optional OpenAI-compatible transcriber on faster-whisper. See [`whisper/README.md`](whisper/README.md). It has no authentication, so keep it on localhost or a private network.
+- **Claude Code** needs `claude setup-token` on this machine for unattended use. Each answer starts a fresh CLI, so expect 10-15 seconds; the Anthropic API gives first words in about 2-3 seconds.
+- **Privacy:** transcript text and Foundry context go to Anthropic; audio goes to the transcriber you choose. No audio is stored; the transcript stays in memory and is cleared when listening stops. Players can `/assistant optout`.
+- The bot listens in one voice channel at a time.
+
 ## Hosting notes
 
 - The bot keeps everything in `DATA_DIR/store.json`. On Fly, Railway and similar hosts, mount a persistent volume there.

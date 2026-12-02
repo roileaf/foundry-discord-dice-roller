@@ -32,6 +32,7 @@ Works with **Pathfinder 2e, Starfinder 2e, D&D 5e, Draw Steel and Daggerheart**,
 - **A battle map in Discord.** `/map` shows the active scene with a lettered grid; players move their tokens with arrows or "go to F7", around walls and enemies, with distance counted against their Speed. Moves land in Foundry when the GM opens the world.
 - **`/search` the compendiums** from Discord: spells, feats, items, actions, conditions, with their traits, details and full text. The GM picks which compendiums are searchable.
 - **Kingmaker kingdom turns** (PF2e, with PF2e Kingmaker Tools): `/kingdom` shows the kingdom, rolls activities with its real modifiers, and runs the turn steps, with Apply buttons for the GM.
+- **Live GM assistant (optional).** A GM-only window listens to your Discord voice channel and suggests what an NPC says or what happens next, from the transcript, your journals and the scene. Off by default; see the wiki's Live Assistant page.
 - **Everything ends up in Foundry.** Discord rolls are imported into chat. Approved changes are applied as soon as a GM has the world open.
 
 ## Install

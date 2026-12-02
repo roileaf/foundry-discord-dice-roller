@@ -12,6 +12,14 @@ To move over (once):
 
 The GitHub repository is now `roileaf/squire`; old links redirect.
 
+**Live GM assistant (optional, off by default).** A GM-only window in Foundry listens to your game's Discord voice channel and, when you ask, suggests what an NPC says or what happens next, using the transcript, the scene, journals, combat and an "Assistant Notes" journal.
+
+- **Turn it on in two places:** `ASSISTANT=on` in the bot's `.env`, then run `npm run register` (adds `/assistant`) and restart; and the **Live assistant** setting in Foundry, which adds a hat button to the Tokens controls.
+- **Pick your providers:** speech-to-text from the local Whisper server in `bot/whisper` or any OpenAI-compatible cloud endpoint; Claude from the Claude Code CLI (`claude setup-token`) or an Anthropic API key. The API gives first words in about 2-3 seconds; Claude Code takes 10-15 seconds per answer.
+- **Consent:** the bot announces in Discord that it is listening, and players can run `/assistant optout` to stop being transcribed and delete their lines at once.
+- **Privacy:** transcript text and Foundry context go to Anthropic; audio goes only to the transcriber you choose. No audio is stored, and the transcript stays in the bot's memory until listening stops.
+- It listens in one voice channel at a time. Full guide on the wiki: Live Assistant.
+
 ## 0.8.0
 
 Update the Foundry module and the bot.
