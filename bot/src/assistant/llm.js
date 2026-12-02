@@ -202,12 +202,14 @@ export function createLlm(llmConfig = {}, { spawn = nodeSpawn, fetch = globalThi
   const { provider, apiKey, claudePath = 'claude', claudeArgs = [] } = llmConfig;
   if (provider === 'anthropic') {
     return {
+      provider,
       ask: (req) => askAnthropic({ apiKey, fetch }, req),
       health: async () => (apiKey ? { ok: true, detail: 'API key configured.' } : { ok: false, detail: 'ANTHROPIC_API_KEY is not set.' }),
     };
   }
   const cli = { claudePath: claudePath || 'claude', claudeArgs, spawn };
   return {
+    provider,
     ask: (req) => askClaudeCode(cli, req),
     health: () => claudeCodeHealth(cli),
   };

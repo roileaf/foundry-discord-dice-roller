@@ -1,0 +1,182 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createStore } from '../src/store.js';
+import { buildServer } from '../src/http.js';
+import { AssistantError } from '../src/assistant/llm.js';
+
+const TOKEN = 'secret-token';
+const ORIGIN = 'http://localhost:30000';
+const auth = { authorization: `Bearer ${TOKEN}` };
+
+async function server(assistant) {
+  const store = await createStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-asst-')));
+  return buildServer({ store, token: TOKEN, origin: ORIGIN, assistant });
+}
+
+const fake = (over = {}) => ({
+  channels: async () => [{ id: '333333333333333333', name: 'Table', members: 2 }],
+  listen: async ({ channelId }) => ({ ok: true, channel: { id: channelId, name: 'Table' } }),
+  stop: async () => {},
+  status: (world) => ({ listening: false, world }),
+  ask: async function* () {
+    yield 'a';
+    yield 'b';
+  },
+  summary: async () => 'recap',
+  ...over,
+});
+
+test('assistant routes 404 when assistant is off', async () => {
+  const app = await server(null);
+  const res = await app.inject({ method: 'GET', url: '/api/assistant/status?world=A', headers: auth });
+  assert.equal(res.statusCode, 404);
+});
+
+test('assistant routes require auth', async () => {
+  const app = await server(fake());
+  assert.equal((await app.inject({ method: 'GET', url: '/api/assistant/status?world=A' })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/assistant/ask', payload: { world: 'A', question: 'q' } })).statusCode, 401);
+});
+
+test('channels, status, stop and summary', async () => {
+  const app = await server(fake());
+  const ch = await app.inject({ method: 'GET', url: '/api/assistant/channels', headers: auth });
+  assert.equal(ch.json().channels[0].name, 'Table');
+  const st = await app.inject({ method: 'GET', url: '/api/assistant/status?world=A', headers: auth });
+  assert.deepEqual(st.json(), { listening: false, world: 'A' });
+  assert.equal((await app.inject({ method: 'GET', url: '/api/assistant/status', headers: auth })).statusCode, 400);
+  const stop = await app.inject({ method: 'POST', url: '/api/assistant/stop', headers: auth, payload: { world: 'A' } });
+  assert.deepEqual(stop.json(), { ok: true });
+  const sum = await app.inject({ method: 'POST', url: '/api/assistant/summary', headers: auth, payload: { world: 'A' } });
+  assert.deepEqual(sum.json(), { summary: 'recap' });
+});
+
+test('listen passes the channel id and returns the result', async () => {
+  let seen;
+  const app = await server(fake({ listen: async (a) => ((seen = a), { ok: true, channel: { id: a.channelId, name: 'T' } }) }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/listen', headers: auth, payload: { world: 'A', worldTitle: 'Atlas', channel: '333333333333333333' } });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(seen, { world: 'A', worldTitle: 'Atlas', channelId: '333333333333333333' });
+  assert.equal(res.json().ok, true);
+});
+
+test('listen maps AssistantError status', async () => {
+  const app = await server(fake({ listen: async () => { throw new AssistantError('already listening for X', 409); } }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/listen', headers: auth, payload: { world: 'A', worldTitle: 'Y', channel: '3' } });
+  assert.equal(res.statusCode, 409);
+  assert.deepEqual(res.json(), { error: 'already listening for X' });
+});
+
+test('listen unknown errors are 500 without the message', async () => {
+  const app = await server(fake({ listen: async () => { throw new Error('secret detail'); } }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/listen', headers: auth, payload: { world: 'A', worldTitle: 'Y', channel: '3' } });
+  assert.equal(res.statusCode, 500);
+  assert.deepEqual(res.json(), { error: 'assistant failed' });
+});
+
+test('ask streams text/plain with CORS headers', async () => {
+  let seen;
+  const app = await server(fake({ ask: async function* (a) { seen = a; yield 'a'; yield 'b'; } }));
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/assistant/ask',
+    headers: { ...auth, origin: ORIGIN },
+    payload: { world: 'A', question: 'what now?', quick: 'recap', depth: 'deep', context: { scene: 'x' } },
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body, 'ab');
+  assert.match(res.headers['content-type'], /^text\/plain/);
+  assert.equal(res.headers['access-control-allow-origin'], ORIGIN);
+  assert.equal(seen.world, 'A');
+  assert.equal(seen.question, 'what now?');
+  assert.equal(seen.quick, 'recap');
+  assert.equal(seen.depth, 'deep');
+  assert.deepEqual(seen.context, { scene: 'x' });
+  assert.ok(seen.signal instanceof AbortSignal);
+});
+
+test('ask does not send CORS headers to an unknown origin', async () => {
+  const app = await server(fake());
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/ask', headers: { ...auth, origin: 'http://evil.example' }, payload: { world: 'A', question: 'q' } });
+  assert.equal(res.body, 'ab');
+  assert.equal(res.headers['access-control-allow-origin'], undefined);
+});
+
+test('ask error before first chunk is JSON', async () => {
+  const app = await server(fake({ ask: async function* () { throw new AssistantError('Claude Code was not found.', 503); } }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/ask', headers: { ...auth, origin: ORIGIN }, payload: { world: 'A', question: 'q' } });
+  assert.equal(res.statusCode, 503);
+  assert.deepEqual(res.json(), { error: 'Claude Code was not found.' });
+  assert.equal(res.headers['access-control-allow-origin'], ORIGIN);
+});
+
+test('ask unknown error before first chunk is 500', async () => {
+  const app = await server(fake({ ask: async function* () { throw new Error('boom text'); } }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/ask', headers: auth, payload: { world: 'A', question: 'q' } });
+  assert.equal(res.statusCode, 500);
+  assert.deepEqual(res.json(), { error: 'assistant failed' });
+});
+
+test('ask error mid-stream appends warning', async () => {
+  const app = await server(fake({ ask: async function* () { yield 'part'; throw new AssistantError('cut off', 502); } }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/ask', headers: auth, payload: { world: 'A', question: 'q' } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body, 'part\n\n⚠️ cut off');
+});
+
+test('ask with an empty stream is an empty 200', async () => {
+  const app = await server(fake({ ask: async function* () {} }));
+  const res = await app.inject({ method: 'POST', url: '/api/assistant/ask', headers: auth, payload: { world: 'A', question: 'q' } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body, '');
+});
+
+test('client abort ends the stream', async () => {
+  let signal;
+  const app = await server(
+    fake({
+      ask: async function* (a) {
+        signal = a.signal;
+        yield 'first';
+        await new Promise((resolve) => a.signal.addEventListener('abort', resolve, { once: true }));
+        yield 'never';
+      },
+    }),
+  );
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  try {
+    const port = app.server.address().port;
+    const ctl = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${port}/api/assistant/ask`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ world: 'A', question: 'q' }),
+      signal: ctl.signal,
+    });
+    const reader = res.body.getReader();
+    const { value } = await reader.read();
+    assert.equal(new TextDecoder().decode(value), 'first');
+    ctl.abort();
+    await reader.read().catch(() => {});
+    const until = Date.now() + 1000;
+    while (!signal?.aborted && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(signal.aborted, true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('world and question validated', async () => {
+  const app = await server(fake());
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers: auth, payload });
+  assert.equal((await post('/api/assistant/ask', { world: 'A', question: 'x'.repeat(2001) })).statusCode, 400);
+  assert.equal((await post('/api/assistant/ask', { world: '', question: 'q' })).statusCode, 400);
+  assert.equal((await post('/api/assistant/ask', { world: 'w'.repeat(201), question: 'q' })).statusCode, 400);
+  assert.equal((await post('/api/assistant/ask', { world: 'A', question: 5 })).statusCode, 400);
+  assert.equal((await post('/api/assistant/stop', { world: '' })).statusCode, 400);
+  assert.equal((await post('/api/assistant/summary', {})).statusCode, 400);
+  assert.equal((await post('/api/assistant/listen', { world: 'A', worldTitle: 'T' })).statusCode, 400);
+});

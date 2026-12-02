@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import { timingSafeEqual } from 'node:crypto';
 import { snapshotAgeDays } from './actors.js';
 import { RULES } from './rules.js';
+import { registerAssistantRoutes } from './assistant/routes.js';
 
 const SNAPSHOT_LIMIT = 1_048_576;
 const SEARCH_PART_LIMIT = 4 * 1_048_576;
@@ -108,7 +109,7 @@ function imageBuffer(data) {
   return (jpeg || png || webp) && completeImage(buf) ? buf : null;
 }
 
-export function buildServer({ store, search = null, maps = null, token, origin, logger = false, onActionsDone = () => {} }) {
+export function buildServer({ store, search = null, maps = null, assistant = null, token, origin, logger = false, onActionsDone = () => {} }) {
   const app = Fastify({ logger, bodyLimit: SNAPSHOT_LIMIT });
   const origins = String(origin ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   app.register(cors, { origin: origins, methods: ['GET', 'POST', 'DELETE'], allowedHeaders: ['authorization', 'content-type'] });
@@ -245,6 +246,8 @@ export function buildServer({ store, search = null, maps = null, token, origin, 
     await store.ack(world, upToId, Array.isArray(req.body?.rolls) ? req.body.rolls : undefined);
     return { ok: true };
   });
+
+  if (assistant) registerAssistantRoutes(app, { assistant, requireAuth });
 
   return app;
 }

@@ -5,6 +5,7 @@ import { createSearchStore } from './search-store.js';
 import { createMapStore } from './map-store.js';
 import { buildServer } from './http.js';
 import { createHandlers } from './handlers.js';
+import { loadAssistantConfig } from './assistant/config.js';
 
 if (insideFoundryModule(process.cwd()) && process.env.ALLOW_INSIDE_FOUNDRY !== '1') {
   console.error(
@@ -21,13 +22,25 @@ const store = await createStore(config.dataDir);
 const search = await createSearchStore(config.dataDir);
 const maps = await createMapStore(config.dataDir);
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+const acfg = loadAssistantConfig(process.env);
+const intents = [GatewayIntentBits.Guilds];
+if (acfg.enabled) intents.push(GatewayIntentBits.GuildVoiceStates);
+const client = new Client({ intents });
 const handlers = createHandlers({ store, search, maps, gmIds: config.gmIds, allowedChannels: config.allowedChannels, client });
+
+let assistant = null;
+if (acfg.enabled) {
+  // Imported only when on, so the voice libraries never load otherwise.
+  const { createAssistantRuntime } = await import('./assistant/index.js');
+  ({ assistant } = await createAssistantRuntime({ env: process.env, client, dataDir: config.dataDir }));
+  console.log(`[squire] Live assistant on (stt: ${new URL(acfg.stt.url).host}, claude: ${acfg.llm.provider})`);
+}
 
 const app = buildServer({
   store,
   search,
   maps,
+  assistant,
   token: config.foundryToken,
   origin: config.foundryOrigin,
   logger: { level: 'warn' },
@@ -36,7 +49,20 @@ const app = buildServer({
 await app.listen({ port: config.port, host: '0.0.0.0' });
 console.log(`[squire] HTTP API listening on :${config.port}`);
 
+const guarded = (fn) => async (...args) => {
+  try {
+    await fn(...args);
+  } catch (err) {
+    console.warn('[squire] assistant:', err?.message ?? 'error');
+  }
+};
+
+if (assistant) {
+  client.on(Events.VoiceStateUpdate, guarded((a, b) => assistant.onVoiceStateUpdate(a, b)));
+}
+
 client.on(Events.InteractionCreate, (i) => {
+  if (assistant && i.isChatInputCommand() && i.commandName === 'assistant') return guarded((x) => assistant.onCommand(x))(i);
   if (i.isChatInputCommand()) return handlers.onCommand(i);
   if (i.isAutocomplete()) return handlers.onAutocomplete(i);
   if (i.isButton()) return handlers.onButton(i);

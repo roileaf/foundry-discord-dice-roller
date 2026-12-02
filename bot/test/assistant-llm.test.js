@@ -105,6 +105,7 @@ test('claude-code health runs --version', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'fake-claude-'));
   process.env.FAKE_ARGV_FILE = path.join(dir, 'argv.json');
   try {
+    assert.equal(cliLlm('deltas').provider, 'claude-code');
     assert.equal((await cliLlm('deltas').health()).ok, true);
     assert.ok(JSON.parse(readFileSync(process.env.FAKE_ARGV_FILE, 'utf8')).argv.includes('--version'));
     const missing = createLlm({ provider: 'claude-code', claudePath: 'definitely-not-claude-xyz' }, { spawn });

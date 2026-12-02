@@ -1,0 +1,112 @@
+import { AssistantError } from './llm.js';
+
+const BODY_LIMIT = 1_048_576;
+const MAX_WORLD = 200;
+const MAX_QUESTION = 2000;
+const MAX_SHORT = 200;
+
+const text = (v, max) => (typeof v === 'string' && v.trim() && v.length <= max ? v : null);
+
+function fail(reply, err, req) {
+  if (err instanceof AssistantError) return reply.code(err.status).send({ error: err.message });
+  // Message only: never log the request body (it holds transcript-derived text).
+  req.log?.warn?.(`assistant: ${err?.message ?? 'error'}`);
+  return reply.code(500).send({ error: 'assistant failed' });
+}
+
+/** /api/assistant/*: the Foundry module's window onto the live assistant service. */
+export function registerAssistantRoutes(app, { assistant, requireAuth }) {
+  const bad = (reply, msg) => reply.code(400).send({ error: msg });
+  const guard = (handler) => async (req, reply) => {
+    try {
+      return await handler(req, reply);
+    } catch (err) {
+      return fail(reply, err, req);
+    }
+  };
+
+  app.get('/api/assistant/channels', { preHandler: requireAuth }, guard(async () => ({ channels: await assistant.channels() })));
+
+  app.post('/api/assistant/listen', { preHandler: requireAuth }, guard(async (req, reply) => {
+    const { world, worldTitle, channel } = req.body ?? {};
+    if (!text(world, MAX_WORLD) || !text(worldTitle, MAX_WORLD) || !text(channel, MAX_SHORT)) {
+      return bad(reply, 'world, worldTitle and channel are required');
+    }
+    return assistant.listen({ world, worldTitle, channelId: channel });
+  }));
+
+  app.post('/api/assistant/stop', { preHandler: requireAuth }, guard(async (req, reply) => {
+    const world = req.body?.world;
+    if (!text(world, MAX_WORLD)) return bad(reply, 'world is required');
+    await assistant.stop(world);
+    return { ok: true };
+  }));
+
+  app.get('/api/assistant/status', { preHandler: requireAuth }, guard(async (req, reply) => {
+    const world = req.query?.world;
+    if (!text(world, MAX_WORLD)) return bad(reply, 'world is required');
+    return assistant.status(world);
+  }));
+
+  app.post('/api/assistant/summary', { preHandler: requireAuth }, guard(async (req, reply) => {
+    const world = req.body?.world;
+    if (!text(world, MAX_WORLD)) return bad(reply, 'world is required');
+    return { summary: await assistant.summary(world) };
+  }));
+
+  app.post('/api/assistant/ask', { preHandler: requireAuth, bodyLimit: BODY_LIMIT }, async (req, reply) => {
+    const { world, question, quick, target, depth, context } = req.body ?? {};
+    if (!text(world, MAX_WORLD)) return bad(reply, 'world is required');
+    if (question != null && (typeof question !== 'string' || question.length > MAX_QUESTION)) {
+      return bad(reply, `question must be text of at most ${MAX_QUESTION} characters`);
+    }
+
+    const controller = new AbortController();
+    // The response's close (not the request's, which fires once the body is read) means the client went away.
+    reply.raw.on('close', () => {
+      if (!reply.raw.writableFinished) controller.abort();
+    });
+    const iterator = assistant
+      .ask({
+        world,
+        question: question ?? '',
+        quick: typeof quick === 'string' ? quick.slice(0, MAX_SHORT) : undefined,
+        target: typeof target === 'string' ? target.slice(0, MAX_SHORT) : undefined,
+        depth: depth === 'deep' ? 'deep' : 'fast',
+        context: context && typeof context === 'object' ? context : {},
+        signal: controller.signal,
+      })
+      [Symbol.asyncIterator]();
+
+    try {
+      // Pull the first chunk before hijacking so an early failure can still be a normal JSON reply.
+      let step;
+      try {
+        step = await iterator.next();
+      } catch (err) {
+        return fail(reply, err, req);
+      }
+
+      reply.hijack();
+      const raw = reply.raw;
+      // The CORS plugin already put its headers on the reply; carry them onto the raw response.
+      raw.writeHead(200, { ...reply.getHeaders(), 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      try {
+        while (!step.done && !raw.destroyed) {
+          raw.write(step.value);
+          step = await iterator.next();
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          req.log?.warn?.(`assistant: ${err?.message ?? 'error'}`);
+          const msg = err instanceof AssistantError ? err.message : 'assistant failed';
+          if (!raw.destroyed) raw.write(`\n\n⚠️ ${msg}`);
+        }
+      }
+      raw.end();
+    } finally {
+      // Stop a still-running generator (client gone); swallow anything it throws on the way out.
+      await iterator.return?.().catch(() => {});
+    }
+  });
+}
