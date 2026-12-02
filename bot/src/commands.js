@@ -11,3 +11,17 @@ export const commands = [
   { name: 'search', description: 'Look up a spell, feat, item, action or condition from the compendiums (opens a pop-up)' },
   { name: 'link', description: 'Show your Discord ID, this channel ID and your linked character' },
 ];
+
+const assistantCommand = {
+  name: 'assistant',
+  description: 'GM assistant voice transcription: opt out or back in',
+  options: [
+    { type: 1, name: 'optout', description: 'Stop the bot transcribing your voice (and delete what it has)' },
+    { type: 1, name: 'optin', description: 'Allow the bot to transcribe your voice for the GM assistant again' },
+  ],
+};
+
+/** The commands to register: the base set, plus /assistant when ASSISTANT=on. */
+export function commandsFor(env = process.env) {
+  return env.ASSISTANT === 'on' ? [...commands, assistantCommand] : [...commands];
+}
