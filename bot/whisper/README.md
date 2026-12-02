@@ -24,7 +24,15 @@ python -m venv .venv
 ```
 
 The first start downloads the model (about 1.5 GB). Wait for `listening on 127.0.0.1:8790`.
-Omit `--lang` to detect the language per clip.
+Omit `--lang` to detect the language per clip. Fixing the language is more accurate when the table mostly speaks one language (detection on short clips can guess wrong).
+
+**Hebrew tables:** use ivrit-ai's Hebrew-trained model, same speed, much better Hebrew:
+
+```
+.venv\Scripts\python server.py --model ivrit-ai/whisper-large-v3-turbo-ct2 --lang he
+```
+
+When the GM presses Listen, the Foundry window sends campaign names (PCs, tokens, scenes, NPCs, journal titles); the server uses them as hotwords so names come out spelled right.
 
 ## Docker (NVIDIA GPU)
 

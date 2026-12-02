@@ -540,3 +540,9 @@ test('after a quiet spell the last lines still count as Right now', async () => 
   assert.match(nowPart, /last thing/);
   assert.doesNotMatch(nowPart, /first thing/);
 });
+
+test('listen keeps a cleaned vocabulary for the session', async () => {
+  const env = setup();
+  await env.assistant.listen(listenArgs({ vocabulary: ['Bokken', ' Oleg ', 'Bokken', ''] }));
+  assert.equal(env.assistant.vocabulary('w1'), 'Bokken, Oleg');
+});

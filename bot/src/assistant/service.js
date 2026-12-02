@@ -9,6 +9,21 @@ const READY_MS = 20_000;
 const RECONNECT_MS = 5000;
 const RECONNECT_TRIES = 3;
 const STATUS_LINES = 8;
+const VOCAB_MAX_CHARS = 600;
+
+/** Unique trimmed names joined for the transcriber, capped (Whisper's prompt is short). */
+function vocabularyPrompt(list) {
+  const out = [];
+  let len = 0;
+  for (const raw of Array.isArray(list) ? list : []) {
+    const name = String(raw ?? '').trim();
+    if (!name || out.includes(name)) continue;
+    if (len + name.length + 2 > VOCAB_MAX_CHARS) break;
+    out.push(name);
+    len += name.length + 2;
+  }
+  return out.join(', ');
+}
 const NOW_MS = 3 * MIN_MS;
 const NOW_LINES = 8;
 const NOW_MIN_LINES = 2;
@@ -87,13 +102,13 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     });
   }
 
-  async function listen({ world, worldTitle, channelId }) {
+  async function listen({ world, worldTitle, channelId, vocabulary }) {
     if (session && session.world !== world) {
       throw new AssistantError(`already listening for ${session.worldTitle}`, 409);
     }
     if (session) await stop(world);
     // Claim the single session slot before any await so overlapping calls see it.
-    const current = { world, worldTitle, pending: true, closed: false, channel: null, connection: null, receiver: null, summaryPending: 0 };
+    const current = { world, worldTitle, pending: true, closed: false, channel: null, connection: null, receiver: null, summaryPending: 0, prompt: vocabularyPrompt(vocabulary) };
     session = current;
     try {
       return await join(current, channelId);
@@ -154,7 +169,8 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
       connection,
       EndBehaviorType: voice.EndBehaviorType,
       makeDecoder,
-      transcriber,
+      // Every clip of this session is transcribed with its vocabulary (campaign names).
+      transcriber: { transcribe: (pcm) => transcriber.transcribe(pcm, current.prompt ? { prompt: current.prompt } : {}) },
       // Only the live session may add lines (stop/opt-out can land while a name lookup is in flight).
       onLine: (line) => {
         if (session === current && !optOut.has(line.userId)) transcript.add(world, line);
@@ -269,5 +285,10 @@ export function createAssistant({ client, voice, makeDecoder, transcriber, llm, 
     });
   }
 
-  return { channels, listen, stop, clear, status, ask, summary, onVoiceStateUpdate, onCommand };
+  /** The vocabulary prompt of this world's live session ('' when none). */
+  function vocabulary(world) {
+    return session && session.world === world ? session.prompt : '';
+  }
+
+  return { channels, listen, stop, clear, vocabulary, status, ask, summary, onVoiceStateUpdate, onCommand };
 }

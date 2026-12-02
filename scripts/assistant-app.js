@@ -1,7 +1,7 @@
 import { MODULE_ID, getSetting, setSetting } from './settings.js';
 import { botRequest, botStream, notifyOnce } from './api.js';
 import { appendToNotes, gatherContext } from './assistant-gather.js';
-import { quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine } from './lib/assistant-ui.js';
+import { quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine, campaignVocabulary } from './lib/assistant-ui.js';
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -38,6 +38,19 @@ const STREAM_LOCKED = '[data-action="ask"], [data-action="quick"], [data-action=
 
 const t = (key) => game.i18n.localize(`SQUIRE.Assistant.${key}`);
 const world = () => game.world.id;
+
+/** Campaign names that help the transcriber spell them: PCs, tokens on the scene, places, NPCs, journals. */
+function listenVocabulary() {
+  const notesId = getSetting('assistantNotesId');
+  return campaignVocabulary([
+    game.actors.filter((a) => a.hasPlayerOwner && a.type === 'character').map((a) => a.name),
+    (canvas?.tokens?.placeables ?? []).map((t) => t.name),
+    [canvas?.scene?.name],
+    game.scenes.map((s) => s.name),
+    game.actors.filter((a) => !a.hasPlayerOwner).map((a) => a.name),
+    game.journal.filter((j) => j.id !== notesId).map((j) => j.name),
+  ]);
+}
 
 /** GM-only window onto the bot's live assistant: listen in voice, ask, save to the notes journal. */
 export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
@@ -291,7 +304,7 @@ export class AssistantApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static async #onListen() {
     const channel = this.element.querySelector('select[name="channel"]')?.value || this.#channel;
     if (!channel) return;
-    await this.#withBusy(() => botRequest('POST', '/api/assistant/listen', { world: world(), worldTitle: game.world.title, channel }));
+    await this.#withBusy(() => botRequest('POST', '/api/assistant/listen', { world: world(), worldTitle: game.world.title, channel, vocabulary: listenVocabulary() }));
     this.#resetUsage();
     await this.#refresh();
   }

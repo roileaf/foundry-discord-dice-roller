@@ -59,7 +59,7 @@ test('listen passes the channel id and returns the result', async () => {
   const app = await server(fake({ listen: async (a) => ((seen = a), { ok: true, channel: { id: a.channelId, name: 'T' } }) }));
   const res = await app.inject({ method: 'POST', url: '/api/assistant/listen', headers: auth, payload: { world: 'A', worldTitle: 'Atlas', channel: '333333333333333333' } });
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(seen, { world: 'A', worldTitle: 'Atlas', channelId: '333333333333333333' });
+  assert.deepEqual(seen, { world: 'A', worldTitle: 'Atlas', channelId: '333333333333333333', vocabulary: [] });
   assert.equal(res.json().ok, true);
 });
 
@@ -200,4 +200,12 @@ test('ask sends the prompt size as an exposed header', async () => {
   const res = await app.inject({ method: 'POST', url: '/api/assistant/ask', headers: { ...auth, origin: ORIGIN }, payload: { world: 'A', question: 'q' } });
   assert.equal(res.headers['x-squire-prompt-tokens'], '1234');
   assert.match(String(res.headers['access-control-expose-headers']), /x-squire-prompt-tokens/i);
+});
+
+test('listen passes a cleaned vocabulary list', async () => {
+  let seen;
+  const app = await server(fake({ listen: async (a) => ((seen = a), { ok: true, channel: { id: a.channelId, name: 'T' } }) }));
+  const payload = { world: 'A', worldTitle: 'Atlas', channel: '333333333333333333', vocabulary: ['Bokken', 7, 'x'.repeat(200), 'Oleg'] };
+  await app.inject({ method: 'POST', url: '/api/assistant/listen', headers: auth, payload });
+  assert.deepEqual(seen.vocabulary, ['Bokken', 'Oleg']);
 });

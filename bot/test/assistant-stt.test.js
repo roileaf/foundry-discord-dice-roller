@@ -95,3 +95,14 @@ test('timeout counts as drop', async () => {
     assert.equal(t.status().ok, false);
   } finally { await srv.close(); }
 });
+
+test('sends a vocabulary prompt only when given', async () => {
+  const srv = await startServer(okJson('hi'));
+  try {
+    const t = createTranscriber({ url: srv.url, key: '', model: '', language: 'he' });
+    await t.transcribe(pcm, { prompt: 'Bokken, Oleg' });
+    await t.transcribe(pcm);
+    assert.match(srv.requests[0].body, /name="prompt"\r\n\r\nBokken, Oleg/);
+    assert.doesNotMatch(srv.requests[1].body, /name="prompt"/);
+  } finally { await srv.close(); }
+});

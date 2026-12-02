@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QUICK_HINTS, quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine } from './assistant-ui.js';
+import { QUICK_HINTS, quickQuery, statusKey, answerBlocks, textDir, formatUsage, sourcesLine, campaignVocabulary } from './assistant-ui.js';
 
 test('quickQuery searches for the NPC, actor, scene and template words, not the key', () => {
   const q = quickQuery({ quick: 'npc', target: 'Old Bokken', actorName: 'Bokken', sceneName: 'Oleg\'s Trading Post' });
@@ -92,4 +92,12 @@ test('sourcesLine lists unique section titles, capped', () => {
 test('sourcesLine names the story passages instead of the story section', () => {
   const sections = [{ title: 'Scene', text: 'x' }, { title: 'Story passages', text: 'y', story: true, sources: ['Bokken', 'Oleg\'s Trading Post', 'Bokken'] }];
   assert.equal(sourcesLine(sections), 'Scene · Bokken · Oleg\'s Trading Post');
+});
+
+test('campaignVocabulary keeps priority order, unique short names, capped', () => {
+  const v = campaignVocabulary([['Amiri', ' Valeros '], ['Bokken', 'Amiri'], ['', 'x'.repeat(80), 'Oleg\'s Trading Post']]);
+  assert.deepEqual(v, ['Amiri', 'Valeros', 'Bokken', 'Oleg\'s Trading Post']);
+  const many = campaignVocabulary([Array.from({ length: 300 }, (_, i) => `n${i}`)]);
+  assert.equal(many.length, 120);
+  assert.equal(many[0], 'n0');
 });

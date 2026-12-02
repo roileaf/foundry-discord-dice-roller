@@ -12,7 +12,7 @@ export function createTranscriber({ url, key, model, language, fetch = globalThi
     state.lastError = reason;
   }
 
-  async function transcribe(pcm16k) {
+  async function transcribe(pcm16k, { prompt } = {}) {
     const started = Date.now();
     try {
       const form = new FormData();
@@ -20,6 +20,8 @@ export function createTranscriber({ url, key, model, language, fetch = globalThi
       form.append('model', model || 'whisper-1');
       form.append('response_format', 'json');
       if (language) form.append('language', language);
+      // Names the transcriber should know (OpenAI-compatible `prompt`; the local server uses them as hotwords).
+      if (prompt) form.append('prompt', prompt);
       const headers = {};
       if (key) headers.authorization = `Bearer ${key}`;
       const res = await fetch(endpoint, {

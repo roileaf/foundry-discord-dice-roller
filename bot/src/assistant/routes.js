@@ -4,6 +4,8 @@ const BODY_LIMIT = 1_048_576;
 const MAX_WORLD = 200;
 const MAX_QUESTION = 2000;
 const MAX_SHORT = 200;
+const MAX_NAME = 60;
+const MAX_VOCAB = 200;
 
 const text = (v, max) => (typeof v === 'string' && v.trim() && v.length <= max ? v : null);
 
@@ -28,11 +30,14 @@ export function registerAssistantRoutes(app, { assistant, requireAuth }) {
   app.get('/api/assistant/channels', { preHandler: requireAuth }, guard(async () => ({ channels: await assistant.channels() })));
 
   app.post('/api/assistant/listen', { preHandler: requireAuth }, guard(async (req, reply) => {
-    const { world, worldTitle, channel } = req.body ?? {};
+    const { world, worldTitle, channel, vocabulary } = req.body ?? {};
     if (!text(world, MAX_WORLD) || !text(worldTitle, MAX_WORLD) || !text(channel, MAX_SHORT)) {
       return bad(reply, 'world, worldTitle and channel are required');
     }
-    return assistant.listen({ world, worldTitle, channelId: channel });
+    const names = Array.isArray(vocabulary)
+      ? vocabulary.filter((v) => typeof v === 'string' && v.trim() && v.length <= MAX_NAME).slice(0, MAX_VOCAB)
+      : [];
+    return assistant.listen({ world, worldTitle, channelId: channel, vocabulary: names });
   }));
 
   app.post('/api/assistant/stop', { preHandler: requireAuth }, guard(async (req, reply) => {

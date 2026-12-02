@@ -112,6 +112,8 @@ def main():
                     return
                 audio = wav_to_float(fields["file"][1])
                 lang = fields.get("language", (None, b""))[1].decode("utf-8", "ignore").strip() or args.lang
+                # Campaign names to bias recognition towards (OpenAI's `prompt` field), capped.
+                hotwords = fields.get("prompt", (None, b""))[1].decode("utf-8", "ignore").strip()[:600] or None
                 started = time.time()
                 with infer_lock:
                     segments, _info = model.transcribe(
@@ -121,6 +123,7 @@ def main():
                         vad_filter=True,
                         condition_on_previous_text=False,
                         without_timestamps=True,
+                        hotwords=hotwords,
                     )
                     text = " ".join(s.text.strip() for s in segments).strip()
                 # Counts and timings only, never text.

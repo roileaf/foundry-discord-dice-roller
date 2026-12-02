@@ -128,3 +128,20 @@ export function sourcesLine(sections) {
   if (titles.length <= MAX_SOURCES) return titles.join(' · ');
   return [...titles.slice(0, MAX_SOURCES), `+${titles.length - MAX_SOURCES}`].join(' · ');
 }
+
+const VOCAB_MAX = 120;
+const VOCAB_NAME_MAX = 60;
+
+/** Names for the transcriber from groups in priority order: unique, trimmed, short, capped. */
+export function campaignVocabulary(groups) {
+  const out = [];
+  for (const group of groups ?? []) {
+    for (const raw of group ?? []) {
+      const name = String(raw ?? '').trim();
+      if (!name || name.length > VOCAB_NAME_MAX || out.includes(name)) continue;
+      out.push(name);
+      if (out.length >= VOCAB_MAX) return out;
+    }
+  }
+  return out;
+}
