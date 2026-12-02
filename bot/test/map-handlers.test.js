@@ -119,6 +119,19 @@ test('the GM picks a creature and moves it; without a pick there is nothing to m
   assert.deepEqual(at('orc'), [5, 1]);
 });
 
+test('the GM can move a player\'s character too', async () => {
+  const sel = makeInteraction({ type: 'select', customId: 'dr:mapsel', userId: GM, channelId: 'kchan' });
+  sel.message.id = 'm2';
+  sel.values = ['tv'];
+  await h.onSelect(sel);
+  await h.onButton(press('s', GM, 'm2'));
+  assert.deepEqual(at('tv'), [1, 2]);
+  const go = makeInteraction({ type: 'modal', customId: 'dr:mapgo', userId: GM, channelId: 'kchan', fields: { cell: 'B5' } });
+  go.message.id = 'm2';
+  await h.onModal(go);
+  assert.deepEqual(at('tv'), [1, 4]);
+});
+
 test('Go to… finds a path around the wall and reports the distance', async () => {
   const open = press('goto', A);
   await h.onButton(open);
