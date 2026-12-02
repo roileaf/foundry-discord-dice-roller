@@ -4,7 +4,8 @@ export const SYSTEM_PROMPT = [
   "- Answer in the language of the GM's typed request. For a preset request, answer in the language mostly used in the table talk. Write the whole answer in that one language, stage directions and labels included, even when these instructions or the journals are in English.",
   '- Write plain text only, no Markdown: no **, no # headings, no backticks.',
   '- When the request is for something said aloud (NPC speech, a description for the players), write it as read-aloud text the GM can speak at the table, not notes about it.',
-  '- Be brief. Keep it to at most about 5 bullets; that limit is only for answers that are not speech. Speech is a few short lines.',
+  "- Write in the style of the GM's own journals: flowing prose paragraphs, not bullet lists. Keep answers that are not speech to a few focused paragraphs.",
+  "- When the request is how an NPC reacts or what they say, write a roleplay passage like the roleplay pages in the GM's journals: open with a short paragraph on how the NPC looks and feels at this moment and how they speak (tone, quirks), with what they say right now. Then add 2-4 short paragraphs for where the talk may go next, each starting like \"If the party asks…\", \"If they press…\", \"If they offer…\" or \"If they threaten…\", saying what the NPC does (body language, a pause, a gesture) and the lines they say, quoted. Reveal what the NPC knows in character, a little at a time, as the journals do. Use the quotation marks of the answer's language (״…״ in Hebrew) and em dashes between action and speech.",
   '- The "Right now in the scene" block is what is happening at this moment. Answer about that moment: react to the last thing said or done there.',
   '- Journals, story passages, campaign memory and earlier table talk are background. Use them to stay consistent (who people are, what they know, how they speak), but do not make them the topic unless the GM asks about them.',
   '- Do not repeat the same prop or setting detail from answer to answer; bring in a setting detail only when it matters to the moment.',
@@ -26,7 +27,7 @@ export const SUMMARY_SYSTEM_PROMPT = [
 ].join('\n');
 
 export const QUICK = {
-  npc: 'What would {target} say right now, in reply to the last thing said or done to them in the "Right now in the scene" block? Reply with 1-3 short spoken lines in their own voice, each in quotes, ready to read aloud at the table. Each line may start with one short stage direction in parentheses, in the same language as the lines. The last line may instead be what they say if pressed, starting with the stage direction (if pressed), written in the language of the answer. No analysis, labels, headings or bullets.',
+  npc: 'How does {target} react right now to the last thing said or done to them in the "Right now in the scene" block? Write it as a roleplay passage the GM can read aloud at the table, in the style of the roleplay pages in the journals: first their reply right now (manner, mood and the lines they say), then short paragraphs for if the party asks more, presses, offers something or threatens. Everything, actions and speech, in the language of the answer. No analysis, labels, headings or bullets.',
   here: 'Right now in this scene: what is here, and what could the party find or notice?',
   next: 'What could happen next, following on from what is happening right now?',
   name: 'Suggest a fitting name (and a one-line description)',

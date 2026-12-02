@@ -79,18 +79,23 @@ test('ask system prompt: plain text and read-aloud speech', () => {
   assert.match(SYSTEM_PROMPT, /plain text/i);
   assert.match(SYSTEM_PROMPT, /no Markdown/i);
   assert.match(SYSTEM_PROMPT, /read-aloud/i);
-  assert.match(SYSTEM_PROMPT, /5 bullets/);
-  assert.match(SYSTEM_PROMPT, /only for answers that are not speech/i);
 });
 
-test('quick npc asks for spoken lines to read aloud, no analysis', () => {
+test('answers follow the style of the GM journals: prose, not bullets', () => {
+  assert.doesNotMatch(SYSTEM_PROMPT, /5 bullets/);
+  assert.doesNotMatch(SYSTEM_PROMPT, /Be brief/);
+  assert.match(SYSTEM_PROMPT, /prose paragraphs, not bullet/i);
+  assert.match(SYSTEM_PROMPT, /roleplay passage/i);
+  assert.match(SYSTEM_PROMPT, /if the party asks/i);
+  assert.match(SYSTEM_PROMPT, /״/);
+});
+
+test('quick npc asks for a roleplay passage to read aloud, no analysis', () => {
   assert.match(QUICK.npc, /\{target\}/);
-  assert.match(QUICK.npc, /1-3 short spoken lines/);
-  assert.match(QUICK.npc, /quotes/);
+  assert.match(QUICK.npc, /roleplay passage/);
   assert.match(QUICK.npc, /read aloud/);
-  assert.match(QUICK.npc, /stage direction in parentheses/);
-  assert.doesNotMatch(QUICK.npc, /If pushed:/);
-  assert.match(QUICK.npc, /\(if pressed\)/);
+  assert.match(QUICK.npc, /asks more, presses, offers something or threatens/);
+  assert.doesNotMatch(QUICK.npc, /1-3 short spoken lines/);
   assert.match(QUICK.npc, /No analysis, labels, headings or bullets/);
 });
 
@@ -146,7 +151,7 @@ test('system prompt makes the moment the topic and the rest background', () => {
 
 test('the whole answer, stage directions included, is in one language', () => {
   assert.match(SYSTEM_PROMPT, /stage directions and labels included/);
-  assert.match(QUICK.npc, /stage direction in parentheses, in the same language as the lines/);
+  assert.match(QUICK.npc, /in the language of the answer/);
 });
 
 test('answerLanguage follows the typed question, else the table talk', () => {
