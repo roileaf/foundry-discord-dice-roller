@@ -38,7 +38,7 @@ export function backgroundKey({ background, offsetX, offsetY, rect, tiles }) {
 
 /**
  * scene: { id, name, grid: {size, distance, units, diagonals}, sceneRect, walls: [{c, move, door, ds}],
- * tokens: [{ id, actorId, name, x, y, width, height, disposition, hidden, displayName, src, pc, speed }], bgKey }.
+ * tokens: [{ id, actorId, name, x, y, width, height, disposition, hidden, displayName, src, pc, speed, owners }], bgKey }.
  * Hidden tokens are never sent.
  */
 export function sceneData(scene, { consts, modes }) {
@@ -62,6 +62,9 @@ export function sceneData(scene, { consts, modes }) {
         imgKey: t.src ?? null,
         speed: t.speed ?? null,
         pc: !!t.pc,
+        // The real name, for the GM's private menu only; owners: Discord IDs of the players who own the token.
+        gmName: t.name,
+        owners: (t.owners ?? []).filter((id) => /^\d{17,20}$/.test(id)),
       })),
     bgKey: scene.bgKey,
   };

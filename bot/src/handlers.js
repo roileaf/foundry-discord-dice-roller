@@ -749,7 +749,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
     }
   }
 
-  const mapUi = createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, resolveActor, gmIds, UserError, ephemeral: EPHEMERAL, log });
+  const mapUi = createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, resolveActor, gmIds, UserError, ephemeral: EPHEMERAL, client, log });
   const kingdom = createKingdomHandlers({ store, gmIds, rng, isGm, worldFor, snapshotOf, resolveActor, postRoll, refreshGmDms, postMessage, fail, UserError, ephemeral: EPHEMERAL, client, log });
 
 
@@ -1695,6 +1695,7 @@ export function createHandlers({ store, search = null, maps = null, gmIds, allow
     onSelect: (i) =>
       guard(i, async () => {
         if (String(i.customId).startsWith(SEARCH_MENU)) return onSearchPick(i);
+        if (/^dr:map(gm|mine):/.test(String(i.customId))) return mapUi.panelSelect(i);
         if (i.customId === 'dr:mapsel') return mapUi.select(i);
         if (i.customId === 'dr:mapscene') return mapUi.sceneSelect(i);
         const [prefix, action, id, kind] = String(i.customId).split(':');

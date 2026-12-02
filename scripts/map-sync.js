@@ -94,10 +94,26 @@ async function renderTokenImage(src) {
   }
 }
 
+/** Linked players: [{discordId, user}] from the setup window's mappings. */
+function linkedPlayers() {
+  const rows = getSetting('mappings') ?? [];
+  return (Array.isArray(rows) ? rows : Object.values(rows))
+    .map((m) => ({ discordId: String(m?.discordId ?? '').trim(), user: game.users.get(m?.foundryUserId), actorId: m?.actorId || null }))
+    .filter((p) => p.discordId && p.user && !p.user.isGM);
+}
+
+/** Discord IDs of the linked players who own this token's actor. */
+function tokenOwners(token, players) {
+  const actor = token.actor;
+  if (!actor) return [];
+  return players.filter((p) => p.actorId === actor.id || actor.testUserPermission(p.user, 'OWNER')).map((p) => p.discordId);
+}
+
 async function buildScene(scene) {
   const adapter = await getAdapter(game.system.id);
   const pcTypes = adapter?.pcTypes ?? ['character'];
   const info = backgroundInfo(scene);
+  const players = linkedPlayers();
   const data = sceneData(
     {
       id: scene.id,
@@ -119,6 +135,7 @@ async function buildScene(scene) {
         src: t.texture?.src && !VIDEO.test(t.texture.src) ? t.texture.src : null,
         pc: !!t.actor?.hasPlayerOwner && pcTypes.includes(t.actor?.type),
         speed: actorSpeed(game.system.id, t.actor),
+        owners: tokenOwners(t, players),
       })),
       bgKey: backgroundKey(info),
     },
@@ -214,5 +231,7 @@ export function initMapSync() {
   });
   Hooks.on('createScene', (scene) => isShared(scene) && scheduleMapSync());
   Hooks.on('deleteScene', () => scheduleMapSync());
+  // Who owns a token decides who may move it from Discord.
+  Hooks.on('updateActor', (actor, changes) => 'ownership' in changes && scheduleMapSync());
   scheduleMapSync();
 }

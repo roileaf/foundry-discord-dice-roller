@@ -66,6 +66,8 @@ function cleanScene(s) {
         imgKey: str(t.imgKey, 500) ?? null,
         speed: num(t.speed),
         pc: !!t.pc,
+        gmName: str(t.gmName, 100) ?? null,
+        owners: (Array.isArray(t.owners) ? t.owners : []).filter((id) => typeof id === 'string' && /^\d{17,20}$/.test(id)).slice(0, 20),
       })),
     bgKey: str(s.bgKey, 500) ?? null,
   };

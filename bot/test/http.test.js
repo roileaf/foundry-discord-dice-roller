@@ -184,7 +184,7 @@ const mapScene = (extra = {}) => ({
   grid: { size: 100, distance: 5, units: 'ft', diagonals: 4 },
   rect: { x: 0, y: 0, width: 1000, height: 800 },
   walls: [[400, 0, 400, 800], ['bad']],
-  tokens: [{ tokenId: 't1', actorId: 'a1', name: 'Valeros', x: 0, y: 0, w: 1, h: 1, disposition: 1, imgKey: 'v.webp', speed: 25, pc: true, junk: 1 }],
+  tokens: [{ tokenId: 't1', actorId: 'a1', name: 'Valeros', x: 0, y: 0, w: 1, h: 1, disposition: 1, imgKey: 'v.webp', speed: 25, pc: true, junk: 1, gmName: 'Valeros the Bold', owners: ['111111111111111111', 'bad', 5] }],
   bgKey: 'bg1',
   ...extra,
 });
@@ -209,6 +209,8 @@ test('a scene upload is cleaned and asks for missing images; images are stored',
   assert.deepEqual(map.walls, [[400, 0, 400, 800]]);
   assert.equal(map.tokens[0].junk, undefined);
   assert.equal(map.tokens[0].speed, 25);
+  assert.equal(map.tokens[0].gmName, 'Valeros the Bold');
+  assert.deepEqual(map.tokens[0].owners, ['111111111111111111']);
   res = await a.inject({ method: 'POST', url: '/api/map/background', headers: auth, payload: { world: 'W', sceneId: 's1', bgKey: 'bg1', data: PNG } });
   assert.equal(res.statusCode, 200);
   res = await a.inject({ method: 'POST', url: '/api/map/images', headers: auth, payload: { world: 'W', images: [{ key: 'v.webp', data: PNG }, { key: 'x', data: 'bm90IGFuIGltYWdl' }] } });

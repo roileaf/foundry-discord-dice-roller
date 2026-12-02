@@ -4,8 +4,9 @@
 
 Update the Foundry module and the bot.
 
-- **`/map` can switch scenes:** the GM's **GM: switch scene** menu lists the active scene and the scenes in Foundry's navigation bar. Picking one shows it in Discord at once, and Foundry makes it the active scene when the GM opens the world.
-- The setting is now **Share scenes with Discord**: it sends the navigation-bar scenes too (backgrounds only when they change). Activating a scene in Foundry still switches `/map`.
+- **`/map` can switch scenes:** the GM's **Switch scene** menu (under **👤 Token…**) lists the active scene and the scenes in Foundry's navigation bar. Picking one shows it in Discord at once, and Foundry makes it the active scene when the GM opens the world.
+- **`/map` token menus are private:** **👤 Token…** opens a menu only you see. The GM's lists every token by its real name (a masked creature says what players see, e.g. "Creature"). A player's lists only the tokens they own in Foundry (their character, a familiar, a companion), and the arrows move only those. The map and the channel keep showing the names players may see.
+- The setting is now **Share scenes with Discord**: it sends the navigation-bar scenes too (backgrounds only when they change). Activating a scene in Foundry still switches `/map`. It also sends each token's real name (used only in the GM's private menu) and which linked players own it; changing an actor's ownership re-syncs.
 
 ## 0.7.0
 

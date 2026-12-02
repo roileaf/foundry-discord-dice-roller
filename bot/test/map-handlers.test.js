@@ -16,6 +16,7 @@ const GM = '999999999999999999';
 let store;
 let maps;
 let h;
+let client;
 
 const tok = (tokenId, col, row, extra = {}) => ({ tokenId, name: tokenId, x: col * 100, y: row * 100, w: 1, h: 1, disposition: 1, ...extra });
 const scene = () => ({
@@ -25,9 +26,11 @@ const scene = () => ({
   rect: { x: 0, y: 0, width: 1000, height: 800 },
   walls: [[400, 0, 400, 500]],
   tokens: [
-    tok('tv', 1, 1, { actorId: 'valeros', name: 'Valeros', pc: true, speed: 25 }),
+    tok('tv', 1, 1, { actorId: 'valeros', name: 'Valeros', pc: true, speed: 25, owners: [A] }),
+    // No owners: an upload from an older module; the linked character still counts.
     tok('te', 8, 5, { actorId: 'ezren', name: 'Ezren', pc: true, speed: 25 }),
-    tok('orc', 6, 1, { name: 'Orc', disposition: -1, speed: 25 }),
+    tok('orc', 6, 1, { name: 'Creature', gmName: 'Orc Warchief', disposition: -1, speed: 25, owners: [] }),
+    tok('fam', 1, 6, { actorId: 'familiar', name: 'Familiar', speed: 25, owners: [A] }),
   ],
   bgKey: null,
 });
@@ -37,7 +40,7 @@ beforeEach(async () => {
   for (const w of worlds) await store.setSnapshot({ ...structuredClone(w), syncedAt: new Date().toISOString() });
   maps = await createMapStore(await fs.mkdtemp(path.join(os.tmpdir(), 'dr-mh-m-')));
   await maps.setScene('kingmaker', scene());
-  h = createHandlers({ store, maps, gmIds: new Set([GM]), rng: () => 0.5, client: makeClient(), log: { warn() {}, error() {} } });
+  h = createHandlers({ store, maps, gmIds: new Set([GM]), rng: () => 0.5, client: (client = makeClient()), log: { warn() {}, error() {} } });
 });
 
 const press = (action, userId, messageId = 'm1') => {
@@ -48,6 +51,18 @@ const press = (action, userId, messageId = 'm1') => {
 const at = (tokenId) => {
   const t = maps.get('kingmaker').tokens.find((x) => x.tokenId === tokenId);
   return [t.x / 100, t.y / 100];
+};
+/** A pick in the private token panel opened from public message m1. */
+const pick = (customId, userId, value) => {
+  const i = makeInteraction({ type: 'select', customId, userId, channelId: 'kchan' });
+  i.message.id = 'panel';
+  i.values = [value];
+  return i;
+};
+const panelOf = async (userId) => {
+  const i = press('token', userId);
+  await h.onButton(i);
+  return i.calls.replies[0];
 };
 const moves = () => store.pendingActions('kingmaker').filter((a) => a.type === 'moveToken');
 
@@ -61,7 +76,62 @@ test('/map posts the map image with the controls, in the channel', async () => {
   assert.equal(p.embeds[0].image.url, 'attachment://map.jpg');
   assert.match(p.embeds[0].title, /Warrens Altar/);
   const ids = p.components.flatMap((r) => r.components.map((c) => c.custom_id));
-  for (const id of ['dr:mapsel', 'dr:map:n', 'dr:map:se', 'dr:map:goto', 'dr:map:undo', 'dr:map:zoom', 'dr:map:refresh']) assert.ok(ids.includes(id), id);
+  for (const id of ['dr:map:token', 'dr:map:n', 'dr:map:se', 'dr:map:goto', 'dr:map:undo', 'dr:map:zoom', 'dr:map:refresh']) assert.ok(ids.includes(id), id);
+  // No menus in the public message: real names stay out of it.
+  assert.ok(!p.components.some((r) => r.components.some((c) => c.type === 3)));
+  assert.doesNotMatch(JSON.stringify(p.components), /Orc Warchief/);
+});
+
+test('Token… shows the GM every token by its real name, privately', async () => {
+  const panel = await panelOf(GM);
+  assert.equal(panel.flags, EPHEMERAL);
+  const menu = panel.components[0].components[0];
+  assert.equal(menu.custom_id, 'dr:mapgm:token:m1');
+  const orc = menu.options.find((o) => o.value === 'orc');
+  assert.equal(orc.label, 'Orc Warchief (G2)');
+  assert.match(orc.description, /Hostile.*Creature/);
+});
+
+test('Token… shows a player only the tokens they own', async () => {
+  const panel = await panelOf(A);
+  assert.equal(panel.flags, EPHEMERAL);
+  const menu = panel.components[0].components[0];
+  assert.equal(menu.custom_id, 'dr:mapmine:m1');
+  assert.deepEqual(menu.options.map((o) => o.value), ['tv', 'fam']);
+  const none = await panelOf('333333333333333333');
+  assert.match(none.content, /don't own a token/);
+});
+
+test('a player picks a token they own and moves it; never one they don\'t', async () => {
+  const p = pick('dr:mapmine:m1', A, 'fam');
+  await h.onSelect(p);
+  assert.match(p.calls.updates[0].content, /Familiar/);
+  assert.equal(client.edits.at(-1).messageId, 'm1');
+  await h.onButton(press('n', A));
+  assert.deepEqual(at('fam'), [1, 5]);
+  assert.deepEqual(at('tv'), [1, 1]);
+
+  const steal = pick('dr:mapmine:m1', A, 'orc');
+  await h.onSelect(steal);
+  assert.match(steal.calls.replies[0].content, /don't own/);
+  const gmMenu = pick('dr:mapgm:token:m1', A, 'orc');
+  await h.onSelect(gmMenu);
+  assert.match(gmMenu.calls.replies[0].content, /Only GMs/);
+  const old = pick('dr:mapsel', B, 'orc');
+  await h.onSelect(old);
+  assert.match(old.calls.replies[0].content, /Only GMs/);
+});
+
+test('the GM moves a creature; the channel only sees its public name', async () => {
+  const p = pick('dr:mapgm:token:m1', GM, 'orc');
+  await h.onSelect(p);
+  assert.match(p.calls.updates[0].content, /Orc Warchief/);
+  assert.doesNotMatch(JSON.stringify(client.edits.at(-1).payload.embeds), /Warchief/);
+  const step = press('w', GM);
+  await h.onButton(step);
+  assert.deepEqual(at('orc'), [5, 1]);
+  assert.match(step.calls.updates[0].embeds[0].description, /\*\*Creature\*\* moved/);
+  assert.doesNotMatch(JSON.stringify(step.calls.updates[0]), /Warchief/);
 });
 
 test('no scene synced: says how to share one', async () => {
@@ -96,33 +166,28 @@ test('walls and creatures stop a step, privately', async () => {
   assert.equal(moves().length, 0);
 });
 
-test('a player without a token on the map is told so; only GMs use the token menu', async () => {
+test('a player without a token on the map is told so', async () => {
   const blank = press('n', '333333333333333333');
   await h.onButton(blank);
-  assert.match(blank.calls.replies[0].content, /isn't on this map/);
-  const sel = makeInteraction({ type: 'select', customId: 'dr:mapsel', userId: A, channelId: 'kchan' });
-  sel.values = ['orc'];
-  await h.onSelect(sel);
-  assert.match(sel.calls.replies[0].content, /Only GMs/);
+  assert.match(blank.calls.replies[0].content, /don't own a token/);
 });
 
 test('the GM picks a creature and moves it; without a pick there is nothing to move', async () => {
   const none = press('w', GM);
   await h.onButton(none);
   assert.match(none.calls.replies[0].content, /Pick the token/);
+  // The old public menu still works on maps posted before the panel.
   const sel = makeInteraction({ type: 'select', customId: 'dr:mapsel', userId: GM, channelId: 'kchan' });
   sel.message.id = 'm1';
   sel.values = ['orc'];
   await h.onSelect(sel);
-  assert.match(sel.calls.updates[0].embeds[0].description, /Moving \*\*Orc\*\*/);
+  assert.match(sel.calls.updates[0].embeds[0].description, /Moving \*\*Creature\*\*/);
   await h.onButton(press('w', GM));
   assert.deepEqual(at('orc'), [5, 1]);
 });
 
 test('the GM can move a player\'s character too', async () => {
-  const sel = makeInteraction({ type: 'select', customId: 'dr:mapsel', userId: GM, channelId: 'kchan' });
-  sel.message.id = 'm2';
-  sel.values = ['tv'];
+  const sel = pick('dr:mapgm:token:m2', GM, 'tv');
   await h.onSelect(sel);
   await h.onButton(press('s', GM, 'm2'));
   assert.deepEqual(at('tv'), [1, 2]);
@@ -175,25 +240,25 @@ test('Zoom switches between close up and the whole map', async () => {
   assert.equal(label, 'Close up');
 });
 
-test('the GM switches scenes from the map; players cannot', async () => {
-  await maps.setScene('kingmaker', { ...scene(), sceneId: 's2', name: 'Throne Room', tokens: [tok('tv2', 4, 4, { actorId: 'valeros', name: 'Valeros', pc: true, speed: 25 })] });
-  const open = makeInteraction({ commandName: 'map', userId: GM, channelId: 'kchan' });
-  await h.onCommand(open);
-  const menu = open.calls.replies[0].components[0].components[0];
-  assert.equal(menu.custom_id, 'dr:mapscene');
+test('the GM switches scenes from the panel; players cannot', async () => {
+  await maps.setScene('kingmaker', { ...scene(), sceneId: 's2', name: 'Throne Room', tokens: [tok('tv2', 4, 4, { actorId: 'valeros', name: 'Valeros', pc: true, speed: 25, owners: [A] })] });
+  const panel = await panelOf(GM);
+  const menu = panel.components[1].components[0];
+  assert.equal(menu.custom_id, 'dr:mapgm:scene:m1');
   assert.deepEqual(menu.options.map((o) => [o.label, !!o.default]), [['Warrens Altar', true], ['Throne Room', false]]);
+  assert.equal((await panelOf(A)).components.length, 1, 'players get no scene menu');
 
-  const player = makeInteraction({ type: 'select', customId: 'dr:mapscene', userId: A, channelId: 'kchan' });
-  player.values = ['s2'];
+  const player = pick('dr:mapgm:scene:m1', A, 's2');
   await h.onSelect(player);
   assert.match(player.calls.replies[0].content, /Only GMs/);
 
-  const gm = makeInteraction({ type: 'select', customId: 'dr:mapscene', userId: GM, channelId: 'kchan' });
-  gm.values = ['s2'];
+  const gm = pick('dr:mapgm:scene:m1', GM, 's2');
   await h.onSelect(gm);
-  const p = gm.calls.updates[0];
-  assert.match(p.embeds[0].title, /Throne Room/);
-  assert.match(p.embeds[0].description, /Switched to \*\*Throne Room\*\*/);
+  assert.match(gm.calls.updates[0].content, /Throne Room/);
+  const edit = client.edits.at(-1);
+  assert.equal(edit.messageId, 'm1');
+  assert.match(edit.payload.embeds[0].title, /Throne Room/);
+  assert.match(edit.payload.embeds[0].description, /Switched to \*\*Throne Room\*\*/);
   assert.deepEqual(store.pendingActions('kingmaker').filter((a) => a.type === 'activateScene').map((a) => a.sceneId), ['s2']);
   // Players now move on the new scene.
   await h.onButton(press('n', A));
@@ -201,8 +266,6 @@ test('the GM switches scenes from the map; players cannot', async () => {
   assert.equal(store.pendingActions('kingmaker').find((a) => a.type === 'moveToken').sceneId, 's2');
 });
 
-test('with one scene there is no scene menu', async () => {
-  const open = makeInteraction({ commandName: 'map', userId: GM, channelId: 'kchan' });
-  await h.onCommand(open);
-  assert.equal(open.calls.replies[0].components[0].components[0].custom_id, 'dr:mapsel');
+test('with one scene the GM panel has no scene menu', async () => {
+  assert.equal((await panelOf(GM)).components.length, 1);
 });

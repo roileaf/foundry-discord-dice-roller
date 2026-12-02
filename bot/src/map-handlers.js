@@ -14,6 +14,10 @@ const ERRORS = {
 };
 const ARROWS = { nw: '↖️', n: '⬆️', ne: '↗️', w: '⬅️', e: '➡️', sw: '↙️', s: '⬇️', se: '↘️' };
 const PF2E = new Set(['pf2e', 'sf2e']);
+const NOT_YOURS = "You don't own a token on this map. The GM gives you ownership of a token in Foundry.";
+export const GM_TOKEN_MENU = 'dr:mapgm:token:';
+export const GM_SCENE_MENU = 'dr:mapgm:scene:';
+export const MY_TOKEN_MENU = 'dr:mapmine:';
 
 const btn = (custom_id, { emoji, label, style = 2, disabled = false } = {}) => ({ type: 2, style, custom_id, disabled, ...(label ? { label } : {}), ...(emoji ? { emoji: { name: emoji } } : {}) });
 const row = (...components) => ({ type: 1, components });
@@ -38,22 +42,43 @@ function turnText(map, system) {
   return `This turn: ${s.feet} ft of ${speed} ft Speed${extra}.`;
 }
 
-export function mapComponents(map, view, scenes = []) {
-  const options = (map.tokens ?? []).slice(0, 25).map((t) => ({
-    label: `${t.name} (${cellLabel(tokenCell(map, t).col, tokenCell(map, t).row)})`.slice(0, 100),
-    value: t.tokenId,
-    description: t.pc ? 'Player character' : t.disposition === -1 ? 'Hostile' : t.disposition === 1 ? 'Friendly' : 'Neutral',
-  }));
+const kindOf = (t) => (t.pc ? 'Player character' : t.disposition === -1 ? 'Hostile' : t.disposition === 1 ? 'Friendly' : 'Neutral');
+const cellOf = (map, t) => {
+  const c = tokenCell(map, t);
+  return cellLabel(c.col, c.row);
+};
+
+/** The public message's buttons. Token and scene menus live in the private panel (Token…), so real names never show here. */
+export function mapComponents(map, view) {
+  return [
+    row(btn('dr:map:nw', { emoji: ARROWS.nw }), btn('dr:map:n', { emoji: ARROWS.n }), btn('dr:map:ne', { emoji: ARROWS.ne }), btn('dr:map:goto', { emoji: '📍', label: 'Go to…', style: 1 })),
+    row(btn('dr:map:w', { emoji: ARROWS.w }), btn('dr:map:refresh', { emoji: '🔄' }), btn('dr:map:e', { emoji: ARROWS.e }), btn('dr:map:undo', { emoji: '↩️', label: 'Undo' })),
+    row(btn('dr:map:sw', { emoji: ARROWS.sw }), btn('dr:map:s', { emoji: ARROWS.s }), btn('dr:map:se', { emoji: ARROWS.se }), btn('dr:map:zoom', { emoji: '🔍', label: view.zoom === 'all' ? 'Close up' : 'Whole map' })),
+    row(btn('dr:map:token', { emoji: '👤', label: 'Token…' })),
+  ];
+}
+
+/** GM panel: every token by its real name, and the shared scenes. */
+export function gmPanel(map, scenes, publicId, picked) {
+  const options = (map.tokens ?? []).slice(0, 25).map((t) => {
+    const real = t.gmName || t.name;
+    const masked = real !== t.name ? ` · players see "${t.name}"` : '';
+    return { label: `${real} (${cellOf(map, t)})`.slice(0, 100), value: t.tokenId, description: `${kindOf(t)}${masked}`.slice(0, 100), ...(t.tokenId === picked ? { default: true } : {}) };
+  });
   const rows = [];
+  if (options.length) rows.push(row({ type: 3, custom_id: `${GM_TOKEN_MENU}${publicId}`, placeholder: 'Token to move', options }));
   if (scenes.length > 1) {
     const sceneOptions = scenes.slice(0, 25).map((sc) => ({ label: sc.name.slice(0, 100), value: sc.sceneId, ...(sc.sceneId === map.sceneId ? { default: true } : {}) }));
-    rows.push(row({ type: 3, custom_id: 'dr:mapscene', placeholder: 'GM: switch scene', options: sceneOptions }));
+    rows.push(row({ type: 3, custom_id: `${GM_SCENE_MENU}${publicId}`, placeholder: 'Switch scene', options: sceneOptions }));
   }
-  if (options.length) rows.push(row({ type: 3, custom_id: 'dr:mapsel', placeholder: 'GM: pick the token to move', options }));
-  rows.push(row(btn('dr:map:nw', { emoji: ARROWS.nw }), btn('dr:map:n', { emoji: ARROWS.n }), btn('dr:map:ne', { emoji: ARROWS.ne }), btn('dr:map:goto', { emoji: '📍', label: 'Go to…', style: 1 })));
-  rows.push(row(btn('dr:map:w', { emoji: ARROWS.w }), btn('dr:map:refresh', { emoji: '🔄' }), btn('dr:map:e', { emoji: ARROWS.e }), btn('dr:map:undo', { emoji: '↩️', label: 'Undo' })));
-  rows.push(row(btn('dr:map:sw', { emoji: ARROWS.sw }), btn('dr:map:s', { emoji: ARROWS.s }), btn('dr:map:se', { emoji: ARROWS.se }), btn('dr:map:zoom', { emoji: '🔍', label: view.zoom === 'all' ? 'Close up' : 'Whole map' })));
-  return rows;
+  const more = (map.tokens?.length ?? 0) > 25 ? ` Only the first 25 of ${map.tokens.length} tokens fit.` : '';
+  return { content: `**${map.name}**: pick the token the arrows move, or switch scene.${more}`, components: rows };
+}
+
+/** Player panel: only the tokens they own. */
+export function playerPanel(map, owned, publicId, picked) {
+  const options = owned.slice(0, 25).map((t) => ({ label: `${t.name} (${cellOf(map, t)})`.slice(0, 100), value: t.tokenId, description: kindOf(t), ...(t.tokenId === picked ? { default: true } : {}) }));
+  return { content: 'Pick which of your tokens the arrows move.', components: [row({ type: 3, custom_id: `${MY_TOKEN_MENU}${publicId}`, placeholder: 'Your token', options })] };
 }
 
 export function gotoModal() {
@@ -64,30 +89,53 @@ export function gotoModal() {
   };
 }
 
-export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, resolveActor, gmIds, UserError, ephemeral, log = console }) {
+export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, resolveActor, gmIds, UserError, ephemeral, client = null, log = console }) {
   function mapOf(worldId) {
     const map = maps?.get(worldId);
     if (!map) throw new UserError(NO_MAP);
     return map;
   }
 
-  /** The user's own character's token on this map, if any. */
-  function ownToken(i, worldId, map) {
-    const actor = resolveActor(snapshotOf(worldId), i.user.id, { gmIds }).actor;
-    return actor ? map.tokens.find((t) => t.actorId === actor.actorId && t.pc) ?? map.tokens.find((t) => t.actorId === actor.actorId) ?? null : null;
+  /** The user's linked character (actorId) in this campaign, if any. */
+  function linkedActorId(i, worldId) {
+    return resolveActor(snapshotOf(worldId), i.user.id, { gmIds }).actor?.actorId ?? null;
   }
 
-  /** Which token a button press moves: a GM's pick (or their own), a player's own character. */
+  /** Tokens the user may move: owned in Foundry, or their linked character's. */
+  function ownedTokens(i, worldId, map) {
+    const actorId = linkedActorId(i, worldId);
+    const mine = map.tokens.filter((t) => t.owners?.includes(i.user.id) || (actorId && t.actorId === actorId));
+    // Their character first.
+    return mine.sort((a, b) => Number(b.actorId === actorId && b.pc) - Number(a.actorId === actorId && a.pc));
+  }
+
+  /** The user's own character's token on this map, if any. */
+  function ownToken(i, worldId, map) {
+    return ownedTokens(i, worldId, map)[0] ?? null;
+  }
+
+  /** Which token a button press moves: a GM's pick (or their own); a player's pick among the tokens they own. */
   function moverOf(i, worldId, map, view) {
+    const picked = view.picks[i.user.id];
     if (isGm(i.user.id)) {
-      const picked = view.picks[i.user.id];
       const t = map.tokens.find((tok) => tok.tokenId === picked) ?? ownToken(i, worldId, map);
-      if (!t) throw new UserError('Pick the token to move in the menu first.');
+      if (!t) throw new UserError('Pick the token to move with **👤 Token…** first.');
       return t;
     }
-    const t = ownToken(i, worldId, map);
-    if (!t) throw new UserError("Your character isn't on this map.");
+    const owned = ownedTokens(i, worldId, map);
+    const t = owned.find((tok) => tok.tokenId === picked) ?? owned[0];
+    if (!t) throw new UserError(NOT_YOURS);
     return t;
+  }
+
+  /** Redraw the public map message after a pick in a private panel. */
+  async function editPublic(i, publicId, body) {
+    try {
+      const channel = await client?.channels?.fetch(i.channelId);
+      await channel?.messages?.edit(publicId, body);
+    } catch (err) {
+      log.warn?.(`map: could not update message ${publicId}: ${err.message}`);
+    }
   }
 
   async function payload(worldId, map, view, { focus = null, status = '' } = {}) {
@@ -106,7 +154,7 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
           footer: { text: `Moves reach Foundry when the GM opens the world · scene synced ${ago(map.syncedAt)}` },
         },
       ],
-      components: mapComponents(map, view, maps.list(worldId)),
+      components: mapComponents(map, view),
       files: [{ attachment: image, name: 'map.jpg' }],
       attachments: [],
       allowedMentions: { parse: [] },
@@ -145,6 +193,13 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
       const worldId = worldFor(i);
       const map = mapOf(worldId);
       const view = maps.view(i.message?.id ?? 'none');
+      if (action === 'token') {
+        const publicId = i.message?.id ?? 'none';
+        if (isGm(i.user.id)) return i.reply({ ...gmPanel(map, maps.list(worldId), publicId, view.picks[i.user.id]), flags: ephemeral });
+        const owned = ownedTokens(i, worldId, map);
+        if (!owned.length) throw new UserError(NOT_YOURS);
+        return i.reply({ ...playerPanel(map, owned, publicId, moverOf(i, worldId, map, view).tokenId), flags: ephemeral });
+      }
       if (action === 'goto') {
         moverOf(i, worldId, map, view); // fail early if there's nothing to move
         return i.showModal(gotoModal());
@@ -216,6 +271,35 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
       if (!token) throw new UserError(ERRORS['no-token']);
       view.picks[i.user.id] = tokenId;
       return i.update(await payload(worldId, map, view, { focus: tokenId, status: `Moving **${token.name}**.` }));
+    },
+
+    /** A pick in a private panel: dr:mapgm:token:<id>, dr:mapgm:scene:<id> or dr:mapmine:<id>, <id> the public map message. */
+    async panelSelect(i) {
+      const id = String(i.customId);
+      const gmMenu = id.startsWith('dr:mapgm:');
+      if (gmMenu && !isGm(i.user.id)) throw new UserError('Only GMs use this menu.');
+      const publicId = id.slice(id.lastIndexOf(':') + 1);
+      const worldId = worldFor(i);
+      const view = maps.view(publicId);
+      const value = i.values?.[0];
+
+      if (id.startsWith(GM_SCENE_MENU)) {
+        if (!(await maps.setCurrent(worldId, value))) throw new UserError("That scene isn't shared anymore. Press 🔄 to refresh.");
+        const map = mapOf(worldId);
+        await store.addAction({ worldId, type: 'activateScene', sceneId: value, name: map.name });
+        view.picks = {};
+        await editPublic(i, publicId, await payload(worldId, map, view, { status: `Switched to **${map.name}**. Foundry makes it the active scene when the GM opens the world.` }));
+        return i.update({ ...gmPanel(map, maps.list(worldId), publicId, null), content: `Switched to **${map.name}**. Pick a token to move there.` });
+      }
+
+      const map = mapOf(worldId);
+      const token = map.tokens.find((t) => t.tokenId === value);
+      if (!token) throw new UserError(ERRORS['no-token']);
+      if (!gmMenu && !ownedTokens(i, worldId, map).some((t) => t.tokenId === value)) throw new UserError(NOT_YOURS);
+      view.picks[i.user.id] = token.tokenId;
+      await editPublic(i, publicId, await payload(worldId, map, view, { focus: token.tokenId }));
+      const shown = gmMenu ? gmPanel(map, maps.list(worldId), publicId, token.tokenId) : playerPanel(map, ownedTokens(i, worldId, map), publicId, token.tokenId);
+      return i.update({ ...shown, content: `The arrows now move **${gmMenu ? token.gmName || token.name : token.name}**.` });
     },
   };
 }

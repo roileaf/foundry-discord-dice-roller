@@ -42,9 +42,10 @@ test('scene data: grid, the map area, walls and visible tokens only', () => {
       sceneRect: { x: 200, y: 100, width: 1000, height: 800 },
       walls: [{ c: [0, 0, 1, 1], move: WALL.NORMAL, door: 0, ds: 0 }],
       tokens: [
-        { id: 't1', actorId: 'a1', name: 'Valeros', x: 300, y: 200, width: 1, height: 1, disposition: 1, hidden: false, displayName: 0, src: 'tokens/v.webp', pc: true, speed: 25 },
+        { id: 't1', actorId: 'a1', name: 'Valeros', x: 300, y: 200, width: 1, height: 1, disposition: 1, hidden: false, displayName: 0, src: 'tokens/v.webp', pc: true, speed: 25, owners: ['111111111111111111'] },
         { id: 't2', actorId: 'a2', name: 'Hidden Ninja', x: 400, y: 200, width: 1, height: 1, disposition: -1, hidden: true, displayName: 50, src: 'n.webp', pc: false, speed: 30 },
         { id: 't3', actorId: 'a3', name: 'Ogre', x: 500, y: 200, width: 2, height: 2, disposition: -1, hidden: false, displayName: 50, src: 'o.webp', pc: false, speed: 30 },
+        { id: 't4', actorId: 'a4', name: 'Secret Lich', x: 700, y: 200, width: 1, height: 1, disposition: -1, hidden: false, displayName: 0, src: 'l.webp', pc: false, speed: 25 },
       ],
       bgKey: 'k',
     },
@@ -53,8 +54,11 @@ test('scene data: grid, the map area, walls and visible tokens only', () => {
   assert.deepEqual(data.grid, { size: 100, distance: 5, units: 'ft', diagonals: 4 });
   assert.deepEqual(data.rect, { x: 200, y: 100, width: 1000, height: 800 });
   assert.deepEqual(data.walls, [[0, 0, 1, 1]]);
-  assert.deepEqual(data.tokens.map((t) => t.tokenId), ['t1', 't3']);
-  assert.deepEqual(data.tokens[1], { tokenId: 't3', actorId: 'a3', name: 'Ogre', x: 500, y: 200, w: 2, h: 2, disposition: -1, imgKey: 'o.webp', speed: 30, pc: false });
+  assert.deepEqual(data.tokens.map((t) => t.tokenId), ['t1', 't3', 't4']);
+  assert.deepEqual(data.tokens[1], { tokenId: 't3', actorId: 'a3', name: 'Ogre', x: 500, y: 200, w: 2, h: 2, disposition: -1, imgKey: 'o.webp', speed: 30, pc: false, gmName: 'Ogre', owners: [] });
+  assert.deepEqual(data.tokens[0].owners, ['111111111111111111']);
+  assert.equal(data.tokens[2].name, 'Creature');
+  assert.equal(data.tokens[2].gmName, 'Secret Lich');
 });
 
 test('the background key changes with the background or a tile, not with tokens', () => {
