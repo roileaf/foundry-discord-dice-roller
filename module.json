@@ -16,6 +16,12 @@
     "minimum": "14.361",
     "verified": "14.370"
   },
+  "media": [
+    {
+      "type": "icon",
+      "url": "assets/squire-icon.png"
+    }
+  ],
   "esmodules": [
     "scripts/main.js"
   ],

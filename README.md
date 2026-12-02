@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/squire-icon.png" alt="Squire" width="160"></p>
+
 # Squire
 
 *Roll from Discord. Help for the GM in Foundry.* (Formerly **Discord Roller**.)
