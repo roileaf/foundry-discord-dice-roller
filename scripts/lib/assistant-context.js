@@ -1,0 +1,123 @@
+// Budgeted context for the live assistant bot: plain text in, sections out (no Foundry globals).
+
+const STOPWORDS = new Set(
+  'the and for are but not you all any can had her was one our out has have his how its may who did get let say she too use that this with from they will what when where which there their them then than been were would could should about into your'.split(' '),
+);
+
+const K1 = 1.2;
+const B = 0.75;
+const NOTES_SHARE = 0.4;
+const SCENE_SHARE = 0.15;
+const COMBAT_SHARE = 0.1;
+const TOKENS_SHARE = 0.1;
+
+export const estimateTokens = (text) => Math.ceil(String(text ?? '').length / 4);
+
+/** Lowercased, accent-stripped words of 3+ letters (any script), minus English stopwords. */
+export function words(text) {
+  const plain = String(text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  return (plain.match(/\p{L}{3,}/gu) ?? []).filter((w) => !STOPWORDS.has(w));
+}
+
+function countBy(list) {
+  const map = new Map();
+  for (const w of list) map.set(w, (map.get(w) ?? 0) + 1);
+  return map;
+}
+
+/** BM25-style scores (title hits count double); zero scores dropped, best first. */
+export function scorePassages(passages, query) {
+  const terms = [...new Set(words(query))];
+  if (!terms.length || !passages.length) return [];
+  const docs = passages.map((p) => {
+    const body = words(p.text);
+    const title = words(p.title);
+    return { body: countBy(body), title: countBy(title), len: body.length + title.length };
+  });
+  const avg = docs.reduce((n, d) => n + d.len, 0) / docs.length || 1;
+  const N = docs.length;
+  const idf = new Map(
+    terms.map((t) => {
+      const df = docs.filter((d) => d.body.has(t) || d.title.has(t)).length;
+      return [t, Math.log(1 + (N - df + 0.5) / (df + 0.5))];
+    }),
+  );
+  return passages
+    .map((p, i) => {
+      const d = docs[i];
+      let score = 0;
+      for (const t of terms) {
+        const tf = (d.body.get(t) ?? 0) + 2 * (d.title.get(t) ?? 0);
+        if (!tf) continue;
+        score += idf.get(t) * ((tf * (K1 + 1)) / (tf + K1 * (1 - B + (B * d.len) / avg)));
+      }
+      return { ...p, score };
+    })
+    .filter((p) => p.score > 0)
+    .sort((a, b) => b.score - a.score);
+}
+
+/** Splits on blank lines and packs paragraphs up to maxChars (an oversized paragraph is cut). */
+export function splitPassages(title, text, maxChars = 1500) {
+  const out = [];
+  let cur = '';
+  const flush = () => {
+    if (cur) out.push({ title, text: cur });
+    cur = '';
+  };
+  for (const para of String(text ?? '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean)) {
+    for (let rest = para; rest; rest = rest.slice(maxChars)) {
+      const piece = rest.slice(0, maxChars);
+      if (cur && cur.length + 2 + piece.length > maxChars) flush();
+      cur = cur ? `${cur}\n\n${piece}` : piece;
+    }
+  }
+  flush();
+  return out;
+}
+
+/** Fits text into maxTokens: keeps the start (or the end) and marks the cut with an ellipsis. */
+function fit(text, maxTokens, keep = 'start') {
+  const s = String(text ?? '');
+  if (estimateTokens(s) <= maxTokens) return s;
+  const room = maxTokens * 4 - 1;
+  if (room <= 0) return '';
+  return keep === 'end' ? `…${s.slice(s.length - room)}` : `${s.slice(0, room)}…`;
+}
+
+export function buildContext({ world, notes, scene, combat, tokens, passages = [], query, budgetTokens }) {
+  const sections = [];
+  let used = 0;
+  const add = (title, text, stable) => {
+    if (!text) return;
+    sections.push({ title, text, stable });
+    used += estimateTokens(text);
+  };
+  const cap = (share) => Math.min(Math.floor(budgetTokens * share), budgetTokens - used);
+
+  const notesCap = cap(NOTES_SHARE);
+  const fullNotes = String(notes ?? '');
+  const notesText = fit(fullNotes, notesCap, 'end');
+  const pool = [...passages];
+  if (fullNotes && estimateTokens(fullNotes) > notesCap) {
+    const dropped = fullNotes.slice(0, Math.max(0, fullNotes.length - notesText.length));
+    pool.push(...splitPassages('Assistant Notes', dropped).map((p, i) => ({ id: `notes-${i}`, ...p })));
+  }
+  add('Assistant Notes', notesText, true);
+  add('Scene', fit(scene, cap(SCENE_SHARE)), true);
+  add('Combat', fit(combat, cap(COMBAT_SHARE)), false);
+  add('Selected and targeted', fit(tokens, cap(TOKENS_SHARE)), false);
+
+  let remaining = budgetTokens - used;
+  const blocks = [];
+  for (const p of scorePassages(pool, query)) {
+    const block = `### ${p.title}\n${p.text}`;
+    const cost = estimateTokens(block) + (blocks.length ? 1 : 0);
+    if (cost > remaining) continue;
+    blocks.push(block);
+    remaining -= cost;
+  }
+  if (blocks.length) sections.push({ title: 'Story passages', text: blocks.join('\n\n'), stable: true });
+
+  return { world, sections };
+}
