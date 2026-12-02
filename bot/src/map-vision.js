@@ -105,8 +105,9 @@ function body(map, t) {
 /**
  * { all: true, … } when the scene has no token vision. Otherwise { all: false, viewers, lights, darkness,
  * pointVisible(x, y), pointLit(x, y), tokenSeen(id), detected(id) }, with polygons for drawing.
+ * `only`: a Set of token ids, one player's tokens: only they are the eyes, and other party tokens must be seen too.
  */
-export function partyVision(map) {
+export function partyVision(map, { only = null } = {}) {
   if (!map.vision?.enabled) return { all: true, pointVisible: () => true, tokenSeen: () => true, detected: () => false };
   const rect = map.rect;
   const sightWalls = wallsFor(map, SIGHT);
@@ -134,7 +135,7 @@ export function partyVision(map) {
   const pointLit = (x, y) => !darkness.some((s) => inSource(s, x, y)) && (globalLit || lights.some((s) => inSource(s, x, y)));
 
   const viewers = (map.tokens ?? [])
-    .filter((t) => isParty(t) && t.sees)
+    .filter((t) => (only ? only.has(t.tokenId) : isParty(t)) && t.sees)
     .map((t) => {
       const b = body(map, t);
       const range = t.visionR === -1 ? Infinity : (t.visionR ?? 0) > 0 ? t.visionR + b.ext : b.ext;
@@ -147,7 +148,7 @@ export function partyVision(map) {
   const seen = new Set();
   const heard = new Set();
   for (const t of map.tokens ?? []) {
-    if (isParty(t)) {
+    if (only ? only.has(t.tokenId) : isParty(t)) {
       seen.add(t.tokenId);
       continue;
     }

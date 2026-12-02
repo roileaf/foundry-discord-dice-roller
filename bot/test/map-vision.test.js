@@ -121,3 +121,16 @@ test('a scene stored by an older version (lights without a radius, a token light
   assert.equal(v.lights.length, 0);
   assert.ok(Buffer.isBuffer(await mergeExplored(old, v, null)));
 });
+
+test("one player's view: only their tokens are the eyes; party members out of their sight are hidden", () => {
+  // Two party tokens on either side of the wall; the ally behind it has darkvision.
+  const m = map({ tokens: [pc(1, 1), tok('ally', 6, 1, { pc: true, sees: true, visionR: -1 }), tok('orc', 7, 2, { disposition: -1 })] });
+  const party = partyVision(m);
+  assert.ok(party.tokenSeen('ally') && party.tokenSeen('orc'), 'the whole party sees both sides');
+  const mine = partyVision(m, { only: new Set(['pc']) });
+  assert.ok(mine.tokenSeen('pc'));
+  assert.ok(!mine.tokenSeen('ally') && !mine.tokenSeen('orc'), 'behind the wall');
+  assert.ok(!mine.pointVisible(...at(6, 1)));
+  const none = partyVision(m, { only: new Set() });
+  assert.ok(!none.tokenSeen('pc') && !none.pointVisible(...at(1, 1)), 'no tokens of their own: nothing');
+});
