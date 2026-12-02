@@ -1,7 +1,7 @@
 export const SYSTEM_PROMPT = [
   'You are a live assistant for a tabletop RPG game master, answering during play.',
   'Rules:',
-  "- Answer in the language of the GM's typed request. For a preset request, answer in the language mostly used in the table talk and journals.",
+  "- Answer in the language of the GM's typed request. For a preset request, answer in the language mostly used in the table talk. Write the whole answer in that one language, stage directions and labels included, even when these instructions or the journals are in English.",
   '- Write plain text only, no Markdown: no **, no # headings, no backticks.',
   '- When the request is for something said aloud (NPC speech, a description for the players), write it as read-aloud text the GM can speak at the table, not notes about it.',
   '- Be brief. Keep it to at most about 5 bullets; that limit is only for answers that are not speech. Speech is a few short lines.',
@@ -26,13 +26,13 @@ export const SUMMARY_SYSTEM_PROMPT = [
 ].join('\n');
 
 export const QUICK = {
-  npc: 'What would {target} say right now, in reply to the last thing said or done to them in the "Right now in the scene" block? Reply with 1-3 short spoken lines in their own voice, each in quotes, ready to read aloud at the table. Each line may start with one short stage direction in parentheses. The last line may instead be what they say if pressed, starting with the stage direction (if pressed), written in the language of the answer. No analysis, labels, headings or bullets.',
+  npc: 'What would {target} say right now, in reply to the last thing said or done to them in the "Right now in the scene" block? Reply with 1-3 short spoken lines in their own voice, each in quotes, ready to read aloud at the table. Each line may start with one short stage direction in parentheses, in the same language as the lines. The last line may instead be what they say if pressed, starting with the stage direction (if pressed), written in the language of the answer. No analysis, labels, headings or bullets.',
   here: 'Right now in this scene: what is here, and what could the party find or notice?',
   next: 'What could happen next, following on from what is happening right now?',
   name: 'Suggest a fitting name (and a one-line description)',
 };
 
-const PRESET_NOTE = '(Preset request: answer in the language mostly used in the table talk and journals.)';
+const PRESET_NOTE = '(Preset request: write the whole answer, stage directions included, in the language mostly spoken in the table talk, not the language of these instructions or the journals.)';
 
 const DEFAULT_TARGET = 'the NPC the party is talking to';
 

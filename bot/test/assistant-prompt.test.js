@@ -143,3 +143,8 @@ test('system prompt makes the moment the topic and the rest background', () => {
   assert.match(SYSTEM_PROMPT, /Do not repeat/);
   assert.match(QUICK.npc, /last thing said or done/);
 });
+
+test('the whole answer, stage directions included, is in one language', () => {
+  assert.match(SYSTEM_PROMPT, /stage directions and labels included/);
+  assert.match(QUICK.npc, /stage direction in parentheses, in the same language as the lines/);
+});
