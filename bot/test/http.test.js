@@ -1,3 +1,4 @@
+import { createCanvas } from '@napi-rs/canvas';
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -177,17 +178,22 @@ test('disconnecting a world also forgets its search entries', async () => {
 // --- /map uploads ---
 import { createMapStore } from '../src/map-store.js';
 
-const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+const PNG = (await (() => {
+  const c = createCanvas(4, 4);
+  c.getContext('2d').fillRect(0, 0, 4, 4);
+  return c.encode('png');
+})()).toString('base64');
 const mapScene = (extra = {}) => ({
   sceneId: 's1',
   name: 'Warrens',
   grid: { size: 100, distance: 5, units: 'ft', diagonals: 4 },
   rect: { x: 0, y: 0, width: 1000, height: 800 },
   walls: [[400, 0, 400, 800], ['bad']],
-  sightWalls: [[400, 0, 400, 800, 1], [1, 2, 3]],
-  vision: { enabled: true, fog: true, lit: false, junk: 1 },
-  lights: [{ x: 1, y: 2, r: 300, walls: false }, { x: 1, y: 2, r: -1 }],
-  tokens: [{ tokenId: 't1', actorId: 'a1', name: 'Valeros', x: 0, y: 0, w: 1, h: 1, disposition: 1, imgKey: 'v.webp', speed: 25, pc: true, junk: 1, gmName: 'Valeros the Bold', sees: true, visionR: -1, lightR: 200, owners: ['111111111111111111', 'bad', 5] }],
+  senseWalls: [[400, 0, 400, 800, 1, 2, 0], [1, 2, 3], [0, 0, 1, 1, 9, 9, 9]],
+  vision: { enabled: true, fog: true, lit: false, darkness: 0.7, junk: 1 },
+  lights: [{ x: 1, y: 2, dim: 300, bright: 100, angle: 90, rotation: 45, color: '#ffaa00', negative: false, walls: false }, { x: 1, y: 2, dim: -1 }, { x: 5, y: 5, dim: 50, color: 'javascript:1' }],
+  fogKey: 'f1',
+  tokens: [{ tokenId: 't1', actorId: 'a1', name: 'Valeros', x: 0, y: 0, w: 1, h: 1, disposition: 1, imgKey: 'v.webp', speed: 25, pc: true, junk: 1, gmName: 'Valeros the Bold', sees: true, visionR: -1, sightAngle: 120, rotation: 30, light: { dim: 200, bright: 100, angle: 360, color: '#ffcc66' }, senses: [{ id: 'hearing', range: -1 }, { id: 'x'.repeat(80), range: 5 }], owners: ['111111111111111111', 'bad', 5] }],
   bgKey: 'bg1',
   ...extra,
 });
@@ -197,7 +203,7 @@ async function withMaps() {
   return { maps, app: buildServer({ store, maps, token: TOKEN, origin: ORIGIN }) };
 }
 
-for (const url of ['/api/map/scene', '/api/map/background', '/api/map/images', '/api/map/scenes']) {
+for (const url of ['/api/map/scene', '/api/map/background', '/api/map/images', '/api/map/scenes', '/api/map/fog']) {
   test(`POST ${url} needs the token`, async () => {
     const { app: a } = await withMaps();
     assert.equal((await a.inject({ method: 'POST', url, payload: {} })).statusCode, 401);
@@ -207,23 +213,32 @@ for (const url of ['/api/map/scene', '/api/map/background', '/api/map/images', '
 test('a scene upload is cleaned and asks for missing images; images are stored', async () => {
   const { maps, app: a } = await withMaps();
   let res = await a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene: mapScene() } });
-  assert.deepEqual(res.json(), { ok: true, needBackground: true, needImages: ['v.webp'] });
+  assert.deepEqual(res.json(), { ok: true, needBackground: true, needImages: ['v.webp'], needFog: true });
   const map = maps.get('W');
   assert.deepEqual(map.walls, [[400, 0, 400, 800]]);
   assert.equal(map.tokens[0].junk, undefined);
   assert.equal(map.tokens[0].speed, 25);
   assert.equal(map.tokens[0].gmName, 'Valeros the Bold');
-  assert.deepEqual(map.sightWalls, [[400, 0, 400, 800, 1]]);
-  assert.deepEqual(map.vision, { enabled: true, fog: true, lit: false });
-  assert.deepEqual(map.lights, [{ x: 1, y: 2, r: 300, walls: false }]);
-  assert.deepEqual([map.tokens[0].sees, map.tokens[0].visionR, map.tokens[0].lightR], [true, -1, 200]);
+  assert.deepEqual(map.senseWalls, [[400, 0, 400, 800, 1, 2, 0], [0, 0, 1, 1, 2, 2, 2]]);
+  assert.deepEqual(map.vision, { enabled: true, fog: true, lit: false, darkness: 0.7 });
+  assert.deepEqual(map.lights, [
+    { x: 1, y: 2, dim: 300, bright: 100, angle: 90, rotation: 45, color: '#ffaa00', negative: false, walls: false },
+    { x: 5, y: 5, dim: 50, bright: 0, angle: 360, rotation: 0, color: null, negative: false, walls: true },
+  ]);
+  const t = map.tokens[0];
+  assert.deepEqual([t.sees, t.visionR, t.sightAngle, t.rotation], [true, -1, 120, 30]);
+  assert.deepEqual(t.light, { dim: 200, bright: 100, angle: 360, color: '#ffcc66' });
+  assert.deepEqual(t.senses, [{ id: 'hearing', range: -1 }]);
   assert.deepEqual(map.tokens[0].owners, ['111111111111111111']);
   res = await a.inject({ method: 'POST', url: '/api/map/background', headers: auth, payload: { world: 'W', sceneId: 's1', bgKey: 'bg1', data: PNG } });
   assert.equal(res.statusCode, 200);
   res = await a.inject({ method: 'POST', url: '/api/map/images', headers: auth, payload: { world: 'W', images: [{ key: 'v.webp', data: PNG }, { key: 'x', data: 'bm90IGFuIGltYWdl' }] } });
   assert.equal(res.json().stored, 1);
+  res = await a.inject({ method: 'POST', url: '/api/map/fog', headers: auth, payload: { world: 'W', sceneId: 's1', fogKey: 'f1', data: PNG } });
+  assert.equal(res.statusCode, 200);
+  assert.ok(await maps.explored('W', 's1'), 'the players\' explored area is kept');
   res = await a.inject({ method: 'POST', url: '/api/map/scene', headers: auth, payload: { world: 'W', scene: mapScene() } });
-  assert.deepEqual(res.json(), { ok: true, needBackground: false, needImages: [] });
+  assert.deepEqual(res.json(), { ok: true, needBackground: false, needImages: [], needFog: false });
 });
 
 test('map uploads reject bad scenes and non-images', async () => {

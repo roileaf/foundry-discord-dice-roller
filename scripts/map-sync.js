@@ -1,7 +1,7 @@
 import { MODULE_ID, getSetting, isPrimaryGM } from './settings.js';
 import { botRequest, notifyOnce } from './api.js';
 import { getAdapter } from './adapters/index.js';
-import { sceneData, backgroundKey, actorSpeed } from './lib/map-scene.js';
+import { sceneData, backgroundKey, actorSpeed, hashString } from './lib/map-scene.js';
 
 const DEBOUNCE_MS = 3_000;
 const BG_MAX_SIDE = 2400;
@@ -109,18 +109,79 @@ function tokenOwners(token, players) {
   return players.filter((p) => p.actorId === actor.id || actor.testUserPermission(p.user, 'OWNER')).map((p) => p.discordId);
 }
 
+/** Light settings as plain data (Foundry's Color becomes "#rrggbb"). */
+function lightConfig(c) {
+  return {
+    dim: c?.dim ?? 0,
+    bright: c?.bright ?? 0,
+    angle: c?.angle ?? 360,
+    color: c?.color ? String(c.color.css ?? c.color) : null,
+    negative: !!c?.negative,
+    darkness: { min: c?.darkness?.min ?? 0, max: c?.darkness?.max ?? 1 },
+  };
+}
+
+/** Detection modes keyed by id ({id: {enabled, range}}); older Foundry keeps them as an array. */
+function detectionModes(modes) {
+  if (Array.isArray(modes)) return Object.fromEntries(modes.map((m) => [m.id, { enabled: m.enabled, range: m.range }]));
+  return Object.fromEntries(Object.entries(modes ?? {}).map(([id, m]) => [id, { enabled: m?.enabled, range: m?.range }]));
+}
+
+const FOG_MAX_SIDE = 1024;
+
+/**
+ * The linked players' explored areas on this scene, drawn together over the scene's map area (white = explored),
+ * as a PNG data URL, with a key that changes when any of them changes. Null without fog exploration.
+ */
+async function partyFog(scene) {
+  if (!scene.tokenVision || !scene.fog?.mode) return null;
+  const docs = [];
+  for (const p of linkedPlayers()) {
+    try {
+      const doc = await CONFIG.FogExploration.documentClass.load({ scene, user: p.user });
+      if (doc?.explored) docs.push(doc);
+    } catch (err) {
+      console.warn(`${MODULE_ID} | fog of ${p.user.name}`, err);
+    }
+  }
+  if (!docs.length) return null;
+  const key = hashString(docs.map((d) => `${d.id}:${d.timestamp}`).sort().join('|'));
+  return { key, docs };
+}
+
+async function drawFog(scene, docs) {
+  const r = scene.dimensions.sceneRect;
+  const s = Math.min(1, FOG_MAX_SIDE / Math.max(r.width, r.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(r.width * s);
+  canvas.height = Math.round(r.height * s);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = 'lighten';
+  for (const d of docs) {
+    try {
+      ctx.drawImage(await loadImage(d.explored), 0, 0, canvas.width, canvas.height);
+    } catch (err) {
+      console.warn(`${MODULE_ID} | fog image`, err);
+    }
+  }
+  return canvas.toDataURL('image/png');
+}
+
 async function buildScene(scene) {
   const adapter = await getAdapter(game.system.id);
   const pcTypes = adapter?.pcTypes ?? ['character'];
   const info = backgroundInfo(scene);
   const players = linkedPlayers();
+  const fog = await partyFog(scene);
   const data = sceneData(
     {
       id: scene.id,
       name: scene.navName || scene.name,
       grid: { size: scene.grid.size, distance: scene.grid.distance, units: scene.grid.units, diagonals: scene.grid.diagonals ?? game.settings.get('core', 'gridDiagonals') },
       sceneRect: info.rect,
-      walls: scene.walls.map((w) => ({ c: w.c, move: w.move, sight: w.sight, door: w.door, ds: w.ds })),
+      walls: scene.walls.map((w) => ({ c: w.c, move: w.move, sight: w.sight, light: w.light, sound: w.sound, door: w.door, ds: w.ds })),
       tokens: scene.tokens.map((t) => ({
         id: t.id,
         actorId: t.actorId,
@@ -136,8 +197,10 @@ async function buildScene(scene) {
         pc: !!t.actor?.hasPlayerOwner && pcTypes.includes(t.actor?.type),
         speed: actorSpeed(game.system.id, t.actor),
         owners: tokenOwners(t, players),
-        sight: { enabled: !!t.sight?.enabled, range: t.sight?.range ?? 0 },
-        light: { dim: t.light?.dim ?? 0, bright: t.light?.bright ?? 0 },
+        rotation: t.rotation ?? 0,
+        sight: { enabled: !!t.sight?.enabled, range: t.sight?.range ?? 0, angle: t.sight?.angle ?? 360 },
+        light: lightConfig(t.light),
+        detection: detectionModes(t.detectionModes),
       })),
       bgKey: backgroundKey(info),
       vision: {
@@ -146,14 +209,15 @@ async function buildScene(scene) {
         darkness: scene.environment?.darknessLevel ?? 0,
         globalLight: { enabled: !!scene.environment?.globalLight?.enabled, darkness: { max: scene.environment?.globalLight?.darkness?.max ?? 1 } },
       },
-      lights: scene.lights.map((l) => ({ x: l.x, y: l.y, hidden: l.hidden, walls: l.walls, config: { dim: l.config?.dim ?? 0, bright: l.config?.bright ?? 0 } })),
+      lights: scene.lights.map((l) => ({ x: l.x, y: l.y, rotation: l.rotation ?? 0, hidden: l.hidden, walls: l.walls, config: lightConfig(l.config) })),
+      fogKey: fog?.key ?? null,
     },
     {
       consts: { WALL: CONST.WALL_MOVEMENT_TYPES, DOOR: CONST.WALL_DOOR_TYPES, DS: CONST.WALL_DOOR_STATES, SENSE: CONST.EDGE_SENSE_TYPES },
       modes: CONST.TOKEN_DISPLAY_MODES,
     },
   );
-  return { data, info };
+  return { data, info, fog };
 }
 
 /** Scenes /map can show: the active one and those in the navigation bar, on square grids. */
@@ -164,8 +228,9 @@ export function sharedScenes() {
 /** Send one scene; then its background and token images if the bot doesn't have them. */
 async function syncScene(scene) {
   const world = game.world.id;
-  const { data, info } = await buildScene(scene);
+  const { data, info, fog } = await buildScene(scene);
   const need = await botRequest('POST', '/api/map/scene', { world, scene: data, active: !!scene.active });
+  if (need.needFog && fog) await botRequest('POST', '/api/map/fog', { world, sceneId: scene.id, fogKey: fog.key, data: await drawFog(scene, fog.docs) });
   if (need.needBackground) {
     const image = await renderBackground(info);
     if (image) await botRequest('POST', '/api/map/background', { world, sceneId: scene.id, bgKey: data.bgKey, data: image });
@@ -241,6 +306,9 @@ export function initMapSync() {
   });
   Hooks.on('createScene', (scene) => isShared(scene) && scheduleMapSync());
   Hooks.on('deleteScene', () => scheduleMapSync());
+  // Players' explored areas: send them again when a player's fog of war is saved.
+  Hooks.on('updateFogExploration', (doc) => isShared(game.scenes.get(doc.scene?.id ?? doc.scene)) && scheduleMapSync(doc.scene?.id ?? doc.scene));
+  Hooks.on('createFogExploration', (doc) => isShared(game.scenes.get(doc.scene?.id ?? doc.scene)) && scheduleMapSync(doc.scene?.id ?? doc.scene));
   // Who owns a token decides who may move it from Discord.
   Hooks.on('updateActor', (actor, changes) => 'ownership' in changes && scheduleMapSync());
   scheduleMapSync();

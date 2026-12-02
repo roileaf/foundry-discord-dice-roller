@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sceneData, movementWalls, sightWalls, visibleName, backgroundKey, hashString, actorSpeed } from './map-scene.js';
+import { sceneData, movementWalls, senseWalls, visibleName, backgroundKey, hashString, actorSpeed } from './map-scene.js';
 
 const WALL = { NONE: 0, NORMAL: 20 };
 const DOOR = { NONE: 0, DOOR: 1, SECRET: 2 };
@@ -55,7 +55,7 @@ test('scene data: grid, the map area, walls and visible tokens only', () => {
   assert.deepEqual(data.rect, { x: 200, y: 100, width: 1000, height: 800 });
   assert.deepEqual(data.walls, [[0, 0, 1, 1]]);
   assert.deepEqual(data.tokens.map((t) => t.tokenId), ['t1', 't3', 't4']);
-  assert.deepEqual(data.tokens[1], { tokenId: 't3', actorId: 'a3', name: 'Ogre', x: 500, y: 200, w: 2, h: 2, disposition: -1, imgKey: 'o.webp', speed: 30, pc: false, gmName: 'Ogre', owners: [], sees: false, visionR: 0, lightR: null });
+  assert.deepEqual(data.tokens[1], { tokenId: 't3', actorId: 'a3', name: 'Ogre', x: 500, y: 200, w: 2, h: 2, disposition: -1, imgKey: 'o.webp', speed: 30, pc: false, gmName: 'Ogre', owners: [], sees: false, visionR: 0, sightAngle: 360, rotation: 0, light: null, senses: [] });
   assert.deepEqual(data.tokens[0].owners, ['111111111111111111']);
   assert.equal(data.tokens[2].name, 'Creature');
   assert.equal(data.tokens[2].gmName, 'Secret Lich');
@@ -72,34 +72,53 @@ test('the background key changes with the background or a tile, not with tokens'
 
 const SENSE = { NONE: 0, LIMITED: 10, NORMAL: 20, PROXIMITY: 30, DISTANCE: 40 };
 
-test('walls that block sight: [x0, y0, x1, y1, limited], open doors and see-through walls left out', () => {
+test('walls for the senses: [x0, y0, x1, y1, sight, light, sound] as 0 none / 1 limited / 2 blocks; open doors left out', () => {
   const walls = [
-    { c: [0, 0, 100, 0], sight: SENSE.NORMAL, door: DOOR.NONE, ds: DS.CLOSED },
-    { c: [1, 1, 2, 2], sight: SENSE.NONE, door: DOOR.NONE, ds: DS.CLOSED },
-    { c: [3, 3, 4, 4], sight: SENSE.NORMAL, door: DOOR.DOOR, ds: DS.OPEN },
-    { c: [5, 5, 6, 6], sight: SENSE.LIMITED, door: DOOR.NONE, ds: DS.CLOSED },
-    { c: [7, 7, 8, 8], sight: SENSE.PROXIMITY, door: DOOR.SECRET, ds: DS.CLOSED },
+    { c: [0, 0, 100, 0], sight: SENSE.NORMAL, light: SENSE.NORMAL, sound: SENSE.NORMAL, door: DOOR.NONE, ds: DS.CLOSED },
+    { c: [1, 1, 2, 2], sight: SENSE.NONE, light: SENSE.NONE, sound: SENSE.NONE, door: DOOR.NONE, ds: DS.CLOSED },
+    { c: [3, 3, 4, 4], sight: SENSE.NORMAL, light: SENSE.NORMAL, sound: SENSE.NORMAL, door: DOOR.DOOR, ds: DS.OPEN },
+    { c: [5, 5, 6, 6], sight: SENSE.LIMITED, light: SENSE.NONE, sound: SENSE.NORMAL, door: DOOR.NONE, ds: DS.CLOSED },
+    { c: [7, 7, 8, 8], sight: SENSE.PROXIMITY, light: SENSE.DISTANCE, sound: SENSE.LIMITED, door: DOOR.SECRET, ds: DS.CLOSED },
   ];
-  assert.deepEqual(sightWalls(walls, { ...consts, SENSE }), [[0, 0, 100, 0, 0], [5, 5, 6, 6, 1], [7, 7, 8, 8, 0]]);
+  assert.deepEqual(senseWalls(walls, { ...consts, SENSE }), [
+    [0, 0, 100, 0, 2, 2, 2],
+    [5, 5, 6, 6, 1, 0, 2],
+    [7, 7, 8, 8, 2, 2, 1],
+  ]);
 });
 
-test('vision data: token vision, fog memory, daylight, lights and each token\'s sight and light in pixels', () => {
+test('vision data: daylight, active lights, and each token\'s sight, light and senses in pixels', () => {
+  const lit = (extra = {}) => ({ dim: 30, bright: 15, angle: 360, color: '#ff9900', negative: false, darkness: { min: 0, max: 1 }, ...extra });
   const base = {
     id: 's1', name: 'Night', grid: { size: 100, distance: 5, units: 'ft', diagonals: 4 }, sceneRect: { x: 0, y: 0, width: 1000, height: 800 }, walls: [], bgKey: 'k',
     tokens: [
-      { id: 't1', name: 'Valeros', x: 0, y: 0, width: 1, height: 1, disposition: 1, hidden: false, pc: true, sight: { enabled: true, range: 60 }, light: { dim: 20, bright: 10 } },
-      { id: 't2', name: 'Ezren', x: 0, y: 0, width: 1, height: 1, disposition: 1, hidden: false, pc: true, sight: { enabled: true, range: Infinity }, light: { dim: 0, bright: 0 } },
+      { id: 't1', name: 'Valeros', x: 0, y: 0, width: 1, height: 1, rotation: 90, disposition: 1, hidden: false, pc: true, sight: { enabled: true, range: 60, angle: 360 }, light: lit({ dim: 20, bright: 10 }), detection: { hearing: { enabled: true, range: Infinity }, basicSight: { enabled: true, range: 60 } } },
+      { id: 't2', name: 'Ezren', x: 0, y: 0, width: 1, height: 1, rotation: 0, disposition: 1, hidden: false, pc: true, sight: { enabled: true, range: Infinity, angle: 90 }, light: lit({ dim: 0, bright: 0 }), detection: { feelTremor: { enabled: false, range: 30 } } },
       { id: 't3', name: 'Blind', x: 0, y: 0, width: 1, height: 1, disposition: 1, hidden: false, pc: true, sight: { enabled: false, range: 0 } },
     ],
-    vision: { tokenVision: true, fogMode: 1, darkness: 0.8, globalLight: { enabled: true, darkness: { max: 0.5 } } },
-    lights: [{ x: 500, y: 400, hidden: false, walls: true, config: { dim: 30, bright: 15 } }, { x: 1, y: 1, hidden: true, walls: true, config: { dim: 30 } }],
+    vision: { tokenVision: true, fogMode: 1, darkness: 0.8, globalLight: { enabled: true, darkness: { min: 0, max: 0.5 } } },
+    lights: [
+      { x: 500, y: 400, rotation: 0, hidden: false, walls: true, config: lit() },
+      { x: 1, y: 1, hidden: true, walls: true, config: lit() },
+      { x: 2, y: 2, hidden: false, walls: true, config: lit({ darkness: { min: 0, max: 0.5 } }) },
+      { x: 3, y: 3, hidden: false, walls: false, config: lit({ negative: true }) },
+    ],
   };
   const opts = { consts: { ...consts, SENSE }, modes: { HOVER: 30, ALWAYS: 50 } };
   const data = sceneData(base, opts);
-  assert.deepEqual(data.vision, { enabled: true, fog: true, lit: false });
-  assert.deepEqual(data.lights, [{ x: 500, y: 400, r: 600, walls: true }]);
-  assert.deepEqual(data.tokens.map((t) => [t.sees, t.visionR, t.lightR]), [[true, 1200, 400], [true, -1, null], [false, 0, null]]);
-  // Daylight: global illumination on and dark enough to count.
+  assert.deepEqual(data.vision, { enabled: true, fog: true, lit: false, darkness: 0.8 });
+  // Hidden lights and lights outside their darkness range are left out; a darkness source is kept as negative.
+  assert.deepEqual(data.lights, [
+    { x: 500, y: 400, dim: 600, bright: 300, angle: 360, rotation: 0, color: '#ff9900', negative: false, walls: true },
+    { x: 3, y: 3, dim: 600, bright: 300, angle: 360, rotation: 0, color: '#ff9900', negative: true, walls: false },
+  ]);
+  const [v, e, b] = data.tokens;
+  assert.deepEqual([v.sees, v.visionR, v.sightAngle, v.rotation], [true, 1200, 360, 90]);
+  assert.deepEqual(v.light, { dim: 400, bright: 200, angle: 360, color: '#ff9900' });
+  assert.deepEqual(v.senses, [{ id: 'hearing', range: -1 }]);
+  assert.deepEqual([e.visionR, e.sightAngle, e.light, e.senses], [-1, 90, null, []]);
+  assert.deepEqual([b.sees, b.light, b.senses], [false, null, []]);
+  // Global illumination counts only inside its darkness range.
   assert.equal(sceneData({ ...base, vision: { ...base.vision, darkness: 0.3 } }, opts).vision.lit, true);
   assert.equal(sceneData({ ...base, vision: { ...base.vision, tokenVision: false } }, opts).vision.enabled, false);
   assert.equal(sceneData({ ...base, vision: { ...base.vision, fogMode: 0 } }, opts).vision.fog, false);

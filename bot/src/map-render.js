@@ -1,6 +1,8 @@
 // Draws a /map image: the scene background, a labelled grid, the last move's path and the tokens.
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { completeImage } from './image-check.js';
 import { colLabel, gridSize, tokenCell } from './map-geometry.js';
+import { drawVisible, exploredMask } from './map-vision.js';
 
 const MAX_SIDE = 1400;
 const NEAR = { cols: 24, rows: 16 };
@@ -32,7 +34,7 @@ const initials = (name) =>
     .join('');
 
 async function imageOf(buf) {
-  if (!buf) return null;
+  if (!completeImage(buf)) return null;
   try {
     return await loadImage(buf);
   } catch {
@@ -42,10 +44,11 @@ async function imageOf(buf) {
 
 /**
  * assets: { background: Buffer|null (an image of the scene's map area), tokenImages: Map(imgKey → Buffer) }.
- * opts: { zoom, focusTokenId, path: [{col,row}…], fog: { visible, explored } (Uint8Array per square; explored may be
- * null), hidden: Set of token ids not to draw, gmNames: label tokens with their real names }. Resolves to a JPEG Buffer.
+ * opts: { zoom, focusTokenId, path: [{col,row}…], vision (partyVision(map): draw what the party sees, Foundry-style),
+ * explored (PNG of explored areas), hidden: Set of token ids not to draw, detected: Set drawn as an outline (heard, not
+ * seen), gmNames: label tokens with their real names }. Resolves to a JPEG Buffer.
  */
-export async function renderMap(map, assets, { zoom = 'near', focusTokenId = null, path = null, fog = null, hidden = null, gmNames = false } = {}) {
+export async function renderMap(map, assets, { zoom = 'near', focusTokenId = null, path = null, vision = null, explored = null, hidden = null, detected = null, gmNames = false } = {}) {
   const view = viewport(map, { zoom, focusTokenId });
   const cell = Math.max(12, Math.min(72, Math.floor(MAX_SIDE / Math.max(view.cols, view.rows * 1.2))));
   const width = LABEL_LEFT + view.cols * cell;
@@ -81,19 +84,8 @@ export async function renderMap(map, assets, { zoom = 'near', focusTokenId = nul
   }
   ctx.stroke();
 
-  // Fog of war: squares the party can't see now are dimmed if explored, else dark.
-  if (fog?.visible) {
-    const total = gridSize(map).cols;
-    for (let r = 0; r < view.rows; r++) {
-      for (let c = 0; c < view.cols; c++) {
-        const i = (view.row + r) * total + view.col + c;
-        if (fog.visible[i]) continue;
-        ctx.fillStyle = fog.explored?.[i] ? 'rgba(10,10,14,0.6)' : '#0b0c0e';
-        const [x, y] = px(view.col + c, view.row + r);
-        ctx.fillRect(x, y, cell, cell);
-      }
-    }
-  }
+  // Vision: darkness and light inside what the party sees, fog of war outside it.
+  if (vision && !vision.all) await drawVision(ctx, map, vision, explored, { width, height, k: cell / size, ox: map.rect.x + view.col * size - LABEL_LEFT / (cell / size), oy: map.rect.y + view.row * size - LABEL_TOP / (cell / size) });
 
   // Labels: letters across the top, numbers down the side (every 5th when squares are tiny).
   ctx.fillStyle = '#1e1f22';
@@ -130,7 +122,7 @@ export async function renderMap(map, assets, { zoom = 'near', focusTokenId = nul
   }
 
   // Tokens, the focused one last so it sits on top.
-  const tokens = [...(map.tokens ?? [])].filter((t) => !hidden?.has(t.tokenId)).sort((a, b) => (a.tokenId === focusTokenId) - (b.tokenId === focusTokenId));
+  const tokens = [...(map.tokens ?? [])].filter((t) => !hidden?.has(t.tokenId) || detected?.has(t.tokenId)).sort((a, b) => (a.tokenId === focusTokenId) - (b.tokenId === focusTokenId));
   for (const t of tokens) {
     const { col, row } = tokenCell(map, t);
     const w = Math.max(1, Math.round(t.w ?? 1));
@@ -140,6 +132,10 @@ export async function renderMap(map, assets, { zoom = 'near', focusTokenId = nul
     const cx = x + (w * cell) / 2;
     const cy = y + (h * cell) / 2;
     const r = (Math.min(w, h) * cell) / 2 - Math.max(2, cell / 16);
+    if (hidden?.has(t.tokenId)) {
+      drawSensed(ctx, cx, cy, r, cell, t.name);
+      continue;
+    }
     const img = await imageOf(assets?.tokenImages?.get(t.imgKey));
     ctx.save();
     ctx.beginPath();
@@ -186,4 +182,140 @@ export async function renderMap(map, assets, { zoom = 'near', focusTokenId = nul
     }
   }
   return canvas.encode('jpeg', 85);
+}
+
+/** A creature heard but not seen: a faint outline with sound rings, no picture or colour. */
+function drawSensed(ctx, cx, cy, r, cell, name) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(220,220,230,0.8)';
+  ctx.fillStyle = 'rgba(220,220,230,0.12)';
+  ctx.lineWidth = Math.max(1.5, cell / 30);
+  ctx.setLineDash([Math.max(3, cell / 10), Math.max(3, cell / 12)]);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  for (const f of [0.35, 0.6]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * f, -Math.PI * 0.75, -Math.PI * 0.25);
+    ctx.stroke();
+  }
+  if (cell >= 40 && name) {
+    ctx.font = `bold ${Math.min(12, cell / 4)}px ${FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(String(name).slice(0, 18), cx, cy + r + 2);
+  }
+  ctx.restore();
+}
+
+/** Clip to a light's area (its polygon and cone) in scene coordinates. */
+function clipSource(c, s) {
+  if (s.poly) {
+    c.beginPath();
+    s.poly.forEach(([x, y], n) => (n ? c.lineTo(x, y) : c.moveTo(x, y)));
+    c.closePath();
+    c.clip();
+  }
+  if (s.angle < 360) {
+    const mid = ((s.rotation + 90) * Math.PI) / 180;
+    const half = ((s.angle / 2) * Math.PI) / 180;
+    c.beginPath();
+    c.moveTo(s.x, s.y);
+    c.arc(s.x, s.y, s.dim, mid - half, mid + half);
+    c.closePath();
+    c.clip();
+  }
+}
+
+/**
+ * Foundry-style vision on the board: outside what the party sees, black (unexplored) or dimmed (explored); inside,
+ * the scene's darkness lifted by lights (bright to dim falloff, tinted by their colour). Areas seen only by darkvision
+ * stay dark.
+ */
+async function drawVision(ctx, map, vision, explored, t) {
+  const { width, height, k, ox, oy } = t;
+  const toScene = (c) => c.setTransform(k, 0, 0, k, -ox * k, -oy * k);
+  const seen = drawVisible(vision, t);
+  const area = [(map.rect.x - ox) * k, (map.rect.y - oy) * k, map.rect.width * k, map.rect.height * k];
+
+  // Darkness and light inside what is seen.
+  const shade = createCanvas(width, height);
+  const sc = shade.getContext('2d');
+  const tint = createCanvas(width, height);
+  const tc = tint.getContext('2d');
+  const darkAlpha = 0.62;
+  if (!vision.globalLit) {
+    sc.fillStyle = `rgba(0,0,0,${darkAlpha})`;
+    sc.fillRect(...area);
+    sc.globalCompositeOperation = 'destination-out';
+    for (const s of vision.lights) {
+      sc.save();
+      toScene(sc);
+      clipSource(sc, s);
+      // Gradients go in screen pixels: the canvas library ignores them under a scaled transform.
+      sc.setTransform(1, 0, 0, 1, 0, 0);
+      const [sx, sy, sr] = [(s.x - ox) * k, (s.y - oy) * k, s.dim * k];
+      const g = sc.createRadialGradient(sx, sy, 0, sx, sy, sr);
+      const brightStop = Math.min(0.95, Math.max(0.05, (s.bright || 0) / s.dim));
+      g.addColorStop(0, 'rgba(0,0,0,1)');
+      g.addColorStop(brightStop, 'rgba(0,0,0,1)');
+      g.addColorStop(1, 'rgba(0,0,0,0.45)');
+      sc.fillStyle = g;
+      sc.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
+      sc.restore();
+    }
+  }
+  sc.globalCompositeOperation = 'source-over';
+  for (const s of vision.darkness) {
+    sc.save();
+    toScene(sc);
+    clipSource(sc, s);
+    sc.fillStyle = 'rgba(0,0,0,0.75)';
+    sc.beginPath();
+    sc.arc(s.x, s.y, s.dim, 0, Math.PI * 2);
+    sc.fill();
+    sc.restore();
+  }
+  for (const s of vision.lights) {
+    if (!s.color) continue;
+    tc.save();
+    toScene(tc);
+    clipSource(tc, s);
+    tc.setTransform(1, 0, 0, 1, 0, 0);
+    const [sx, sy, sr] = [(s.x - ox) * k, (s.y - oy) * k, s.dim * k];
+    const g = tc.createRadialGradient(sx, sy, 0, sx, sy, sr);
+    g.addColorStop(0, `${s.color}aa`);
+    g.addColorStop(1, `${s.color}00`);
+    tc.fillStyle = g;
+    tc.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
+    tc.restore();
+  }
+  for (const layer of [sc, tc]) {
+    layer.globalCompositeOperation = 'destination-in';
+    layer.drawImage(seen, 0, 0);
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'overlay';
+  ctx.globalAlpha = 0.6;
+  ctx.drawImage(tint, 0, 0);
+  ctx.restore();
+  ctx.drawImage(shade, 0, 0);
+
+  // Fog of war outside what is seen.
+  const fog = createCanvas(width, height);
+  const fc = fog.getContext('2d');
+  fc.fillStyle = '#0b0c0e';
+  fc.fillRect(...area);
+  fc.globalCompositeOperation = 'destination-out';
+  const mask = await exploredMask(explored);
+  if (mask) {
+    fc.globalAlpha = 0.45;
+    fc.drawImage(mask, ...area);
+    fc.globalAlpha = 1;
+  }
+  fc.drawImage(seen, 0, 0);
+  ctx.drawImage(fog, 0, 0);
 }

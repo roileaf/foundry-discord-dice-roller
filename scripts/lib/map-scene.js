@@ -5,25 +5,46 @@ export function movementWalls(walls, { WALL, DOOR, DS }) {
   return walls.filter((w) => w.move !== WALL.NONE && !(w.door !== DOOR.NONE && w.ds === DS.OPEN)).map((w) => [...w.c]);
 }
 
-/** Walls that stop sight: [x0, y0, x1, y1, limited (1: seen through once)]. Open doors and see-through walls are left out. */
-export function sightWalls(walls, { DOOR, DS, SENSE }) {
+const senseLevel = (v, SENSE) => (v === SENSE.NONE ? 0 : v === SENSE.LIMITED ? 1 : 2);
+
+/**
+ * Walls for the senses: [x0, y0, x1, y1, sight, light, sound], each 0 (passes), 1 (limited: the second one blocks)
+ * or 2 (blocks). Open doors are left out. Proximity and distance walls count as blocking.
+ */
+export function senseWalls(walls, { DOOR, DS, SENSE }) {
   return walls
-    .filter((w) => w.sight !== SENSE.NONE && !(w.door !== DOOR.NONE && w.ds === DS.OPEN))
-    .map((w) => [...w.c, w.sight === SENSE.LIMITED ? 1 : 0]);
+    .filter((w) => !(w.door !== DOOR.NONE && w.ds === DS.OPEN))
+    .map((w) => [...w.c, senseLevel(w.sight, SENSE), senseLevel(w.light, SENSE), senseLevel(w.sound, SENSE)])
+    .filter((w) => w[4] || w[5] || w[6]);
 }
 
 /** Scene distance (grid units) → pixels. */
 const toPx = (grid, d) => (Number(d) > 0 ? Math.round((Number(d) / grid.distance) * grid.size) : 0);
+const inRange = (darkness, r) => darkness >= (r?.min ?? 0) && darkness <= (r?.max ?? 1);
+
+/** Senses that see (handled as sight) rather than sense (shown as an outline: hearing, tremorsense…). */
+const SIGHT_MODES = new Set(['basicSight', 'lightPerception', 'seeAll', 'seeInvisibility']);
 
 /**
- * What Foundry's vision needs: { enabled (token vision), fog (remember explored areas), lit (daylight: global
- * illumination on, darkness within its range) }.
+ * { enabled (token vision), fog (remember explored areas), lit (global illumination shining at this darkness), darkness }.
  */
 function visionOf(v) {
-  if (!v) return { enabled: false, fog: false, lit: true };
+  if (!v) return { enabled: false, fog: false, lit: true, darkness: 0 };
   const g = v.globalLight ?? {};
-  const lit = !!g.enabled && (v.darkness ?? 0) <= (g.darkness?.max ?? 1);
-  return { enabled: !!v.tokenVision, fog: !!v.fogMode, lit };
+  const darkness = v.darkness ?? 0;
+  return { enabled: !!v.tokenVision, fog: !!v.fogMode, lit: !!g.enabled && inRange(darkness, g.darkness), darkness };
+}
+
+/** A light shining now (not hidden, within its darkness range), radii in pixels. */
+function lightOf(grid, config, darkness) {
+  const c = config ?? {};
+  if (!(Math.max(c.dim ?? 0, c.bright ?? 0) > 0) || c.angle === 0 || !inRange(darkness, c.darkness)) return null;
+  return { dim: toPx(grid, Math.max(c.dim ?? 0, c.bright ?? 0)), bright: toPx(grid, c.bright ?? 0), angle: c.angle ?? 360, color: c.color || null, negative: !!c.negative };
+}
+
+function tokenLight(grid, config, darkness) {
+  const l = lightOf(grid, config, darkness);
+  return l && !l.negative ? { dim: l.dim, bright: l.bright, angle: l.angle, color: l.color } : null;
 }
 
 /** The name players would see: PCs always; creatures only when their name shows on hover or always. */
@@ -63,17 +84,20 @@ export function backgroundKey({ background, offsetX, offsetY, rect, tiles }) {
  * Hidden tokens are never sent.
  */
 export function sceneData(scene, { consts, modes }) {
+  const vision = visionOf(scene.vision);
   return {
     sceneId: scene.id,
     name: scene.name,
     grid: { size: scene.grid.size, distance: scene.grid.distance, units: scene.grid.units, diagonals: scene.grid.diagonals },
     rect: { x: scene.sceneRect.x, y: scene.sceneRect.y, width: scene.sceneRect.width, height: scene.sceneRect.height },
     walls: movementWalls(scene.walls, consts),
-    sightWalls: consts.SENSE ? sightWalls(scene.walls, consts) : [],
-    vision: visionOf(scene.vision),
+    senseWalls: consts.SENSE ? senseWalls(scene.walls, consts) : [],
+    vision,
     lights: (scene.lights ?? [])
-      .filter((l) => !l.hidden && Math.max(l.config?.dim ?? 0, l.config?.bright ?? 0) > 0)
-      .map((l) => ({ x: l.x, y: l.y, r: toPx(scene.grid, Math.max(l.config.dim ?? 0, l.config.bright ?? 0)), walls: l.walls !== false })),
+      .filter((l) => !l.hidden)
+      .map((l) => ({ l, light: lightOf(scene.grid, l.config, vision.darkness) }))
+      .filter(({ light }) => light)
+      .map(({ l, light }) => ({ x: l.x, y: l.y, dim: light.dim, bright: light.bright, angle: light.angle, rotation: l.rotation ?? 0, color: light.color, negative: light.negative, walls: l.walls !== false })),
     tokens: scene.tokens
       .filter((t) => !t.hidden)
       .map((t) => ({
@@ -91,11 +115,17 @@ export function sceneData(scene, { consts, modes }) {
         // The real name, for the GM's private menu only; owners: Discord IDs of the players who own the token.
         gmName: t.name,
         owners: (t.owners ?? []).filter((id) => /^\d{17,20}$/.test(id)),
-        // Vision in pixels: visionR -1 = sees in the dark without limit; lightR = the light the token carries.
+        // Vision in pixels from the token's edge: visionR -1 = sees in the dark without limit. light: what it carries.
         sees: !!t.sight?.enabled,
         visionR: t.sight?.range === Infinity ? -1 : toPx(scene.grid, t.sight?.range),
-        lightR: toPx(scene.grid, Math.max(t.light?.dim ?? 0, t.light?.bright ?? 0)) || null,
+        sightAngle: t.sight?.angle ?? 360,
+        rotation: t.rotation ?? 0,
+        light: tokenLight(scene.grid, t.light, vision.darkness),
+        senses: Object.entries(t.detection ?? {})
+          .filter(([id, m]) => m?.enabled && !SIGHT_MODES.has(id) && (m.range === Infinity || m.range > 0))
+          .map(([id, m]) => ({ id, range: m.range === Infinity ? -1 : toPx(scene.grid, m.range) })),
       })),
     bgKey: scene.bgKey,
+    fogKey: scene.fogKey ?? null,
   };
 }

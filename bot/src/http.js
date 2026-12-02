@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { completeImage } from './image-check.js';
 import cors from '@fastify/cors';
 import { timingSafeEqual } from 'node:crypto';
 import { snapshotAgeDays } from './actors.js';
@@ -39,6 +40,9 @@ function tokenMatches(header, token) {
 /** HTTP API used by the Foundry module. Not listening; caller calls .listen(). */
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+const angleOf = (v) => (num(v) !== null && v > 0 && v < 360 ? v : 360);
+const colorOf = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : null);
+
 /** The scene fields /map uses, checked. Null when it isn't a usable square-grid scene. */
 function cleanScene(s) {
   const size = num(s?.grid?.size);
@@ -51,15 +55,18 @@ function cleanScene(s) {
     grid: { size, distance: num(s.grid.distance) ?? 5, units: str(s.grid.units, 20) ?? 'ft', diagonals: num(s.grid.diagonals) ?? 4 },
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
     walls: (Array.isArray(s.walls) ? s.walls : []).filter((w) => Array.isArray(w) && w.length === 4 && w.every((v) => num(v) !== null)).slice(0, 20_000),
-    sightWalls: (Array.isArray(s.sightWalls) ? s.sightWalls : [])
-      .filter((w) => Array.isArray(w) && w.length === 5 && w.every((v) => num(v) !== null))
-      .map((w) => [w[0], w[1], w[2], w[3], w[4] ? 1 : 0])
+    senseWalls: (Array.isArray(s.senseWalls) ? s.senseWalls : [])
+      .filter((w) => Array.isArray(w) && w.length === 7 && w.every((v) => num(v) !== null))
+      .map((w) => [w[0], w[1], w[2], w[3], ...w.slice(4).map((v) => Math.max(0, Math.min(2, Math.round(v))))])
       .slice(0, 20_000),
-    vision: s.vision && typeof s.vision === 'object' ? { enabled: !!s.vision.enabled, fog: !!s.vision.fog, lit: s.vision.lit !== false } : { enabled: false, fog: false, lit: true },
+    vision: s.vision && typeof s.vision === 'object'
+      ? { enabled: !!s.vision.enabled, fog: !!s.vision.fog, lit: s.vision.lit !== false, darkness: Math.max(0, Math.min(1, num(s.vision.darkness) ?? 0)) }
+      : { enabled: false, fog: false, lit: true, darkness: 0 },
     lights: (Array.isArray(s.lights) ? s.lights : [])
-      .filter((l) => num(l?.x) !== null && num(l.y) !== null && num(l.r) > 0)
+      .filter((l) => num(l?.x) !== null && num(l.y) !== null && num(l.dim) > 0)
       .slice(0, 500)
-      .map((l) => ({ x: l.x, y: l.y, r: l.r, walls: l.walls !== false })),
+      .map((l) => ({ x: l.x, y: l.y, dim: l.dim, bright: Math.max(0, num(l.bright) ?? 0), angle: angleOf(l.angle), rotation: num(l.rotation) ?? 0, color: colorOf(l.color), negative: !!l.negative, walls: l.walls !== false })),
+    fogKey: str(s.fogKey, 100) ?? null,
     tokens: (Array.isArray(s.tokens) ? s.tokens : [])
       .filter((t) => str(t?.tokenId, 100) && num(t.x) !== null && num(t.y) !== null)
       .slice(0, 300)
@@ -78,7 +85,13 @@ function cleanScene(s) {
         gmName: str(t.gmName, 100) ?? null,
         sees: !!t.sees,
         visionR: num(t.visionR) === -1 ? -1 : Math.max(0, num(t.visionR) ?? 0),
-        lightR: num(t.lightR) > 0 ? t.lightR : null,
+        sightAngle: angleOf(t.sightAngle),
+        rotation: num(t.rotation) ?? 0,
+        light: num(t.light?.dim) > 0 ? { dim: t.light.dim, bright: Math.max(0, num(t.light.bright) ?? 0), angle: angleOf(t.light.angle), color: colorOf(t.light.color) } : null,
+        senses: (Array.isArray(t.senses) ? t.senses : [])
+          .filter((m) => typeof m?.id === 'string' && m.id.length <= 50 && (num(m.range) === -1 || num(m.range) > 0))
+          .slice(0, 8)
+          .map((m) => ({ id: m.id, range: m.range })),
         owners: (Array.isArray(t.owners) ? t.owners : []).filter((id) => typeof id === 'string' && /^\d{17,20}$/.test(id)).slice(0, 20),
       })),
     bgKey: str(s.bgKey, 500) ?? null,
@@ -92,7 +105,7 @@ function imageBuffer(data) {
   const jpeg = buf[0] === 0xff && buf[1] === 0xd8;
   const png = buf[0] === 0x89 && buf.toString('latin1', 1, 4) === 'PNG';
   const webp = buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP';
-  return jpeg || png || webp ? buf : null;
+  return (jpeg || png || webp) && completeImage(buf) ? buf : null;
 }
 
 export function buildServer({ store, search = null, maps = null, token, origin, logger = false, onActionsDone = () => {} }) {
@@ -170,6 +183,16 @@ export function buildServer({ store, search = null, maps = null, token, origin, 
     const buf = imageBuffer(data);
     if (!str(world, 200) || !str(sceneId, 100) || !str(bgKey, 500) || !buf) return reply.code(400).send({ error: 'world, sceneId, bgKey and a JPEG, PNG or WebP image are required' });
     await maps.setBackground(world, sceneId, bgKey, buf);
+    return { ok: true };
+  });
+
+  /** The players' explored areas from Foundry's fog of war (white = explored), added to the bot's. */
+  app.post('/api/map/fog', { preHandler: requireAuth, bodyLimit: 3 * SEARCH_PART_LIMIT }, async (req, reply) => {
+    const { world, sceneId, fogKey, data } = req.body ?? {};
+    if (!maps) return reply.code(404).send({ error: 'maps are not enabled' });
+    const buf = imageBuffer(data);
+    if (!str(world, 200) || !str(sceneId, 100) || !str(fogKey, 100) || !buf) return reply.code(400).send({ error: 'world, sceneId, fogKey and a PNG, JPEG or WebP image are required' });
+    if (!(await maps.importFog(world, sceneId, fogKey, buf))) return reply.code(404).send({ error: 'unknown scene' });
     return { ok: true };
   });
 

@@ -6,18 +6,20 @@ Update the Foundry module and the bot.
 
 - **`/map` can switch scenes:** the GM's **Switch scene** menu (under **👤 Token…**) lists the active scene and the scenes in Foundry's navigation bar. Picking one shows it in Discord at once, and Foundry makes it the active scene when the GM opens the world.
 - **`/map` token menus are private:** **👤 Token…** opens a menu only you see. The GM's lists every token by its real name (a masked creature says what players see, e.g. "Creature"). A player's lists only the tokens they own in Foundry (their character, a familiar, a companion), and the arrows move only those. The map and the channel keep showing the names players may see.
-- **`/map` follows the scene's vision** when Token Vision is on in Foundry. The map shows what the party sees together: squares in line of sight of a player's token, lit by daylight (Global Illumination), a lamp, a carried light, or within the token's darkvision. Other squares are black, or dimmed once explored when the scene has fog exploration. Creatures out of sight aren't drawn. The bot works this out itself, so it stays right after moves made in Discord.
+- **`/map` follows the scene's vision** when Token Vision is on in Foundry, drawn the way Foundry draws it. The map shows what the party sees together: what a player's token has line of sight to (sight walls, limited walls, vision cones) and that is lit by daylight (Global Illumination), a lamp or a carried light, or within the token's darkvision. Lights are drawn as light: their radius, cone and colour, stopped by light walls, with darkness sources putting them out. Places out of sight are black, or dimmed where explored when the scene has fog exploration. Creatures out of sight aren't drawn; a creature the party only hears (a hearing sense, not behind a sound wall) shows as a dashed outline with no name or picture. The bot works this out itself, so it stays right after moves made in Discord.
+  - Explored areas start from the linked players' fog in Foundry and grow as tokens move in Discord.
   - No meta from moving: creatures a player can't see don't steer **Go to…**, and the move stops where it runs into one ("something you couldn't see is in the way").
   - When the GM moves a creature the party can't see, the channel's card says nothing about it; the GM gets the confirmation privately.
   - The GM's **👤 Token…** menu has **👁️ Full map (only you)**: the whole scene, real names, no fog.
-  - Not simulated: each player's own fog, vision cones, detection modes (tremorsense…), conditions like Invisible, darkness sources and levels/elevation. Discord's explored area starts empty (it doesn't read Foundry's fog).
+  - Not simulated: each player's own view (the party shares one), detection modes other than hearing, conditions like Invisible, and levels/elevation.
 - **`/map` counts the turn in each system's terms** and says what's left:
   - PF2e / SF2e: Strides and actions, e.g. "30 ft = 2 Strides (2 actions), 20 ft left in this Stride";
   - D&D 5e: Speed, then the Dash action ("45 ft: needs the Dash action, 15 ft left");
   - Draw Steel: squares for the move action, then the main action used to move;
   - Daggerheart: range bands: within Close range (6 squares) is part of an action, beyond it may need an Agility Roll;
   - other systems: against Speed when the token has one.
-- The setting is now **Share scenes with Discord**: it sends the navigation-bar scenes too (backgrounds only when they change). Activating a scene in Foundry still switches `/map`. It also sends sight-blocking walls, lights, darkness and Global Illumination, each token's vision and light range, each token's real name (used only in the GM's private menu) and which linked players own it; changing an actor's ownership re-syncs.
+- The setting is now **Share scenes with Discord**: it sends the navigation-bar scenes too (backgrounds only when they change). Activating a scene in Foundry still switches `/map`. It also sends sight-blocking walls, lights, darkness and Global Illumination, each token's vision, light, facing and senses, the players' explored fog, each token's real name (used only in the GM's private menu) and which linked players own it; changing an actor's ownership re-syncs.
+- The bot no longer crashes on an incomplete scene or token image; it skips the image.
 
 ## 0.7.0
 

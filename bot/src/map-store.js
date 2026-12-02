@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { unionExplored } from './map-vision.js';
 
 const folderName = (worldId) => Buffer.from(String(worldId)).toString('base64url');
 const hashName = (key) => `${createHash('sha1').update(String(key)).digest('hex')}.img`;
@@ -89,7 +90,7 @@ export async function createMapStore(dataDir) {
     async setScene(worldId, scene, { current = false } = {}) {
       const w = world(worldId);
       const old = w.scenes[scene.sceneId];
-      w.scenes[scene.sceneId] = { ...scene, worldId, syncedAt: new Date().toISOString(), history: old?.history ?? [], streak: old?.streak ?? null, explored: old?.explored ?? null };
+      w.scenes[scene.sceneId] = { ...scene, worldId, syncedAt: new Date().toISOString(), history: old?.history ?? [], streak: old?.streak ?? null, importedFog: old?.importedFog ?? null };
       if (current || !w.current || !w.scenes[w.current]) w.current = scene.sceneId;
       await save(worldId);
       const dir = await dirOf(worldId);
@@ -97,7 +98,8 @@ export async function createMapStore(dataDir) {
       const keys = [...new Set((scene.tokens ?? []).map((t) => t.imgKey).filter(Boolean))];
       const needImages = [];
       for (const k of keys) if (!(await exists(path.join(dir, 'tokens', hashName(k))))) needImages.push(k);
-      return { needBackground, needImages };
+      const needFog = !!scene.vision?.fog && !!scene.fogKey && scene.fogKey !== old?.importedFog;
+      return { needBackground, needImages, needFog };
     },
 
     /** Show another shared scene in /map. */
@@ -186,12 +188,25 @@ export async function createMapStore(dataDir) {
       return move;
     },
 
-    /** Remember explored squares on a scene (fog of war). Saves only when something new was seen. */
-    async setExplored(worldId, sceneId, explored) {
+    /** The explored-area image of a scene (PNG, white = explored), or null. */
+    async explored(worldId, sceneId) {
+      return fs.readFile(path.join(root, folderName(worldId), 'fog', hashName(sceneId))).catch(() => null);
+    },
+
+    async setExplored(worldId, sceneId, png) {
+      const dir = await dirOf(worldId);
+      await fs.mkdir(path.join(dir, 'fog'), { recursive: true });
+      await writeAtomic(path.join(dir, 'fog', hashName(sceneId)), png);
+    },
+
+    /** Add the players' explored areas from Foundry. False when the scene isn't known. */
+    async importFog(worldId, sceneId, fogKey, png) {
       const scene = sceneOf(worldId, sceneId);
-      if (!scene || !explored || scene.explored?.bits === explored.bits) return;
-      scene.explored = explored;
+      if (!scene) return false;
+      await this.setExplored(worldId, sceneId, await unionExplored(scene, await this.explored(worldId, sceneId), png));
+      scene.importedFog = fogKey;
       await save(worldId);
+      return true;
     },
 
     view(messageId) {

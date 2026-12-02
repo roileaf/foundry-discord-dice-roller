@@ -275,8 +275,8 @@ test('with one scene the GM panel has no scene menu', async () => {
 const withVision = () =>
   maps.setScene('kingmaker', {
     ...scene(),
-    sightWalls: [[400, 0, 400, 500, 0]],
-    vision: { enabled: true, fog: true, lit: true },
+    senseWalls: [[400, 0, 400, 500, 2, 2, 2]],
+    vision: { enabled: true, fog: true, lit: true, darkness: 0 },
     lights: [],
     tokens: scene().tokens.map((t) => ({ ...t, sees: t.tokenId === 'tv', visionR: 0 })), // only Valeros has sight
   });
@@ -303,7 +303,7 @@ test('vision: the GM moving an unseen creature shows nothing of it in the channe
   assert.equal(step.calls.replies.at(-1).flags, EPHEMERAL);
   assert.match(step.calls.replies.at(-1).content, /Orc Warchief.*moved/);
   // Fog memory: what the party saw is saved on the scene.
-  assert.ok(maps.get('kingmaker').explored?.bits);
+  assert.ok(await maps.explored('kingmaker', 's1'));
 });
 
 test("vision: the GM's full view shows the whole map, only to them", async () => {

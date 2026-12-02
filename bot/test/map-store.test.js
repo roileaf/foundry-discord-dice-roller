@@ -19,11 +19,11 @@ const scene = (extra = {}) => ({
 
 test('a scene upload says which images are missing; once sent, they are not asked again', async () => {
   const s = await createMapStore(await tmp());
-  assert.deepEqual(await s.setScene('w', scene()), { needBackground: true, needImages: ['a.webp'] });
+  assert.deepEqual(await s.setScene('w', scene()), { needBackground: true, needImages: ['a.webp'], needFog: false });
   await s.setBackground('w', 's1', 'bg1', Buffer.from('bg'));
   await s.addTokenImages('w', [{ key: 'a.webp', buffer: Buffer.from('img') }]);
-  assert.deepEqual(await s.setScene('w', scene()), { needBackground: false, needImages: [] });
-  assert.deepEqual(await s.setScene('w', scene({ bgKey: 'bg2' })), { needBackground: true, needImages: [] });
+  assert.deepEqual(await s.setScene('w', scene()), { needBackground: false, needImages: [], needFog: false });
+  assert.deepEqual(await s.setScene('w', scene({ bgKey: 'bg2' })), { needBackground: true, needImages: [], needFog: false });
   const assets = await s.assets('w');
   assert.equal(assets.background.toString(), 'bg');
   assert.equal(assets.tokenImages.get('a.webp').toString(), 'img');

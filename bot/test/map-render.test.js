@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { renderMap, viewport } from '../src/map-render.js';
 import { DIAGONALS } from '../src/map-geometry.js';
+import { partyVision } from '../src/map-vision.js';
 
 const map = (cols, rows, tokens = []) => ({
   name: 'Warrens',
@@ -46,32 +47,40 @@ test('renders without a background (plain grid)', async () => {
   assert.ok((await loadImage(buf)).width > 0);
 });
 
-test('fog: unseen squares are dark, explored ones dimmed, unseen tokens not drawn', async () => {
+test('vision: unseen areas are black, explored ones dimmed, lamps light the dark; unseen tokens not drawn, heard ones outlined', async () => {
   const assets = { background: await png(400, 300, '#40c040'), tokenImages: new Map([['red', await png(64, 64, '#ff0000')]]) };
-  const m = map(4, 3, [tok('pc', 0, 0), tok('orc', 3, 0, { imgKey: 'red', disposition: -1 })]);
-  const visible = new Uint8Array(12);
-  visible[0] = 1;
-  const explored = new Uint8Array(12);
-  explored[0] = explored[1] = explored[3] = 1;
+  // A wall between columns C and D hides the orc (D1) from the PC (A1).
+  const m = {
+    ...map(4, 3, [tok('pc', 0, 0, { pc: true, sees: true, visionR: 0 }), tok('orc', 3, 0, { imgKey: 'red', disposition: -1 }), tok('rat', 1, 2, { imgKey: 'red', disposition: -1 })]),
+    senseWalls: [[300, 0, 300, 300, 2, 2, 2]],
+    vision: { enabled: true, fog: true, lit: true, darkness: 0 },
+    lights: [],
+  };
   const pixel = async (buf, col, row, off = 8) => {
     const img = await loadImage(buf);
     const c = createCanvas(img.width, img.height);
     const ctx = c.getContext('2d');
     ctx.drawImage(img, 0, 0);
-    const cell = 72;
-    return [...ctx.getImageData(30 + col * cell + off, 22 + row * cell + off, 1, 1).data].slice(0, 3);
+    return [...ctx.getImageData(30 + col * 72 + off, 22 + row * 72 + off, 1, 1).data].slice(0, 3);
   };
-  const open = await renderMap(m, assets, {});
-  const orcOpen = await pixel(open, 3, 0, 36);
-  const fogged = await renderMap(m, assets, { fog: { visible, explored }, hidden: new Set(['orc']) });
-  const brightness = (p) => p[0] + p[1] + p[2];
-  const seen = await pixel(fogged, 0, 0);
-  const dim = await pixel(fogged, 1, 0);
-  const dark = await pixel(fogged, 2, 2);
-  assert.ok(seen[1] > 150, `seen square shows the map: ${seen}`);
-  assert.ok(brightness(dim) < brightness(seen) && brightness(dim) > brightness(dark), `explored is dimmed: ${dim}`);
-  assert.ok(brightness(dark) < 60, `unexplored is dark: ${dark}`);
-  assert.ok(orcOpen[0] > 150, 'the orc shows without fog');
-  const orcFog = await pixel(fogged, 3, 0, 36);
-  assert.ok(orcFog[0] < 100, `the orc is not drawn under fog: ${orcFog}`);
+  const light = (p) => p[0] + p[1] + p[2];
+  const vis = partyVision(m);
+  const hidden = new Set(['orc']);
+  const fogged = await renderMap(m, assets, { vision: vis, explored: null, hidden });
+  assert.ok((await pixel(fogged, 1, 1))[1] > 150, 'seen ground in daylight');
+  assert.ok(light(await pixel(fogged, 3, 1)) < 40, 'behind the wall, unexplored: black');
+  assert.ok((await pixel(fogged, 3, 0, 36))[0] < 60, 'the orc is not drawn');
+  const all = await png(400, 300, '#ffffff');
+  const remembered = await renderMap(m, assets, { vision: vis, explored: all, hidden });
+  const dim = light(await pixel(remembered, 3, 1));
+  assert.ok(dim > 40 && dim < light(await pixel(fogged, 1, 1)), `explored: dimmed (${dim})`);
+
+  // Night: only the lamp's area (and the PC's own space) is seen.
+  const night = { ...m, vision: { ...m.vision, lit: false, darkness: 1 }, lights: [{ x: 150, y: 250, dim: 120, bright: 60, angle: 360, rotation: 0, color: '#ff8800', negative: false, walls: true }] };
+  const nv = partyVision(night);
+  const dark = await renderMap(night, assets, { vision: nv, explored: null, hidden: new Set(['orc', 'rat']), detected: new Set(['rat']) });
+  assert.ok(light(await pixel(dark, 1, 2, 30)) > 120, 'lit by the lamp');
+  assert.ok(light(await pixel(dark, 2, 0)) < 40, 'dark and unexplored');
+  // The rat (B3) is in the lamp light but marked heard-only here: an outline, not its red picture.
+  assert.ok((await pixel(dark, 1, 2, 36))[0] < 200 || (await pixel(dark, 1, 2, 36))[1] > 60, 'no red picture');
 });

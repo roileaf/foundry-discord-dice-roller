@@ -1,7 +1,7 @@
 // /map: the active scene as an image in the channel, with buttons to move tokens (walls, creatures and
 // the scene's diagonal rule respected). Moves are queued for Foundry, like damage.
 import { cellLabel, cellToXY, findPath, parseCell, stepMove, tokenCell, diagonalsIn, bumpInto, DIRECTIONS } from './map-geometry.js';
-import { partyVision, mergeExplored, exploredCells } from './map-vision.js';
+import { partyVision, mergeExplored } from './map-vision.js';
 import { renderMap } from './map-render.js';
 import { movementText } from './map-turn.js';
 
@@ -145,23 +145,19 @@ export function createMapHandlers({ store, maps, isGm, worldFor, snapshotOf, res
    */
   async function render(worldId, map, view, { focus = null, status = '', about = focus } = {}) {
     const vis = partyVision(map);
-    let fog = null;
-    if (!vis.all) {
-      let explored = null;
-      if (map.vision?.fog) {
-        const merged = mergeExplored(map.explored, vis);
-        await maps.setExplored(worldId, map.sceneId, merged);
-        explored = exploredCells(merged, vis.cols, vis.rows);
-      }
-      fog = { visible: vis.visible, explored };
+    let explored = null;
+    if (!vis.all && map.vision?.fog) {
+      explored = await mergeExplored(map, vis, await maps.explored(worldId, map.sceneId));
+      await maps.setExplored(worldId, map.sceneId, explored);
     }
     const hidden = vis.all ? null : new Set((map.tokens ?? []).filter((t) => !vis.tokenSeen(t.tokenId)).map((t) => t.tokenId));
+    const detected = vis.all ? null : new Set((map.tokens ?? []).filter((t) => vis.detected(t.tokenId)).map((t) => t.tokenId));
     const hiddenAbout = !!(about && hidden?.has(about));
     if (focus && hidden?.has(focus)) focus = null;
     if (hiddenAbout) status = '';
     const assets = await maps.assets(worldId);
     const path = focus && map.streak?.tokenId === focus ? map.streak.path : null;
-    const image = await renderMap(map, assets, { zoom: view.zoom, focusTokenId: focus, path, fog, hidden });
+    const image = await renderMap(map, assets, { zoom: view.zoom, focusTokenId: focus, path, vision: vis.all ? null : vis, explored, hidden, detected });
     const system = snapshotOf(worldId)?.system;
     const lines = [status, focus && map.streak?.tokenId === focus ? turnText(map, system) : ''].filter(Boolean);
     const body = {
