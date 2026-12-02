@@ -22,7 +22,16 @@ async function* askClaudeCode({ claudePath, claudeArgs, spawn }, { system, stabl
     '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
     '--system-prompt', system,
   ];
-  const child = spawn(claudePath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  let child;
+  try {
+    child = spawn(claudePath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  } catch (err) {
+    if (err?.code === 'ENOENT') throw new AssistantError(NOT_FOUND, 503);
+    if (err?.code === 'EINVAL') {
+      throw new AssistantError('CLAUDE_PATH must point to the Claude Code executable (for example claude.exe), not a .cmd or .bat shim.', 503);
+    }
+    throw new AssistantError('Claude Code could not be started.', 502);
+  }
 
   const queue = [];
   let wake = null;
@@ -61,8 +70,10 @@ async function* askClaudeCode({ claudePath, claudeArgs, spawn }, { system, stabl
     if (buffer) { handleLine(buffer); buffer = ''; }
     exitCode = code; exitSignal = sig; finished = true; notify();
   });
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
   child.stdout?.on('data', (chunk) => {
-    buffer += chunk.toString('utf8');
+    buffer += chunk;
     let nl;
     while ((nl = buffer.indexOf('\n')) >= 0) {
       handleLine(buffer.slice(0, nl));
@@ -71,7 +82,7 @@ async function* askClaudeCode({ claudePath, claudeArgs, spawn }, { system, stabl
     notify();
   });
   // stderr is only used to classify errors; it may echo prompt text, so it is never logged.
-  child.stderr?.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk.toString('utf8'); });
+  child.stderr?.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
   child.stdin?.on('error', () => {});
 
   if (signal) {
@@ -154,10 +165,12 @@ async function* askAnthropic({ apiKey, fetch }, { system, stable, volatile, mode
   let buffer = '';
   const parse = (line) => {
     if (!line.startsWith('data:')) return null;
-    try {
-      const msg = JSON.parse(line.slice(5).trim());
-      if (msg?.type === 'content_block_delta' && typeof msg.delta?.text === 'string') return msg.delta.text;
-    } catch { /* ignore */ }
+    let msg;
+    try { msg = JSON.parse(line.slice(5).trim()); } catch { return null; }
+    if (msg?.type === 'error') {
+      throw new AssistantError(`Anthropic API error: ${msg.error?.type || 'unknown'}.`, 502);
+    }
+    if (msg?.type === 'content_block_delta' && typeof msg.delta?.text === 'string') return msg.delta.text;
     return null;
   };
   try {

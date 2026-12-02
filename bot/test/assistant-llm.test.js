@@ -180,6 +180,23 @@ test('anthropic other errors carry the status', async () => {
   await assert.rejects(collect(llm.ask(prompt)), (e) => e.status === 502 && /529/.test(e.message));
 });
 
+test('anthropic mid-stream error events are thrown', async () => {
+  const fakeFetch = async () => sseResponse([
+    'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}\n\n',
+    'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
+  ]);
+  const llm = createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch: fakeFetch });
+  await assert.rejects(collect(llm.ask(prompt)), (e) => e instanceof AssistantError && e.status === 502 && /overloaded_error/.test(e.message));
+});
+
+test('synchronous spawn throws become AssistantErrors', async () => {
+  const throwing = (code) => () => { throw Object.assign(new Error('boom'), { code }); };
+  const run = (code) => collect(createLlm({ provider: 'claude-code', claudePath: 'x' }, { spawn: throwing(code) }).ask(prompt));
+  await assert.rejects(run('EINVAL'), (e) => e instanceof AssistantError && e.status === 503 && /CLAUDE_PATH/.test(e.message) && /\.cmd/.test(e.message));
+  await assert.rejects(run('ENOENT'), (e) => e instanceof AssistantError && e.status === 503 && /CLAUDE_PATH/.test(e.message));
+  await assert.rejects(run('ERR_INVALID_ARG_VALUE'), (e) => e instanceof AssistantError && e.status === 502 && /could not be started/.test(e.message));
+});
+
 test('anthropic health needs a key and makes no request', async () => {
   const fetch = async () => { throw new Error('no network'); };
   assert.equal((await createLlm({ provider: 'anthropic', apiKey: 'k' }, { fetch }).health()).ok, true);
