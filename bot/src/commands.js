@@ -1,5 +1,5 @@
 // Slash command definitions (raw Discord API JSON). Same for every game system.
-// No command has options: each opens a form (a private message with menus, or a pop-up).
+// The base commands have no options (only /assistant, below, takes a subcommand): each opens a form (a private message with menus, or a pop-up).
 export const commands = [
   { name: 'roll', description: 'Roll anything your character can roll (opens a form: skills, saves, attacks, …)' },
   { name: 'r', description: 'Roll any dice, e.g. 2d6+3 or 4d6kh3 (opens a pop-up)' },

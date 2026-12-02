@@ -79,7 +79,7 @@ To enable it, add to `.env` (see `.env.example`), run `npm run register` to add 
 
 - **Local Whisper:** `bot/whisper` is an optional OpenAI-compatible transcriber on faster-whisper. See [`whisper/README.md`](whisper/README.md). It has no authentication, so keep it on localhost or a private network.
 - **Claude Code** needs `claude setup-token` on this machine for unattended use. Each answer starts a fresh CLI, so expect 10-15 seconds; the Anthropic API gives first words in about 2-3 seconds.
-- **Privacy:** transcript text and Foundry context go to Anthropic; audio goes to the transcriber you choose. No audio is stored; the transcript stays in memory and is cleared when listening stops. Players can `/assistant optout`.
+- **Privacy:** transcript text and Foundry context go to Anthropic; audio goes to the transcriber you choose. No audio is stored; the transcript stays in memory and is cleared when listening stops (or after the session summary returns, if you asked for one). The Assistant Notes journal is GM-only. Players can `/assistant optout`.
 - The bot listens in one voice channel at a time.
 
 ## Hosting notes
